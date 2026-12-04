@@ -499,7 +499,7 @@ test('PWA-Aktivierung löscht nur alte RohrRunner-Caches', async () => {
   const caches={keys:async()=>['rohrrunner-pwa-v41','rohrrunner-pwa-v42','rohrrunner-pwa-v42-connections','rohrrunner-pwa-v42-explicit-connections','rohrrunner-pwa-v42-update-links','other-app-cache'],delete:async name=>{deleted.push(name);return true}};
   runInNewContext(read('sw.js'),{self,caches,URL,Set,Promise});
   let work;listeners.activate({waitUntil:promise=>work=promise});await work;
-  assert.deepEqual(deleted,['rohrrunner-pwa-v41','rohrrunner-pwa-v42','rohrrunner-pwa-v42-connections','rohrrunner-pwa-v42-explicit-connections']);
+  assert.deepEqual(deleted,['rohrrunner-pwa-v41','rohrrunner-pwa-v42','rohrrunner-pwa-v42-connections','rohrrunner-pwa-v42-explicit-connections','rohrrunner-pwa-v42-update-links']);
 });
 
 test('Desktop-Update entfernt nur den alten PWA-Cache und lädt die Oberfläche neu', async () => {

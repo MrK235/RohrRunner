@@ -52,7 +52,7 @@ test('Doppelklick auf freier Fläche beendet die Leitung mit einem T-Stück', ()
   assert.ok(implementation);
   const connections=[],project={nodes:[{id:'start',type:'start',x:0,y:0}],edges:[]};
   const sandbox={
-    project,pipeStart:project.nodes[0],pipePoints:[{x:0,y:0}],pipeAxis:null,selection:null,
+    project,pipeStart:project.nodes[0],pipeStartSplit:false,pipePoints:[{x:0,y:0}],pipeAxis:null,selection:null,
     Editor:{finishOrthogonal:(points,target)=>[...points,target]},routeLength:()=>40,edgeAt:()=>null,near:editor.close,
     remember:()=>{},uid:()=> 'junction-1',addConnection:(from,to,route)=>connections.push({from,to,route}),
     resetPipe:()=>{},renderAll:()=>{},invalidate:()=>{},$:()=>({textContent:''}),toast:message=>{throw Error(message)}
@@ -95,6 +95,21 @@ test('Knoten und Rohrsegmente lassen sich rechtwinklig und dynamisch verschieben
   const withoutNode = editor.deleteSelection(network, { kind: 'node', id: 'b' });
   assert.equal(withoutNode.nodes.length, 1);
   assert.equal(withoutNode.edges.length, 0);
+});
+
+test('Knotenverschiebung erhält bestehende Leitungsecken', () => {
+  const network={nodes:[{id:'a',x:0,y:0},{id:'b',x:100,y:50}],edges:[{id:'e',from:'a',to:'b',points:[{x:0,y:0},{x:30,y:0},{x:30,y:100},{x:100,y:100},{x:100,y:50}]}]};
+  const moved=editor.moveNode(network,'b',10,0).edges[0].points;
+  assert.equal(editor.isOrthogonal(moved),true);
+  assert.equal(JSON.stringify(moved.slice(1,4).map(p=>[p.x,p.y])),JSON.stringify([[30,0],[30,100],[110,100]]));
+  assert.equal(JSON.stringify(moved.at(-1)),JSON.stringify({x:110,y:50}));
+});
+
+test('Löschen einer freien Kühlstelle erhält unbeteiligte offene Leitungen', () => {
+  const network={nodes:[{id:'a',type:'junction',x:0,y:0},{id:'b',type:'junction',x:100,y:0},{id:'free',type:'endpoint',x:200,y:0}],edges:[{id:'pipe',from:'a',to:'b',points:[{x:0,y:0},{x:100,y:0}]}]};
+  const next=editor.deleteSelection(network,{kind:'node',id:'free'});
+  assert.equal(JSON.stringify(next.nodes.map(n=>n.id)),JSON.stringify(['a','b']));
+  assert.equal(JSON.stringify(next.edges.map(e=>e.id)),JSON.stringify(['pipe']));
 });
 
 test('beim Löschen eines T-Abzweigs wird die verbleibende Leitung verbunden', () => {

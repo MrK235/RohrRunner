@@ -103,7 +103,7 @@ const topologyEditor=topologyContext.RohrRunnerEditor;
 function drawingHarness(network){
   let serial=0;
   const fields={};const messages=[];
-  const context=createContext({project:structuredClone(network),Editor:topologyEditor,clone:structuredClone,uid:type=>`${type}-${++serial}`,near:(a,b,t=1)=>topologyEditor.close(a,b,t),toast:m=>messages.push(m),remember(){},renderAll(){},invalidate(){},setTool(){},resetPipe(){},selection:null,pipeStart:null,pipeAxis:null,pipePoints:[],pipeCornerHistory:[],$:id=>fields[id]||=( {} )});
+  const context=createContext({project:structuredClone(network),Editor:topologyEditor,clone:structuredClone,uid:type=>`${type}-${++serial}`,near:(a,b,t=1)=>topologyEditor.close(a,b,t),toast:m=>messages.push(m),remember(){},renderAll(){},invalidate(){},setTool(){},resetPipe(){},selection:null,pipeStart:null,pipeAxis:null,pipePoints:[],pipeCornerHistory:[],pipeStartSplit:false,$:id=>fields[id]||=( {} )});
   const names=['edgeAt','splitEdgeAt','newEdge','addConnection','connectPipe','connectPipeToEdge','attachPlacedNode','createEndpoint','createStart','finishPipeAt','routeLength','branchAxis'];
   for(const name of names)runInContext(app.split('\n').find(line=>line.startsWith(`  function ${name}(`)),context);
   context.edgePoints=edge=>edge.points||[context.project.nodes.find(n=>n.id===edge.from),context.project.nodes.find(n=>n.id===edge.to)];

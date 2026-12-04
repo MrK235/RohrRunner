@@ -169,7 +169,13 @@
       nodes.splice(nodes.indexOf(old),1);
     }
     // Collinear overlap is ambiguous, unlike a perpendicular crossing.
+    const bounds=originals.map(edge=>{
+      const path=pathOf(edge);
+      return {minX:Math.min(...path.map(p=>p.x)),maxX:Math.max(...path.map(p=>p.x)),minY:Math.min(...path.map(p=>p.y)),maxY:Math.max(...path.map(p=>p.y))};
+    });
     for(let i=0;i<originals.length;i++)for(let j=i+1;j<originals.length;j++){
+      const aBox=bounds[i],bBox=bounds[j];
+      if(aBox.maxX<bBox.minX-EPSILON||bBox.maxX<aBox.minX-EPSILON||aBox.maxY<bBox.minY-EPSILON||bBox.maxY<aBox.minY-EPSILON)continue;
       const a=pathOf(originals[i]),b=pathOf(originals[j]);
       for(let x=1;x<a.length;x++)for(let y=1;y<b.length;y++){
         const p=a[x-1],q=a[x],r=b[y-1],t=b[y];
@@ -232,9 +238,25 @@
       const copy = { ...edge, points: edge.points?.map(clonePoint) };
       if (edge.from !== nodeId && edge.to !== nodeId) return copy;
       const from = byId.get(edge.from), to = byId.get(edge.to), old = edge.points || [from, to];
-      const first = old[0], second = old[1] || old[0];
-      const axis = Math.abs(first.y - second.y) <= EPSILON ? 'x' : 'y';
-      copy.points = simplifyOrthogonal([clonePoint(from), ...orthogonalPath(from, to, axis)]);
+      const points = old.map(clonePoint);
+      if (points.length < 3) {
+        const horizontal = Math.abs(old[0].y - old.at(-1).y) <= EPSILON;
+        copy.points = simplifyOrthogonal([clonePoint(from), horizontal ? {x:to.x,y:from.y} : {x:from.x,y:to.y}, clonePoint(to)]);
+      } else {
+        if (edge.from === nodeId) {
+          const horizontal = Math.abs(old[0].y - old[1].y) <= EPSILON;
+          points[0] = clonePoint(from);
+          if (horizontal) points[1].y = from.y;
+          else points[1].x = from.x;
+        }
+        if (edge.to === nodeId) {
+          const last = points.length - 1, horizontal = Math.abs(old[last].y - old[last-1].y) <= EPSILON;
+          points[last] = clonePoint(to);
+          if (horizontal) points[last-1].y = to.y;
+          else points[last-1].x = to.x;
+        }
+        copy.points = simplifyOrthogonal(points);
+      }
       return copy;
     });
     return { nodes, edges };
@@ -261,8 +283,16 @@
     let edges = (network.edges || []).map(edge => ({ ...edge, points: edge.points?.map(clonePoint) }));
     if (!selection) return { nodes, edges };
     let remainingNodes = nodes;
-    if (selection.kind === 'edge') edges = edges.filter(edge => edge.id !== selection.id);
+    const affected = new Set();
+    if (selection.kind === 'edge') {
+      const removed = edges.find(edge => edge.id === selection.id);
+      if (removed) { affected.add(removed.from); affected.add(removed.to); }
+      edges = edges.filter(edge => edge.id !== selection.id);
+    }
     else {
+      for (const edge of edges.filter(edge => edge.from === selection.id || edge.to === selection.id)) {
+        affected.add(edge.from); affected.add(edge.to);
+      }
       remainingNodes = nodes.filter(node => node.id !== selection.id);
       edges = edges.filter(edge => edge.from !== selection.id && edge.to !== selection.id);
     }
@@ -271,7 +301,7 @@
     let changed = true;
     while (changed) {
       changed = false;
-      for (const node of remainingNodes.filter(item => item.type === 'junction')) {
+      for (const node of remainingNodes.filter(item => item.type === 'junction' && affected.has(item.id))) {
         const incident = edges.filter(edge => edge.from === node.id || edge.to === node.id);
         if (incident.length >= 3) continue;
         if (incident.length === 2) {
@@ -295,9 +325,12 @@
             points: simplifyOrthogonal([...oriented(first, otherA), ...oriented(second, node.id).slice(1)]),
             extraLengthM: (Number(first.extraLengthM) || 0) + (Number(second.extraLengthM) || 0),
             zeta: (Number(first.zeta) || 0) + (Number(second.zeta) || 0), thermal };
+          affected.add(otherA); affected.add(otherB);
           edges = edges.filter(edge => edge !== first && edge !== second);
           if (otherA !== otherB) edges.push(merged);
-        } else edges = edges.filter(edge => !incident.includes(edge));
+        } else if (incident.length === 0) {
+          // Remove an orphaned tee, but retain an unfinished pipe end.
+        } else continue;
         remainingNodes = remainingNodes.filter(item => item.id !== node.id);
         changed = true;
         break;

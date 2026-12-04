@@ -365,3 +365,9 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 
 .update-notice{position:fixed;z-index:1100;right:18px;bottom:48px;width:min(360px,calc(100vw - 36px));display:flex;gap:12px;padding:16px;border:1px solid var(--line-strong);border-radius:10px;background:var(--panel);color:var(--text);box-shadow:0 12px 40px #0008;font:var(--fs-sm) var(--sans)}
 .update-notice[hidden]{display:none}.update-notice>div{min-width:0;flex:1}.update-notice strong{display:block;color:var(--heading);font-size:var(--fs-md)}.update-notice p{margin:6px 0 10px;color:var(--label);line-height:1.4}.update-notice a{color:var(--mint);font-weight:650;text-decoration:underline;text-underline-offset:3px}.update-notice button{align-self:flex-start;border:0;background:transparent;color:var(--muted);font-size:1.25rem;line-height:1;padding:0 2px}.update-notice button:hover{color:var(--text)}.result-cell.metric-cell.limit,.velocity-cell span.limit{color:var(--red);font-weight:700}
+.shell{grid-template-columns:68px minmax(400px,1fr) clamp(340px,31vw,430px)}
+.scale-readout input{width:72px}
+.canvas-hint{max-width:calc(100% - 36px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--label-2)}
+.pipe-hit:hover + .network-node,.pipe-hit:focus-visible{outline:none}
+.pipe-hit:hover{filter:drop-shadow(0 0 5px var(--mint))}
+@media (max-width:1100px){.shell{grid-template-columns:60px minmax(380px,1fr) 340px}.topbar{gap:16px;padding:0 12px}.brand{min-width:170px}.project-title input{width:150px}.canvas-toolbar{padding:0 8px;gap:6px}.canvas-actions{gap:3px}.secondary{padding:0 6px}}
