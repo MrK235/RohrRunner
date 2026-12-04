@@ -1,5 +1,14 @@
 # Änderungsprotokoll
 
+# 1.2.9 — Editor, Wiederherstellung und Bedienung
+
+- Leitungsverläufe bleiben bei Knotenbewegungen erhalten; Löschen und Rückgängig behandeln Verbindungen gezielt.
+- Die PWA lädt geänderte Dateien zuverlässiger und bereinigt veraltete Cache-Einträge.
+- Mehrfachauswahl, gemeinsames Verschieben, Duplizieren und Eckpunktbearbeitung erleichtern die Netzbearbeitung.
+- Manuelle und automatische Momentaufnahmen unterstützen die Wiederherstellung von Projekten.
+- Größenveränderbare Seitenleiste, direkt anwählbare Hinweise und verbesserte Rückmeldungen erleichtern die Bedienung.
+- Versionsanzeigen und Desktop-Metadaten auf 1.2.9 synchronisiert; PWA-Cache erneuert.
+
 # 1.2.8 — Flexible Rohrnetze und Desktop-Update-Hinweis
 
 - Rohrstrecken, Start und Kühlstellen können in beliebiger Reihenfolge gezeichnet werden; spätere Abgriffe teilen die angeklickte Leitung zuverlässig.
