@@ -162,7 +162,7 @@ const switchHarness=(app,overrides={})=>{
     canvas:{},zoomFrame:0,migrateTerminalRisers:()=>{},defaults:{},document:{querySelector:()=>null},renderAll:()=>{},updateScale:()=>{},fitSurface:()=>{},
     settingsFromUI:()=>({}),showResult:()=>{},clearResultsView:()=>{nodes.results.dataset.hasResult='';nodes.results.innerHTML='Berechnung starten'},
     invalidate:()=>{},localStorage:{setItem:()=>{}},ACTIVE:'active',toast:message=>{ctx.error=message},updateHistoryButtons:()=>{},...overrides};
-  const api=runInNewContext(`(()=>{let project={id:'old',nodes:[1],edges:[]},runId=3,calculationStatusTimer=1,history=['old'],future=['old'],selection={id:'old'},projectHasBeenSaved=true,worker=null,pdfRenderTask=null,pdf=ctxPdf,pdfPage=null,pdfBytes=null,renderViewport=null,pdfName='alt.pdf',zoom=2,zoomTarget=2,pan={x:5,y:5},panTarget={x:5,y:5};${stop};${open};return {activateProject,switchProject,state:()=>({project,runId,history,future,selection,pdf,pdfName,zoomTarget})}})()`,{...ctx,ctxPdf:overrides.ctxPdf||null});
+  const api=runInNewContext(`(()=>{let project={id:'old',nodes:[1],edges:[]},runId=3,calculationStatusTimer=1,history=['old'],future=['old'],selection={id:'old'},multiSelection=new Set(),projectHasBeenSaved=true,worker=null,pdfRenderTask=null,pdf=ctxPdf,pdfPage=null,pdfBytes=null,renderViewport=null,pdfName='alt.pdf',zoom=2,zoomTarget=2,pan={x:5,y:5},panTarget={x:5,y:5};${stop};${open};return {activateProject,switchProject,state:()=>({project,runId,history,future,selection,pdf,pdfName,zoomTarget})}})()`,{...ctx,ctxPdf:overrides.ctxPdf||null});
   return {api,ctx,nodes};
 };
 

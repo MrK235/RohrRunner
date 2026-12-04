@@ -262,6 +262,17 @@
     return { nodes, edges };
   }
 
+  function moveNodes(network, nodeIds, dx, dy) {
+    const selected=new Set(nodeIds);
+    const nodes=(network.nodes||[]).map(node=>selected.has(node.id)?{...node,x:node.x+Number(dx),y:node.y+Number(dy)}:{...node});
+    const edges=(network.edges||[]).map(edge=>{
+      if(selected.has(edge.from)&&selected.has(edge.to))return {...edge,points:edge.points?.map(p=>({x:p.x+Number(dx),y:p.y+Number(dy)}))};
+      const moved=selected.has(edge.from)?edge.from:selected.has(edge.to)?edge.to:null;
+      return moved?moveNode({nodes:network.nodes,edges:[edge]},moved,dx,dy).edges[0]:{...edge,points:edge.points?.map(clonePoint)};
+    });
+    return {nodes,edges};
+  }
+
   function moveEdgeSegment(network, edgeId, segmentIndex, dx, dy) {
     const nodes = (network.nodes || []).map(node => ({ ...node }));
     const edges = (network.edges || []).map(edge => {
@@ -341,7 +352,7 @@
 
   return Object.freeze({
     EPSILON,
-    anchorRoute, geometryIssues, repairAnchors, connectTopology,
+    anchorRoute, geometryIssues, repairAnchors, connectTopology, moveNodes,
     close,
     parseDecimal,
     orthogonalPath,
