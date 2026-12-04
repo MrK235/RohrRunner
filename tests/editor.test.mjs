@@ -114,6 +114,16 @@ test('gemeinsames Verschieben erhält die Form verbundener Leitungen', () => {
   assert.equal(JSON.stringify(moved.edges[1].points.at(-1)),JSON.stringify({x:100,y:100}));
 });
 
+test('eine Leitungsecke lässt sich rechtwinklig verschieben ohne die Anschlüsse zu ändern', () => {
+  const network={nodes:[{id:'a',x:0,y:0},{id:'b',x:100,y:100}],edges:[{id:'e',from:'a',to:'b',points:[{x:0,y:0},{x:100,y:0},{x:100,y:100}]}]};
+  const points=editor.moveEdgeCorner(network,'e',1,-20,30).edges[0].points;
+  assert.equal(editor.isOrthogonal(points),true);
+  assert.equal(JSON.stringify(points[0]),JSON.stringify({x:0,y:0}));
+  assert.equal(JSON.stringify(points.at(-1)),JSON.stringify({x:100,y:100}));
+  assert.equal(points.some(p=>p.x===80&&p.y===30),true);
+  assert.equal(JSON.stringify(network.edges[0].points[1]),JSON.stringify({x:100,y:0}));
+});
+
 test('Löschen einer freien Kühlstelle erhält unbeteiligte offene Leitungen', () => {
   const network={nodes:[{id:'a',type:'junction',x:0,y:0},{id:'b',type:'junction',x:100,y:0},{id:'free',type:'endpoint',x:200,y:0}],edges:[{id:'pipe',from:'a',to:'b',points:[{x:0,y:0},{x:100,y:0}]}]};
   const next=editor.deleteSelection(network,{kind:'node',id:'free'});

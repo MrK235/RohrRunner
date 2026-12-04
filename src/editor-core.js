@@ -273,6 +273,21 @@
     return {nodes,edges};
   }
 
+  function moveEdgeCorner(network, edgeId, index, dx, dy) {
+    const nodes=(network.nodes||[]).map(node=>({...node}));
+    const edges=(network.edges||[]).map(edge=>{
+      const copy={...edge,points:edge.points?.map(clonePoint)};
+      if(edge.id!==edgeId||!copy.points||index<1||index>=copy.points.length-1)return copy;
+      const prev=copy.points[index-1],old=copy.points[index],next=copy.points[index+1];
+      const corner={x:old.x+Number(dx),y:old.y+Number(dy)};
+      const approach=Math.abs(prev.y-old.y)<=EPSILON?{x:corner.x,y:prev.y}:{x:prev.x,y:corner.y};
+      const departure=Math.abs(next.y-old.y)<=EPSILON?{x:corner.x,y:next.y}:{x:next.x,y:corner.y};
+      copy.points=simplifyOrthogonal([...copy.points.slice(0,index),approach,corner,departure,...copy.points.slice(index+1)]);
+      return copy;
+    });
+    return {nodes,edges};
+  }
+
   function moveEdgeSegment(network, edgeId, segmentIndex, dx, dy) {
     const nodes = (network.nodes || []).map(node => ({ ...node }));
     const edges = (network.edges || []).map(edge => {
@@ -352,7 +367,7 @@
 
   return Object.freeze({
     EPSILON,
-    anchorRoute, geometryIssues, repairAnchors, connectTopology, moveNodes,
+    anchorRoute, geometryIssues, repairAnchors, connectTopology, moveNodes, moveEdgeCorner,
     close,
     parseDecimal,
     orthogonalPath,

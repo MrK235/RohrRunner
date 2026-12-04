@@ -37,7 +37,18 @@
       if (typeof invoke !== 'function') return;
       event.preventDefault();
       try { await invoke('open_release_page', { version }); }
-      catch (error) { console.error('Release-Seite konnte nicht geöffnet werden.', error); }
+      catch (error) {
+        console.error('Release-Seite konnte nicht geöffnet werden.', error);
+        const message = notice.querySelector('[data-update-error]');
+        message.textContent = `Browser konnte nicht geöffnet werden. Link: ${link.href}`;
+        message.hidden = false;
+        const copy = notice.querySelector('[data-update-copy]');
+        copy.hidden = !navigator.clipboard?.writeText;
+        copy.onclick = async () => {
+          try { await navigator.clipboard.writeText(link.href); copy.textContent = 'Link kopiert'; }
+          catch { message.textContent = `Link bitte manuell kopieren: ${link.href}`; }
+        };
+      }
     };
     notice.hidden = false;
     notice.querySelector('[data-update-dismiss]').onclick = () => {

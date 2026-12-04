@@ -200,13 +200,26 @@ test('Speichervorgänge laufen nacheinander und vermischen keine Projekte', asyn
   const app=read('src/app.js'),source=app.slice(app.indexOf('  function persistProject('),app.indexOf('  function scheduleSave(')).trim();
   const writes=[],releases=[];let active='';
   const ctx={$:()=>({value:'',innerHTML:''}),settingsFromUI:()=>({}),clone:value=>JSON.parse(JSON.stringify(value)),
-    projectPdfBytes:async()=>null,putStoredProject:value=>new Promise(resolve=>{writes.push(value.id+':start');releases.push(()=>{writes.push(value.id+':end');resolve()})}),
+    projectPdfBytes:async()=>null,maybeAutoSnapshot:async()=>{},putStoredProject:value=>new Promise(resolve=>{writes.push(value.id+':start');releases.push(()=>{writes.push(value.id+':end');resolve()})}),
     Uint8Array,localStorage:{setItem:(key,value)=>{active=value}},ACTIVE:'a',renderProjectList(){},Promise,Date};
   const api=runInNewContext(`(()=>{let project={id:'A',nodes:[1]},pdfName='',projectHasBeenSaved=true,saveQueue=Promise.resolve();${source};return {persistProject,set:p=>{project=p}}})()`,ctx);
   const first=api.persistProject();api.set({id:'B',nodes:[2]});const second=api.persistProject();
   await new Promise(resolve=>setTimeout(resolve,5));assert.deepEqual(writes,['A:start'],'zweiter Schreibvorgang startet vor Ende des ersten');
   releases[0]();await first;await new Promise(resolve=>setTimeout(resolve,5));releases[1]();await second;
   assert.deepEqual(writes,['A:start','A:end','B:start','B:end']);assert.equal(active,'B');
+});
+
+test('automatische Sicherung speichert den vorherigen Stand und begrenzt die Historie', async () => {
+  const app=read('src/app.js'),source=app.slice(app.indexOf('  async function maybeAutoSnapshot('),app.indexOf('  function persistProject('));
+  const now=Date.now(),records=[{id:'p',name:'Netz',nodes:[{id:'old'}],edges:[],settings:{},calibration:1,updatedAt:now-3600000,pdfBytes:new Uint8Array([1,2])}];
+  for(let i=0;i<5;i++)records.push({id:`old-${i}`,snapshotOf:'p',automaticSnapshotAt:now-3600000+i,updatedAt:now-3600000+i});
+  const deleted=[];
+  const api=runInNewContext(`(()=>{${source};return maybeAutoSnapshot})()`,{storedProjects:async()=>records,putStoredProject:async record=>records.push(record),removeStoredProject:async id=>deleted.push(id),crypto:{randomUUID:()=> 'synthetic'},Date,JSON,Uint8Array});
+  await api({id:'p',name:'Netz',nodes:[{id:'new'}],edges:[],settings:{},calibration:1});
+  assert.equal(records.at(-1).snapshotOf,'p');
+  assert.equal(records.at(-1).nodes[0].id,'old');
+  assert.equal(records.at(-1).pdfBytes[0],1);
+  assert.deepEqual(deleted,['old-0']);
 });
 
 test('Abgebrochene Berechnung beendet den beschäftigten Worker', () => {
@@ -530,16 +543,16 @@ test('Browser registriert den PWA-Service-Worker weiterhin', () => {
 
 test('Online-Versionscheck meldet neue Releases bei jedem Start und öffnet sie im Desktop-Browser', async () => {
   const run = async (tag,extra={},options={}) => {
-    const parts={'[data-update-version]':{textContent:''},'[data-update-link]':{href:''},'[data-update-dismiss]':{onclick:null}};
+    const parts={'[data-update-version]':{textContent:''},'[data-update-link]':{href:''},'[data-update-dismiss]':{onclick:null},'[data-update-error]':{hidden:true,textContent:''},'[data-update-copy]':{hidden:true,textContent:'',onclick:null}};
     const notice={hidden:true,querySelector:selector=>parts[selector]};
     const document={querySelector:()=>({textContent:'Version 1.2.2'}),getElementById:()=>notice};
     let requested='';
     const fetch=async url=>{requested=url;if(options.offline)throw Error('offline');return{ok:true,json:async()=>({tag_name:tag,...extra})}};
-    const calls=[];
-    const window=options.desktop?{__TAURI__:{core:{invoke:(command,args)=>{calls.push({command,args});return Promise.resolve()}}}}:{};
-    runInNewContext(read('src/update-check.js'),{document,fetch,window,console,AbortController,setTimeout,clearTimeout});
+    const calls=[],copied=[];
+    const window=options.desktop?{__TAURI__:{core:{invoke:(command,args)=>{calls.push({command,args});return options.desktopReject?Promise.reject(Error('browser')):Promise.resolve()}}}}:{};
+    runInNewContext(read('src/update-check.js'),{document,fetch,window,navigator:{clipboard:{writeText:async text=>{copied.push(text)}}},console,AbortController,setTimeout,clearTimeout});
     await new Promise(resolve=>setImmediate(resolve));
-    return{notice,parts,calls,requested};
+    return{notice,parts,calls,copied,requested};
   };
   const newer=await run('v1.2.10');
   assert.match(newer.requested,/api\.github\.com\/repos\/MrK235\/RohrRunner\/releases\/latest$/);
@@ -554,6 +567,12 @@ test('Online-Versionscheck meldet neue Releases bei jedem Start und öffnet sie 
   await desktop.parts['[data-update-link]'].onclick({preventDefault(){prevented=true}});
   assert.equal(prevented,true);
   assert.deepEqual(JSON.parse(JSON.stringify(desktop.calls)),[{command:'open_release_page',args:{version:'1.2.10'}}]);
+  const failed=await run('v1.2.10',{}, {desktop:true,desktopReject:true});
+  await failed.parts['[data-update-link]'].onclick({preventDefault(){}});
+  assert.equal(failed.parts['[data-update-error]'].hidden,false);
+  assert.match(failed.parts['[data-update-error]'].textContent,/Browser konnte nicht geöffnet werden/);
+  await failed.parts['[data-update-copy]'].onclick();
+  assert.equal(failed.copied[0],failed.parts['[data-update-link]'].href);
   prevented=false;
   await newer.parts['[data-update-link]'].onclick({preventDefault(){prevented=true}});
   assert.equal(prevented,false);

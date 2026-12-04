@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rohrrunner-pwa-v44-ui-tools';
+const CACHE_NAME = 'rohrrunner-pwa-v45-editor-recovery';
 const APP_SHELL = [
   './',
   './index.html',

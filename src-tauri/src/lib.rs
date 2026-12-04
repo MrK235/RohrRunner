@@ -16,14 +16,20 @@ fn open_release_page(version: String) -> Result<(), String> {
         Command::new("cmd")
             .args(["/C", "start", "", &url])
             .creation_flags(0x08000000)
-            .spawn()
-            .map_err(|error| format!("Browser konnte nicht gestartet werden: {error}"))?;
+            .status()
+            .map_err(|error| format!("Browser konnte nicht gestartet werden: {error}"))?
+            .success()
+            .then_some(())
+            .ok_or("Browser-Start wurde vom System abgelehnt.")?;
     }
     #[cfg(target_os = "linux")]
     Command::new("xdg-open")
         .arg(&url)
-        .spawn()
-        .map_err(|error| format!("Browser konnte nicht gestartet werden: {error}"))?;
+        .status()
+        .map_err(|error| format!("Browser konnte nicht gestartet werden: {error}"))?
+        .success()
+        .then_some(())
+        .ok_or("Browser-Start wurde vom System abgelehnt.")?;
     Ok(())
 }
 
