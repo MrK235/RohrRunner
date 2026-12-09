@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rohrrunner-pwa-v46-release-1-2-9';
+const CACHE_NAME = 'rohrrunner-pwa-v47-melzer-logo';
 const APP_SHELL = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const APP_SHELL = [
   './icons/rohrRunner-512.svg',
   './icons/rohrRunner-192.png',
   './icons/rohrRunner-512.png',
+  './icons/melzer-logo.png',
   './src/style.css',
   './src/theme.css',
   './src/pwa.js',

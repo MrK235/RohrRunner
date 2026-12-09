@@ -1,4 +1,9 @@
 /* Light palette overrides; dark remains the default theme. */
+.melzer-logo { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 108px; height: 42px; padding: 4px 6px; border: 1px solid #425887; border-radius: 9px; background: #273a69; }
+.melzer-logo img { display: block; width: 100%; max-height: 100%; object-fit: contain; filter: brightness(0) invert(1); }
+html[data-theme="light"] .melzer-logo { background: transparent; border-color: transparent; }
+html[data-theme="light"] .melzer-logo img { filter: none; }
+.brand { min-width: 218px; gap: 9px; }
 .project-row-actions [data-project-action="delete"]:hover {
   color: #f5a142;
   background: #3a2c1f;
