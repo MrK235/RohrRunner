@@ -6,13 +6,16 @@ Diese Datei hält reproduzierbare Defekte und für Nutzende sichtbare Einschrän
 
 Der [Code Review vom 26. November 2026](docs/reviews/2026-11-26/REVIEW.md) untersucht Version **1.2.5** (`2d36441`). Der [Folgebericht](docs/reviews/2026-11-26/FOLLOWUP.md) hält die Korrekturen und verbleibenden Prüflücken fest. Die Version blieb unverändert.
 
+Der [Code Review vom 22. Dezember 2026](docs/reviews/2026-12-22/REVIEW.md) untersucht Version **1.2.9** (`20aba2d`) einschließlich UI/UX und nennt alle Befunde N01–N20 sowie mögliche Erweiterungen.
+
 | ID | Priorität | Befund | Vorläufige Umgehung |
 | --- | --- | --- | --- |
-| R04 | P1 | Struktur und PDF werden vor dem Import geprüft; ein Fehler nach Beginn des Projektwechsels kann den Editor weiterhin teilweise umstellen. | Vorher sichern; bei Fehlern neu laden und gespeichertes Projekt öffnen. |
-| R08 | P2 | Kälteträgerwarnungen tragen nun Kantenbezüge und Tabellenmarkierungen; die Zuordnung im Plan und CSV ist noch nicht durchgehend geprüft. | Globale Meldungen und Einzelwerte prüfen. |
-| R09 | P2 | Die Ergebnisbreiten wurden angepasst, aber die Darstellung bei mehreren Fensterbreiten wurde noch nicht visuell nachgeprüft. | Werte bei engen Fenstern über den CSV-Export prüfen. |
+| N01 | P1 | Leere Zahlenfelder der Berechnung zählen als 0 und können ein scheinbar gültiges Ergebnis liefern. | Vor dem Berechnen alle Eingabefelder auf Vollständigkeit prüfen. |
+| N02 | P1, fachlich zu klären | Die gesamte Sauggasüberhitzung zählt als Nutzkälte; bei kleinerer Nutzüberhitzung ist der Massenstrom zu niedrig. | Eingestellte Überhitzung fachlich prüfen. |
+| N03 | P1 | Die Automatik vergrößert die Flüssigkeitsleitung auch dann, wenn allein der Höhenunterschied die Grenze überschreitet. | Bei Kühlstellen oberhalb des Starts Größe manuell wählen und Unterkühlung prüfen. |
+| N04–N12 | P2 | Unter anderem Rückgängig, Ergebnisbreite (R09 erneut), Fangbereich, verwaiste T-Stücke, CSV-Einstufung (R08, Kältemittel), Teillast und Speichern. | Siehe Review vom 22. Dezember; Seitenleiste für Ergebnisse auf mindestens 490 px ziehen. |
 
-R01–R03, R05–R07 und R11 sind mit den dokumentierten Regressionsfällen behoben beziehungsweise mitigiert. R10 ist für den reproduzierten Mischdatensatz durch eine Momentaufnahme korrigiert; eine serialisierte Speicherwarteschlange und Browserprüfung unter verzögertem IndexedDB-Zugriff fehlen noch. Ein Browser-Datenverlust wurde nicht nachgewiesen.
+R04 ist laut [zweitem Folgebericht](docs/reviews/2026-11-26/FOLLOWUP-2.md) umgesetzt und durch Tests abgesichert. R01–R03, R05–R07 und R11 sind mit den dokumentierten Regressionsfällen behoben beziehungsweise mitigiert. R10 ist für den reproduzierten Mischdatensatz durch eine Momentaufnahme korrigiert; eine Speicherwarteschlange ist vorhanden, der Betrieb in mehreren Fenstern ist nicht abgesichert. Zu R10 wurde kein Datenverlust im Browser nachgewiesen; ein importierter Plan ohne Netz wird dagegen nicht gespeichert (N10).
 
 ## Bekannte Einschränkungen
 
