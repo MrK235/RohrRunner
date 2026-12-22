@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { compactSource } from './helpers/source.mjs';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 
-const app = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
+const app = compactSource('src/app.js');
 const setToolSource = app.split('\n').find(line => line.includes('function setTool('));
 const selectPointSource = app.split('\n').find(line => line.includes('function selectCalibrationPoint('));
 

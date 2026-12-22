@@ -8,10 +8,11 @@ import { performance } from 'node:perf_hooks';
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { compactSource } from '../tests/helpers/source.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
-const app = read('src/app.js');
+const app = compactSource('src/app.js');
 const sourceFunction = name => {
   const lines = app.split(/\r?\n/), start = lines.findIndex(line => new RegExp(`^  (?:async )?function ${name}\\(`).test(line));
   assert.ok(start >= 0, `Funktion fehlt: ${name}`);

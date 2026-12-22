@@ -9,12 +9,12 @@
     let removed = false;
     for (const registration of registrations) {
       if (!registration.scope.startsWith(location.origin + '/')) continue;
-      removed = await registration.unregister() || removed;
+      removed = (await registration.unregister()) || removed;
     }
     if ('caches' in window) {
       for (const name of await caches.keys()) {
         if (!name.startsWith('rohrrunner-pwa-')) continue;
-        removed = await caches.delete(name) || removed;
+        removed = (await caches.delete(name)) || removed;
       }
     }
     if (controlled && removed) location.reload();

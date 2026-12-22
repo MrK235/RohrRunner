@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { compactSource } from './helpers/source.mjs';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 
@@ -11,7 +12,7 @@ runInContext(read('src/editor-core.js'), createContext(context), { filename: 'ed
 const editor = context.RohrRunnerEditor;
 
 test('Standard-Betriebspunkte sind je Kältemittel konsistent mit der Oberfläche', () => {
-  const app=read('src/app.js'),html=read('index.html');
+  const app=compactSource('src/app.js'),html=read('index.html');
   const definitions=app.match(/  const defaults=\{[^\n]+\};\r?\n  const defaultsForFluid=[^\n]+;/)?.[0];
   assert.ok(definitions,'Vorgaben und Kältemittelauswahl vorhanden');
   const getDefaults=runInContext(`${definitions}\ndefaultsForFluid`,createContext({}));
@@ -48,7 +49,7 @@ test('jeder Leitungs-Klick erzeugt genau einen rechtwinkligen Richtungsabschnitt
 });
 
 test('Doppelklick auf freier Fläche beendet die Leitung mit einem T-Stück', () => {
-  const app=read('src/app.js'),implementation=app.match(/  function finishPipeAt\(point\)\{[^\n]+\}/)?.[0];
+  const app=compactSource('src/app.js'),implementation=app.match(/  function finishPipeAt\(point\)\{[^\n]+\}/)?.[0];
   assert.ok(implementation);
   const connections=[],project={nodes:[{id:'start',type:'start',x:0,y:0}],edges:[]};
   const sandbox={
@@ -164,7 +165,7 @@ test('beim Löschen eines T-Abzweigs wird die verbleibende Leitung verbunden', (
 });
 
 test('eine von PDF.js abgelöste PDF wird vor dem Projektexport wiederhergestellt', async () => {
-  const app = read('src/app.js');
+  const app = compactSource('src/app.js');
   const helper = app.match(/async function projectPdfBytes\(\)\{[^\n]*\}/)?.[0];
   const serializer = app.match(/async function projectFile\(\)\{[^\n]*\}/)?.[0];
   const base64 = app.match(/const toBase64=bytes=>\{[^\n]*\};/)?.[0];
@@ -184,7 +185,7 @@ test('eine von PDF.js abgelöste PDF wird vor dem Projektexport wiederhergestell
 });
 
 test('Rohrangaben an senkrechter Leitung haben Vorrang vor Kühlstellennamen', () => {
-  const app = read('src/app.js');
+  const app = compactSource('src/app.js');
   const layout = app.slice(app.indexOf('function layoutNetworkLabels(){'), app.indexOf('function drawNetwork(){'));
   const displayLabel = app.match(/function displaySizeLabel\(row\)\{[^\n]*\}/)?.[0];
   assert.ok(layout.indexOf('const annotations=[]') < layout.indexOf('const nodeLabels=new Map()'));
@@ -218,7 +219,7 @@ test('Rohrangaben an senkrechter Leitung haben Vorrang vor Kühlstellennamen', (
 });
 
 test('Ergebnis-Nachrechnung hält alle anderen Rohrgrößen fest, ohne den Editor zu ändern', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js');
   const helper=app.slice(app.indexOf('function projectForCalculation('),app.indexOf('  function resultStatusByEdge(')).trim();
   const project={nodes:[],edges:[
     {id:'a',thermal:{suction:{mode:'manual',sizeId:'28x1.5'},liquid:{mode:'auto'}}},
@@ -241,7 +242,7 @@ test('Ergebnis-Nachrechnung hält alle anderen Rohrgrößen fest, ohne den Edito
 });
 
 test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente ab', () => {
-  const html = read('index.html'), app = read('src/app.js');
+  const html = read('index.html'), app = compactSource('src/app.js');
   assert.match(html, /src\/editor-core\.js/);
   assert.match(html, /id="nodeLoad" type="text" inputmode="decimal"/);
   assert.match(app, /addEventListener\('click',selectCalibrationPoint,true\)/);

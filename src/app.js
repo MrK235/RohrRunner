@@ -1,547 +1,5508 @@
 (() => {
   'use strict';
-  const $ = id => document.getElementById(id), svgNS='http://www.w3.org/2000/svg', STORAGE='rohrrunner.project.v1', DB_NAME='rohrrunner.projects.v1', ACTIVE='rohrrunner.activeProject.v1', appScriptUrl=document.currentScript.src, Editor=window.RohrRunnerEditor;
-  const THEME_STORAGE='rohrrunner.theme.v1',systemTheme=window.matchMedia?.('(prefers-color-scheme: light)');
-  let themeMode='auto';try{themeMode=localStorage.getItem(THEME_STORAGE)||'auto'}catch{}if(!['light','dark'].includes(themeMode))themeMode='auto';
-  function setTheme(mode,save=true){themeMode=mode;const light=mode==='light'||mode==='auto'&&systemTheme?.matches;document.documentElement.dataset.theme=light?'light':'dark';const button=$('themeToggle');if(button){button.dataset.mode=mode;button.setAttribute('aria-label',`Design: ${{auto:'Automatisch (Systemeinstellung)',light:'Hell',dark:'Dunkel'}[mode]}`);button.title=`Design: ${{auto:'Automatisch (Systemeinstellung)',light:'Hell',dark:'Dunkel'}[mode]} · Klicken zum Wechseln`}document.querySelector('meta[name="theme-color"]')?.setAttribute('content',light?'#f2f5f6':'#101b24');if(save){try{localStorage.setItem(THEME_STORAGE,mode)}catch{}}}
-  setTheme(themeMode,false);
-  systemTheme?.addEventListener?.('change',()=>{if(themeMode==='auto')setTheme('auto',false)});
-  $('themeToggle').addEventListener('click',()=>setTheme({auto:'light',light:'dark',dark:'auto'}[themeMode]));
-  if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc=new URL('../vendor/pdfjs/pdf.worker.min.js',appScriptUrl).href;
-  const defaults={mode:'refrigerant',fluid:'R513A',secondaryFluid:'WATER',glycolConcentrationMassPercent:30,supplyTemperatureC:6,returnTemperatureC:12,secondaryPipeSeries:'viega-temponox',secondaryPressureLimitKPa:50,secondaryMaxVelocityMS:1.5,secondaryRoughnessMicroM:1.5,simultaneity:1,evaporationC:-10,condensationC:45,superheatK:25,subcoolingK:2,suctionLimitK:2,liquidLimitK:1,minVelocityMS:7,maxVelocityMS:30,designPressureBar:28,roughnessMicroM:1.5,fittingsFactor:1.5,viscosityMarginPercent:15};
-  const defaultsForFluid=fluid=>({...defaults,fluid,...(fluid==='R744'?{condensationC:5,designPressureBar:100}:{})});
-  const fresh=()=>({id:'rr-'+crypto.randomUUID(),name:'Neues Rohrnetz',nodes:[],edges:[],calibration:0,settings:{...defaults}});
-  let project=fresh(),tool='select',selection=null,multiSelection=new Set(),pipeStart=null,pipePoints=[],pipeAxis=null,pipeHover=null,pipeCornerHistory=[],pipeStartSplit=false,zoom=1,pan={x:0,y:0},zoomTarget=1,panTarget={x:0,y:0},zoomFrame=0,zoomTime=0,pdf=null,pdfBytes=null,pdfName='',renderViewport=null,worker=null,workerUnavailable=false,workerSourceLoading=null,workerStarting=null,workerUrl=null,pending=new Map(),runId=0,calculationStatusTimer=null,history=[],future=[],calibrationPoints=[],calibrationPending=false,calibrationHover=null,dragPan=null,networkDrag=null,panMoved=false,ignoreCanvasClick=false,spaceDown=false,pdfRenderTask=null,baseScale=1,dirty=true;
-  const stage=$('stage'), net=$('network'), canvas=$('pdfCanvas'), ctx=canvas.getContext('2d');
-  const resizeHandle=$('inspectorResize'),shell=document.querySelector('.shell');
-  const setInspectorWidth=value=>{const width=Math.max(300,Math.min(600,Math.min(window.innerWidth-420,value)));shell.style.setProperty('--inspector-width',width+'px');resizeHandle.setAttribute('aria-valuenow',String(Math.round(width)))};
-  try{setInspectorWidth(Number(localStorage.getItem('rohrrunner.inspectorWidth.v1'))||390)}catch{setInspectorWidth(390)}
-  resizeHandle.addEventListener('pointerdown',event=>{resizeHandle.setPointerCapture(event.pointerId);event.preventDefault()});
-  resizeHandle.addEventListener('pointermove',event=>{if(!resizeHandle.hasPointerCapture(event.pointerId))return;setInspectorWidth(window.innerWidth-event.clientX)});
-  resizeHandle.addEventListener('pointerup',event=>{resizeHandle.releasePointerCapture(event.pointerId);try{localStorage.setItem('rohrrunner.inspectorWidth.v1',resizeHandle.getAttribute('aria-valuenow'))}catch{}});
-  resizeHandle.addEventListener('keydown',event=>{if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;event.preventDefault();setInspectorWidth(Number(resizeHandle.getAttribute('aria-valuenow'))+(event.key==='ArrowLeft'?20:-20));try{localStorage.setItem('rohrrunner.inspectorWidth.v1',resizeHandle.getAttribute('aria-valuenow'))}catch{}});
+  const $ = id => document.getElementById(id),
+    svgNS = 'http://www.w3.org/2000/svg',
+    STORAGE = 'rohrrunner.project.v1',
+    DB_NAME = 'rohrrunner.projects.v1',
+    ACTIVE = 'rohrrunner.activeProject.v1',
+    appScriptUrl = document.currentScript.src,
+    Editor = window.RohrRunnerEditor;
+  const THEME_STORAGE = 'rohrrunner.theme.v1',
+    systemTheme = window.matchMedia?.('(prefers-color-scheme: light)');
+  let themeMode = 'auto';
+  try {
+    themeMode = localStorage.getItem(THEME_STORAGE) || 'auto';
+  } catch {}
+  if (!['light', 'dark'].includes(themeMode)) themeMode = 'auto';
+  function setTheme(mode, save = true) {
+    themeMode = mode;
+    const light = mode === 'light' || (mode === 'auto' && systemTheme?.matches);
+    document.documentElement.dataset.theme = light ? 'light' : 'dark';
+    const button = $('themeToggle');
+    if (button) {
+      button.dataset.mode = mode;
+      button.setAttribute(
+        'aria-label',
+        `Design: ${{auto: 'Automatisch (Systemeinstellung)', light: 'Hell', dark: 'Dunkel'}[mode]}`
+      );
+      button.title = `Design: ${{auto: 'Automatisch (Systemeinstellung)', light: 'Hell', dark: 'Dunkel'}[mode]} · Klicken zum Wechseln`;
+    }
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f2f5f6' : '#101b24');
+    if (save) {
+      try {
+        localStorage.setItem(THEME_STORAGE, mode);
+      } catch {}
+    }
+  }
+  setTheme(themeMode, false);
+  systemTheme?.addEventListener?.('change', () => {
+    if (themeMode === 'auto') setTheme('auto', false);
+  });
+  $('themeToggle').addEventListener('click', () => setTheme({auto: 'light', light: 'dark', dark: 'auto'}[themeMode]));
+  if (window.pdfjsLib)
+    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.js', appScriptUrl).href;
+  const defaults = {
+    mode: 'refrigerant',
+    fluid: 'R513A',
+    secondaryFluid: 'WATER',
+    glycolConcentrationMassPercent: 30,
+    supplyTemperatureC: 6,
+    returnTemperatureC: 12,
+    secondaryPipeSeries: 'viega-temponox',
+    secondaryPressureLimitKPa: 50,
+    secondaryMaxVelocityMS: 1.5,
+    secondaryRoughnessMicroM: 1.5,
+    simultaneity: 1,
+    evaporationC: -10,
+    condensationC: 45,
+    superheatK: 25,
+    subcoolingK: 2,
+    suctionLimitK: 2,
+    liquidLimitK: 1,
+    minVelocityMS: 7,
+    maxVelocityMS: 30,
+    designPressureBar: 28,
+    roughnessMicroM: 1.5,
+    fittingsFactor: 1.5,
+    viscosityMarginPercent: 15
+  };
+  const defaultsForFluid = fluid => ({
+    ...defaults,
+    fluid,
+    ...(fluid === 'R744' ? {condensationC: 5, designPressureBar: 100} : {})
+  });
+  const fresh = () => ({
+    id: 'rr-' + crypto.randomUUID(),
+    name: 'Neues Rohrnetz',
+    nodes: [],
+    edges: [],
+    calibration: 0,
+    settings: {...defaults}
+  });
+  let project = fresh(),
+    tool = 'select',
+    selection = null,
+    multiSelection = new Set(),
+    pipeStart = null,
+    pipePoints = [],
+    pipeAxis = null,
+    pipeHover = null,
+    pipeCornerHistory = [],
+    pipeStartSplit = false,
+    zoom = 1,
+    pan = {x: 0, y: 0},
+    zoomTarget = 1,
+    panTarget = {x: 0, y: 0},
+    zoomFrame = 0,
+    zoomTime = 0,
+    pdf = null,
+    pdfBytes = null,
+    pdfName = '',
+    renderViewport = null,
+    worker = null,
+    workerUnavailable = false,
+    workerSourceLoading = null,
+    workerStarting = null,
+    workerUrl = null,
+    pending = new Map(),
+    runId = 0,
+    calculationStatusTimer = null,
+    history = [],
+    future = [],
+    calibrationPoints = [],
+    calibrationPending = false,
+    calibrationHover = null,
+    dragPan = null,
+    networkDrag = null,
+    panMoved = false,
+    ignoreCanvasClick = false,
+    spaceDown = false,
+    pdfRenderTask = null,
+    baseScale = 1,
+    dirty = true;
+  const stage = $('stage'),
+    net = $('network'),
+    canvas = $('pdfCanvas'),
+    ctx = canvas.getContext('2d');
+  const resizeHandle = $('inspectorResize'),
+    shell = document.querySelector('.shell');
+  const setInspectorWidth = value => {
+    const width = Math.max(300, Math.min(600, Math.min(window.innerWidth - 420, value)));
+    shell.style.setProperty('--inspector-width', width + 'px');
+    resizeHandle.setAttribute('aria-valuenow', String(Math.round(width)));
+  };
+  try {
+    setInspectorWidth(Number(localStorage.getItem('rohrrunner.inspectorWidth.v1')) || 390);
+  } catch {
+    setInspectorWidth(390);
+  }
+  resizeHandle.addEventListener('pointerdown', event => {
+    resizeHandle.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  resizeHandle.addEventListener('pointermove', event => {
+    if (!resizeHandle.hasPointerCapture(event.pointerId)) return;
+    setInspectorWidth(window.innerWidth - event.clientX);
+  });
+  resizeHandle.addEventListener('pointerup', event => {
+    resizeHandle.releasePointerCapture(event.pointerId);
+    try {
+      localStorage.setItem('rohrrunner.inspectorWidth.v1', resizeHandle.getAttribute('aria-valuenow'));
+    } catch {}
+  });
+  resizeHandle.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    setInspectorWidth(Number(resizeHandle.getAttribute('aria-valuenow')) + (event.key === 'ArrowLeft' ? 20 : -20));
+    try {
+      localStorage.setItem('rohrrunner.inspectorWidth.v1', resizeHandle.getAttribute('aria-valuenow'));
+    } catch {}
+  });
 
-  const uid=prefix=>`${prefix}-${crypto.randomUUID().slice(0,8)}`;
-  const clone=value=>JSON.parse(JSON.stringify(value));
-  const snapshot=()=>JSON.stringify({project,selection});
-  function remember(){history.push(snapshot());if(history.length>80)history.shift();future=[];updateHistoryButtons()}
-  function restore(value){const state=JSON.parse(value);project=state.project;selection=state.selection;multiSelection.clear();renderAll();invalidate()}
-  function undo(){if(!history.length)return;future.push(snapshot());resetPipe();restore(history.pop());updateHistoryButtons()}
-  function redo(){if(!future.length)return;history.push(snapshot());resetPipe();restore(future.pop());updateHistoryButtons()}
-  function settingsFromUI(){const s={};for(const input of document.querySelectorAll('[data-setting]'))s[input.dataset.setting]=input.tagName==='SELECT'?input.value:Number(input.value);return s}
-  function hasManualPipeSizes(){return project.edges.some(edge=>edge.riserSizeId||['suction','liquid'].some(type=>edge.thermal?.[type]?.mode==='manual'))}
-  function setInspectorTab(id){for(const button of document.querySelectorAll('.inspector-tab')){const selected=button.dataset.panel===id;button.classList.toggle('active',selected);button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1}for(const panel of document.querySelectorAll('.inspector-panel')){const selected=panel.id===id;panel.hidden=!selected;panel.classList.toggle('hidden',!selected)}}
-  function syncSizingResetButton(){$('resetSizing').disabled=!hasManualPipeSizes()&&!project.lastResult}
-  function markResultsStale(){const box=$('issues');if(!box.querySelector('.result-stale')){const note=document.createElement('div');note.className='issue result-stale';note.textContent='Ergebnis veraltet · Netz oder Betriebspunkt wurde geändert. Für aktuelle Werte erneut berechnen.';box.prepend(note)}box.classList.remove('hidden');$('results').dataset.stale='1'}
-  function invalidate(){dirty=true;if(calculationStatusTimer!==null){runId++;clearInterval(calculationStatusTimer);calculationStatusTimer=null;abortWorkerJobs();$('calculate').disabled=false;$('calculate').innerHTML='<span>Netz berechnen</span>';}if(project.lastResult){project.resultStale=true;const status=$('materials').querySelector('.material-stale');if(status)status.textContent='Dimensionierung veraltet · nach erneuter Berechnung aktualisieren.';else{const note=document.createElement('p');note.className='material-stale';note.textContent='Dimensionierung veraltet · nach erneuter Berechnung aktualisieren.';$('materials').prepend(note)}}$('calcBadge').className='badge draft';$('calcBadge').innerHTML='<i></i> ENTWURF';$('calcBadge').title='';$('calculate').classList.remove('ready');$('exportCsv').classList.add('hidden');$('exportMaterialsCsv').classList.add('hidden');if($('results').dataset.hasResult==='1')markResultsStale();syncSizingResetButton();syncRiserButtons();drawNetwork();scheduleSave()}
-  let projectDb=null,projectDbReady=null,projectHasBeenSaved=false,saveQueue=Promise.resolve();
-  function openProjectDb(){if(projectDbReady)return projectDbReady;projectDbReady=new Promise((resolve,reject)=>{if(!window.indexedDB){reject(new Error('IndexedDB ist nicht verfügbar.'));return}const request=indexedDB.open(DB_NAME,1);request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains('projects'))request.result.createObjectStore('projects',{keyPath:'id'})};request.onsuccess=()=>{projectDb=request.result;resolve(projectDb)};request.onerror=()=>reject(request.error)});return projectDbReady}
-  async function storedProjects(){const db=await openProjectDb();return new Promise((resolve,reject)=>{const request=db.transaction('projects').objectStore('projects').getAll();request.onsuccess=()=>resolve(request.result||[]);request.onerror=()=>reject(request.error)})}
-  async function putStoredProject(record){const db=await openProjectDb();return new Promise((resolve,reject)=>{const tx=db.transaction('projects','readwrite');tx.objectStore('projects').put(record);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}
-  async function removeStoredProject(id){const db=await openProjectDb();return new Promise((resolve,reject)=>{const tx=db.transaction('projects','readwrite');tx.objectStore('projects').delete(id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
-  async function maybeAutoSnapshot(savedProject){
-    const records=await storedProjects(),previous=records.find(item=>item.id===savedProject.id);
-    if(!previous||previous.snapshotOf)return;
-    const now=Date.now(),snapshots=records.filter(item=>item.snapshotOf===savedProject.id&&item.automaticSnapshotAt).sort((a,b)=>a.automaticSnapshotAt-b.automaticSnapshotAt);
-    if(now-(snapshots.at(-1)?.automaticSnapshotAt||previous.updatedAt)<15*60*1000)return;
-    if(JSON.stringify([previous.nodes,previous.edges,previous.settings,previous.calibration,previous.name])===JSON.stringify([savedProject.nodes,savedProject.edges,savedProject.settings,savedProject.calibration,savedProject.name]))return;
-    const copy={...previous,id:'rr-'+crypto.randomUUID(),name:(previous.name||'Projekt')+' · Automatisch '+new Date(now).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}),snapshotOf:savedProject.id,automaticSnapshotAt:now,updatedAt:now};
-    await putStoredProject(copy);
-    for(const stale of snapshots.slice(0,Math.max(0,snapshots.length-4)))await removeStoredProject(stale.id);
+  const uid = prefix => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const snapshot = () => JSON.stringify({project, selection});
+  function remember() {
+    history.push(snapshot());
+    if (history.length > 80) history.shift();
+    future = [];
+    updateHistoryButtons();
   }
-  function persistProject(){
-    if(!projectHasBeenSaved&&!project.nodes.length){$('saveState').innerHTML='<i></i> Noch nicht gespeichert';return Promise.resolve(false)}
-    project.name=$('projectName').value.trim()||'Neues Rohrnetz';project.settings=settingsFromUI();
-    const savedProject=clone(project),savedPdfName=pdfName,bytesReady=projectPdfBytes();bytesReady.catch(()=>{});
-    const job=saveQueue.catch(()=>{}).then(async()=>{const bytes=await bytesReady;try{await maybeAutoSnapshot(savedProject)}catch(error){console.warn('Automatischer Projektstand konnte nicht gesichert werden.',error)}await putStoredProject({...savedProject,version:1,pdfName:savedPdfName,pdfBytes:bytes?new Uint8Array(bytes):null,updatedAt:Date.now()});if(project.id===savedProject.id){projectHasBeenSaved=true;localStorage.setItem(ACTIVE,savedProject.id);$('saveState').innerHTML='<i></i> Gespeichert'}renderProjectList();return true});
-    saveQueue=job;return job;
+  function restore(value) {
+    const state = JSON.parse(value);
+    project = state.project;
+    selection = state.selection;
+    multiSelection.clear();
+    renderAll();
+    invalidate();
   }
-  function scheduleSave(){clearTimeout(scheduleSave.timer);if(!projectHasBeenSaved&&!project.nodes.length){$('saveState').innerHTML='<i></i> Noch nicht gespeichert';return}$('saveState').innerHTML='<i class="saving"></i> Speichert …';scheduleSave.timer=setTimeout(()=>persistProject().catch(()=>{$('saveState').innerHTML='<i class="warn"></i> Speicherung fehlgeschlagen'}),180)}
-  function abortWorkerJobs(){const busy=pending.size>0;pending.clear();if(busy&&worker){worker.terminate();worker=null}}
-  function stopPreviousCalculation(){runId++;clearInterval(calculationStatusTimer);calculationStatusTimer=null;abortWorkerJobs();$('calculate').disabled=false;$('calculate').innerHTML='<span>Netz berechnen</span>'}
-  function clearResultsView(){
-    $('results').dataset.hasResult='';$('results').innerHTML='<div class="result-placeholder"><span>◌</span><p>Berechnung starten, um Rohrgrößen und Druckverluste zu ermitteln.</p></div>';
-    $('materials').innerHTML='<div class="result-placeholder"><span>◌</span><p>Nach der Berechnung erscheinen hier die summierten Materialgrößen.</p></div>';
-    $('issues').replaceChildren();$('issues').classList.add('hidden');$('calculationError').replaceChildren();$('calculationError').classList.add('hidden');
-    $('exportCsv').classList.add('hidden');$('exportMaterialsCsv').classList.add('hidden');
+  function undo() {
+    if (!history.length) return;
+    future.push(snapshot());
+    resetPipe();
+    restore(history.pop());
+    updateHistoryButtons();
   }
-  function startEmpty(){project=fresh();multiSelection.clear();projectHasBeenSaved=false;pdfName='';pdfBytes=null;$('projectName').value=project.name;renderAll()}
-  function renderProjectList(){const list=$('projectList');if(!list)return;storedProjects().then(records=>{records.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));list.replaceChildren();if(!records.length){list.innerHTML='<p class="project-empty">Noch keine gespeicherten Projekte.</p>';return}for(const record of records){const row=document.createElement('article');row.className='project-row';const isCurrent=record.id===project.id;row.classList.toggle('current',isCurrent);const info=document.createElement('div');info.className='project-row-info';const title=document.createElement('b');title.textContent=record.name||'Unbenanntes Projekt';const detail=document.createElement('small');const changed=record.updatedAt?new Date(record.updatedAt).toLocaleString('de-DE',{dateStyle:'medium',timeStyle:'short'}):'';detail.textContent=`${changed?`Geändert ${changed} · `:''}${record.snapshotOf?'Sicherungsstand · ':''}${record.pdfName||'Ohne PDF'} · ${record.nodes?.length||0} Knoten · ${record.edges?.length||0} Leitungen`;if(isCurrent){const tag=document.createElement('span');tag.className='project-current';tag.textContent='Geöffnet';title.append(' ',tag)}info.append(title,detail);const actions=document.createElement('div');actions.className='project-row-actions';for(const [action,label] of [['open','Öffnen'],['snapshot','Stand sichern'],['download','Herunterladen'],['rename','Umbenennen'],['delete','Löschen']]){const button=document.createElement('button');button.type='button';button.className=action==='open'?'primary':'secondary';button.dataset.projectAction=action;button.dataset.projectId=record.id;button.textContent=label;if(action==='download')button.title='Nur die .rohrrunner-Projektdatei herunterladen';actions.append(button)}row.append(info,actions);list.append(row)}}).catch(()=>{list.textContent='Projektliste konnte nicht geladen werden.'})}
-  function confirmInApp(title,message,acceptLabel){
-    const dialog=$('confirmDialog');$('confirmTitle').textContent=title;$('confirmMessage').textContent=message;$('confirmAccept').textContent=acceptLabel;
-    return new Promise(resolve=>{dialog.returnValue='';const finish=()=>{dialog.removeEventListener('close',finish);resolve(dialog.returnValue==='accept')};dialog.addEventListener('close',finish);$('confirmAccept').onclick=()=>dialog.close('accept');dialog.showModal()});
+  function redo() {
+    if (!future.length) return;
+    history.push(snapshot());
+    resetPipe();
+    restore(future.pop());
+    updateHistoryButtons();
   }
-  function storedResultUsable(candidate){return !!(candidate.lastResult&&!candidate.resultStale&&!candidate.lastResult.issues?.some(issue=>(issue.type==='velocity'&&!issue.edgeId)||(['suction','liquid','phase'].includes(issue.type)&&!issue.edgeIds)))}
-  async function switchProject(next,{saved=false,bytes=null,pdfLabel='',name='',storedResult=false}={}){
-    const prepared=bytes?await preparePdfDocument(bytes):null;
-    const previous={project,saved:projectHasBeenSaved,history,future,selection,pdf,pdfPage,pdfBytes,pdfName,renderViewport,zoom:zoomTarget,pan:{...panTarget},settings:settingsFromUI(),name:$('projectName').value,storedResult:$('results').dataset.hasResult==='1'&&storedResultUsable(project)};
-    const applyState=state=>{
-      clearTimeout(scheduleSave.timer);stopPreviousCalculation();pdfRenderTask?.cancel();cancelAnimationFrame(zoomFrame);zoomFrame=0;
-      project=state.project;projectHasBeenSaved=state.saved;history=state.history;future=state.future;selection=state.selection;multiSelection.clear();
-      pdf=state.pdf;pdfPage=state.pdfPage;pdfBytes=state.pdfBytes;pdfName=state.pdfName;renderViewport=state.renderViewport;zoom=zoomTarget=state.zoom;pan={...state.pan};panTarget={...state.pan};
-      if(!pdf){canvas.width=1;canvas.height=1}else $('emptyState').classList.add('hidden');
-      $('pageLabel').textContent=pdf?`${pdfName} · Seite 1`:'Netzwerk 01';$('projectName').value=state.name;
-      for(const [k,v] of Object.entries(defaults)){const input=document.querySelector(`[data-setting="${k}"]`);if(input)input.value=v}
-      for(const [k,v] of Object.entries(state.settings||{})){const input=document.querySelector(`[data-setting="${k}"]`);if(input)input.value=v}
-      updateHistoryButtons();clearResultsView();renderAll();updateScale();fitSurface();
-      if(state.storedResult&&storedResultUsable(project))showResult(project.lastResult);else invalidate();
+  function settingsFromUI() {
+    const s = {};
+    for (const input of document.querySelectorAll('[data-setting]'))
+      s[input.dataset.setting] = input.tagName === 'SELECT' ? input.value : Number(input.value);
+    return s;
+  }
+  function hasManualPipeSizes() {
+    return project.edges.some(
+      edge => edge.riserSizeId || ['suction', 'liquid'].some(type => edge.thermal?.[type]?.mode === 'manual')
+    );
+  }
+  function setInspectorTab(id) {
+    for (const button of document.querySelectorAll('.inspector-tab')) {
+      const selected = button.dataset.panel === id;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    }
+    for (const panel of document.querySelectorAll('.inspector-panel')) {
+      const selected = panel.id === id;
+      panel.hidden = !selected;
+      panel.classList.toggle('hidden', !selected);
+    }
+  }
+  function syncSizingResetButton() {
+    $('resetSizing').disabled = !hasManualPipeSizes() && !project.lastResult;
+  }
+  function markResultsStale() {
+    const box = $('issues');
+    if (!box.querySelector('.result-stale')) {
+      const note = document.createElement('div');
+      note.className = 'issue result-stale';
+      note.textContent =
+        'Ergebnis veraltet · Netz oder Betriebspunkt wurde geändert. Für aktuelle Werte erneut berechnen.';
+      box.prepend(note);
+    }
+    box.classList.remove('hidden');
+    $('results').dataset.stale = '1';
+  }
+  function invalidate() {
+    dirty = true;
+    if (calculationStatusTimer !== null) {
+      runId++;
+      clearInterval(calculationStatusTimer);
+      calculationStatusTimer = null;
+      abortWorkerJobs();
+      $('calculate').disabled = false;
+      $('calculate').innerHTML = '<span>Netz berechnen</span>';
+    }
+    if (project.lastResult) {
+      project.resultStale = true;
+      const status = $('materials').querySelector('.material-stale');
+      if (status) status.textContent = 'Dimensionierung veraltet · nach erneuter Berechnung aktualisieren.';
+      else {
+        const note = document.createElement('p');
+        note.className = 'material-stale';
+        note.textContent = 'Dimensionierung veraltet · nach erneuter Berechnung aktualisieren.';
+        $('materials').prepend(note);
+      }
+    }
+    $('calcBadge').className = 'badge draft';
+    $('calcBadge').innerHTML = '<i></i> ENTWURF';
+    $('calcBadge').title = '';
+    $('calculate').classList.remove('ready');
+    $('exportCsv').classList.add('hidden');
+    $('exportMaterialsCsv').classList.add('hidden');
+    if ($('results').dataset.hasResult === '1') markResultsStale();
+    syncSizingResetButton();
+    syncRiserButtons();
+    drawNetwork();
+    scheduleSave();
+  }
+  let projectDb = null,
+    projectDbReady = null,
+    projectHasBeenSaved = false,
+    saveQueue = Promise.resolve();
+  function openProjectDb() {
+    if (projectDbReady) return projectDbReady;
+    projectDbReady = new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error('IndexedDB ist nicht verfügbar.'));
+        return;
+      }
+      const request = indexedDB.open(DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains('projects'))
+          request.result.createObjectStore('projects', {keyPath: 'id'});
+      };
+      request.onsuccess = () => {
+        projectDb = request.result;
+        resolve(projectDb);
+      };
+      request.onerror = () => reject(request.error);
+    });
+    return projectDbReady;
+  }
+  async function storedProjects() {
+    const db = await openProjectDb();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction('projects').objectStore('projects').getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  async function putStoredProject(record) {
+    const db = await openProjectDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('projects', 'readwrite');
+      tx.objectStore('projects').put(record);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+  async function removeStoredProject(id) {
+    const db = await openProjectDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('projects', 'readwrite');
+      tx.objectStore('projects').delete(id);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  async function maybeAutoSnapshot(savedProject) {
+    const records = await storedProjects(),
+      previous = records.find(item => item.id === savedProject.id);
+    if (!previous || previous.snapshotOf) return;
+    const now = Date.now(),
+      snapshots = records
+        .filter(item => item.snapshotOf === savedProject.id && item.automaticSnapshotAt)
+        .sort((a, b) => a.automaticSnapshotAt - b.automaticSnapshotAt);
+    if (now - (snapshots.at(-1)?.automaticSnapshotAt || previous.updatedAt) < 15 * 60 * 1000) return;
+    if (
+      JSON.stringify([previous.nodes, previous.edges, previous.settings, previous.calibration, previous.name]) ===
+      JSON.stringify([
+        savedProject.nodes,
+        savedProject.edges,
+        savedProject.settings,
+        savedProject.calibration,
+        savedProject.name
+      ])
+    )
+      return;
+    const copy = {
+      ...previous,
+      id: 'rr-' + crypto.randomUUID(),
+      name:
+        (previous.name || 'Projekt') +
+        ' · Automatisch ' +
+        new Date(now).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'}),
+      snapshotOf: savedProject.id,
+      automaticSnapshotAt: now,
+      updatedAt: now
     };
-    try{applyState({project:next,saved,history:[],future:[],selection:null,pdf:prepared?.pdf||null,pdfPage:prepared?.page||null,pdfBytes:prepared?.bytes||null,pdfName:pdfLabel,renderViewport:prepared?.viewport||null,zoom:1,pan:{x:0,y:0},settings:next.settings||{},name,storedResult})}
-    catch(error){
-      Promise.resolve(prepared?.pdf?.destroy?.()).catch(()=>{});
-      try{applyState(previous)}catch{}
+    await putStoredProject(copy);
+    for (const stale of snapshots.slice(0, Math.max(0, snapshots.length - 4))) await removeStoredProject(stale.id);
+  }
+  function persistProject() {
+    if (!projectHasBeenSaved && !project.nodes.length) {
+      $('saveState').innerHTML = '<i></i> Noch nicht gespeichert';
+      return Promise.resolve(false);
+    }
+    project.name = $('projectName').value.trim() || 'Neues Rohrnetz';
+    project.settings = settingsFromUI();
+    const savedProject = clone(project),
+      savedPdfName = pdfName,
+      bytesReady = projectPdfBytes();
+    bytesReady.catch(() => {});
+    const job = saveQueue
+      .catch(() => {})
+      .then(async () => {
+        const bytes = await bytesReady;
+        try {
+          await maybeAutoSnapshot(savedProject);
+        } catch (error) {
+          console.warn('Automatischer Projektstand konnte nicht gesichert werden.', error);
+        }
+        await putStoredProject({
+          ...savedProject,
+          version: 1,
+          pdfName: savedPdfName,
+          pdfBytes: bytes ? new Uint8Array(bytes) : null,
+          updatedAt: Date.now()
+        });
+        if (project.id === savedProject.id) {
+          projectHasBeenSaved = true;
+          localStorage.setItem(ACTIVE, savedProject.id);
+          $('saveState').innerHTML = '<i></i> Gespeichert';
+        }
+        renderProjectList();
+        return true;
+      });
+    saveQueue = job;
+    return job;
+  }
+  function scheduleSave() {
+    clearTimeout(scheduleSave.timer);
+    if (!projectHasBeenSaved && !project.nodes.length) {
+      $('saveState').innerHTML = '<i></i> Noch nicht gespeichert';
+      return;
+    }
+    $('saveState').innerHTML = '<i class="saving"></i> Speichert …';
+    scheduleSave.timer = setTimeout(
+      () =>
+        persistProject().catch(() => {
+          $('saveState').innerHTML = '<i class="warn"></i> Speicherung fehlgeschlagen';
+        }),
+      180
+    );
+  }
+  function abortWorkerJobs() {
+    const busy = pending.size > 0;
+    pending.clear();
+    if (busy && worker) {
+      worker.terminate();
+      worker = null;
+    }
+  }
+  function stopPreviousCalculation() {
+    runId++;
+    clearInterval(calculationStatusTimer);
+    calculationStatusTimer = null;
+    abortWorkerJobs();
+    $('calculate').disabled = false;
+    $('calculate').innerHTML = '<span>Netz berechnen</span>';
+  }
+  function clearResultsView() {
+    $('results').dataset.hasResult = '';
+    $('results').innerHTML =
+      '<div class="result-placeholder"><span>◌</span><p>Berechnung starten, um Rohrgrößen und Druckverluste zu ermitteln.</p></div>';
+    $('materials').innerHTML =
+      '<div class="result-placeholder"><span>◌</span><p>Nach der Berechnung erscheinen hier die summierten Materialgrößen.</p></div>';
+    $('issues').replaceChildren();
+    $('issues').classList.add('hidden');
+    $('calculationError').replaceChildren();
+    $('calculationError').classList.add('hidden');
+    $('exportCsv').classList.add('hidden');
+    $('exportMaterialsCsv').classList.add('hidden');
+  }
+  function startEmpty() {
+    project = fresh();
+    multiSelection.clear();
+    projectHasBeenSaved = false;
+    pdfName = '';
+    pdfBytes = null;
+    $('projectName').value = project.name;
+    renderAll();
+  }
+  function renderProjectList() {
+    const list = $('projectList');
+    if (!list) return;
+    storedProjects()
+      .then(records => {
+        records.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        list.replaceChildren();
+        if (!records.length) {
+          list.innerHTML = '<p class="project-empty">Noch keine gespeicherten Projekte.</p>';
+          return;
+        }
+        for (const record of records) {
+          const row = document.createElement('article');
+          row.className = 'project-row';
+          const isCurrent = record.id === project.id;
+          row.classList.toggle('current', isCurrent);
+          const info = document.createElement('div');
+          info.className = 'project-row-info';
+          const title = document.createElement('b');
+          title.textContent = record.name || 'Unbenanntes Projekt';
+          const detail = document.createElement('small');
+          const changed = record.updatedAt
+            ? new Date(record.updatedAt).toLocaleString('de-DE', {dateStyle: 'medium', timeStyle: 'short'})
+            : '';
+          detail.textContent = `${changed ? `Geändert ${changed} · ` : ''}${record.snapshotOf ? 'Sicherungsstand · ' : ''}${record.pdfName || 'Ohne PDF'} · ${record.nodes?.length || 0} Knoten · ${record.edges?.length || 0} Leitungen`;
+          if (isCurrent) {
+            const tag = document.createElement('span');
+            tag.className = 'project-current';
+            tag.textContent = 'Geöffnet';
+            title.append(' ', tag);
+          }
+          info.append(title, detail);
+          const actions = document.createElement('div');
+          actions.className = 'project-row-actions';
+          for (const [action, label] of [
+            ['open', 'Öffnen'],
+            ['snapshot', 'Stand sichern'],
+            ['download', 'Herunterladen'],
+            ['rename', 'Umbenennen'],
+            ['delete', 'Löschen']
+          ]) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = action === 'open' ? 'primary' : 'secondary';
+            button.dataset.projectAction = action;
+            button.dataset.projectId = record.id;
+            button.textContent = label;
+            if (action === 'download') button.title = 'Nur die .rohrrunner-Projektdatei herunterladen';
+            actions.append(button);
+          }
+          row.append(info, actions);
+          list.append(row);
+        }
+      })
+      .catch(() => {
+        list.textContent = 'Projektliste konnte nicht geladen werden.';
+      });
+  }
+  function confirmInApp(title, message, acceptLabel) {
+    const dialog = $('confirmDialog');
+    $('confirmTitle').textContent = title;
+    $('confirmMessage').textContent = message;
+    $('confirmAccept').textContent = acceptLabel;
+    return new Promise(resolve => {
+      dialog.returnValue = '';
+      const finish = () => {
+        dialog.removeEventListener('close', finish);
+        resolve(dialog.returnValue === 'accept');
+      };
+      dialog.addEventListener('close', finish);
+      $('confirmAccept').onclick = () => dialog.close('accept');
+      dialog.showModal();
+    });
+  }
+  function storedResultUsable(candidate) {
+    return !!(
+      candidate.lastResult &&
+      !candidate.resultStale &&
+      !candidate.lastResult.issues?.some(
+        issue =>
+          (issue.type === 'velocity' && !issue.edgeId) ||
+          (['suction', 'liquid', 'phase'].includes(issue.type) && !issue.edgeIds)
+      )
+    );
+  }
+  async function switchProject(
+    next,
+    {saved = false, bytes = null, pdfLabel = '', name = '', storedResult = false} = {}
+  ) {
+    const prepared = bytes ? await preparePdfDocument(bytes) : null;
+    const previous = {
+      project,
+      saved: projectHasBeenSaved,
+      history,
+      future,
+      selection,
+      pdf,
+      pdfPage,
+      pdfBytes,
+      pdfName,
+      renderViewport,
+      zoom: zoomTarget,
+      pan: {...panTarget},
+      settings: settingsFromUI(),
+      name: $('projectName').value,
+      storedResult: $('results').dataset.hasResult === '1' && storedResultUsable(project)
+    };
+    const applyState = state => {
+      clearTimeout(scheduleSave.timer);
+      stopPreviousCalculation();
+      pdfRenderTask?.cancel();
+      cancelAnimationFrame(zoomFrame);
+      zoomFrame = 0;
+      project = state.project;
+      projectHasBeenSaved = state.saved;
+      history = state.history;
+      future = state.future;
+      selection = state.selection;
+      multiSelection.clear();
+      pdf = state.pdf;
+      pdfPage = state.pdfPage;
+      pdfBytes = state.pdfBytes;
+      pdfName = state.pdfName;
+      renderViewport = state.renderViewport;
+      zoom = zoomTarget = state.zoom;
+      pan = {...state.pan};
+      panTarget = {...state.pan};
+      if (!pdf) {
+        canvas.width = 1;
+        canvas.height = 1;
+      } else $('emptyState').classList.add('hidden');
+      $('pageLabel').textContent = pdf ? `${pdfName} · Seite 1` : 'Netzwerk 01';
+      $('projectName').value = state.name;
+      for (const [k, v] of Object.entries(defaults)) {
+        const input = document.querySelector(`[data-setting="${k}"]`);
+        if (input) input.value = v;
+      }
+      for (const [k, v] of Object.entries(state.settings || {})) {
+        const input = document.querySelector(`[data-setting="${k}"]`);
+        if (input) input.value = v;
+      }
+      updateHistoryButtons();
+      clearResultsView();
+      renderAll();
+      updateScale();
+      fitSurface();
+      if (state.storedResult && storedResultUsable(project)) showResult(project.lastResult);
+      else invalidate();
+    };
+    try {
+      applyState({
+        project: next,
+        saved,
+        history: [],
+        future: [],
+        selection: null,
+        pdf: prepared?.pdf || null,
+        pdfPage: prepared?.page || null,
+        pdfBytes: prepared?.bytes || null,
+        pdfName: pdfLabel,
+        renderViewport: prepared?.viewport || null,
+        zoom: 1,
+        pan: {x: 0, y: 0},
+        settings: next.settings || {},
+        name,
+        storedResult
+      });
+    } catch (error) {
+      Promise.resolve(prepared?.pdf?.destroy?.()).catch(() => {});
+      try {
+        applyState(previous);
+      } catch {}
       throw error;
     }
-    if(previous.pdf&&previous.pdf!==pdf)Promise.resolve(previous.pdf.destroy?.()).catch(()=>{});
+    if (previous.pdf && previous.pdf !== pdf) Promise.resolve(previous.pdf.destroy?.()).catch(() => {});
   }
-  async function activateProject(id){if(id===project.id){$('projectsDialog').close();return}let records;try{records=await storedProjects();if(records.some(item=>item.id===project.id))await persistProject()}catch(error){toast('Aktuelles Projekt konnte nicht gespeichert werden; Wechsel abgebrochen. '+(error?.message||''));return}try{const record=records.find(item=>item.id===id);if(!record)throw new Error('Projekt wurde nicht gefunden.');const next={...record};delete next.pdfBytes;delete next.pdfName;delete next.updatedAt;delete next.version;await switchProject(next,{saved:true,bytes:record.pdfBytes?new Uint8Array(record.pdfBytes).buffer:null,pdfLabel:record.pdfName||'',name:next.name||'Neues Rohrnetz',storedResult:true});localStorage.setItem(ACTIVE,project.id);$('projectsDialog').close()}catch(error){toast('Projekt konnte nicht geöffnet werden; das bisherige Projekt bleibt geöffnet. '+(error?.message||''))}}
-  async function restoreProjects(){try{let records=await storedProjects();if(!records.length){const legacy=localStorage.getItem(STORAGE);if(legacy){const saved=JSON.parse(legacy);await putStoredProject({...saved,pdfName:saved.pdfName||'',pdfBytes:null,updatedAt:Date.now()});localStorage.removeItem(STORAGE)}}startEmpty();updateScale();renderAll();renderProjectList();$('saveState').innerHTML='<i></i> Noch nicht gespeichert'}catch(error){$('saveState').innerHTML='<i class="warn"></i> Speicher nicht verfügbar';console.error(error)}}
-  function syncCalculationMode(){
-    const secondary=document.querySelector('[data-setting="mode"]')?.value==='secondary';
-    const secondaryFluid=document.querySelector('[data-setting="secondaryFluid"]')?.value;
-    const refrigerantKeys=new Set(['fluid','evaporationC','condensationC','superheatK','subcoolingK','suctionLimitK','liquidLimitK','minVelocityMS','maxVelocityMS','designPressureBar','roughnessMicroM']);
-    const secondaryKeys=new Set(['secondaryFluid','glycolConcentrationMassPercent','supplyTemperatureC','returnTemperatureC','secondaryPipeSeries','secondaryPressureLimitKPa','secondaryMaxVelocityMS','secondaryRoughnessMicroM']);
-    for(const input of document.querySelectorAll('[data-setting]')){
-      const key=input.dataset.setting,hidden=refrigerantKeys.has(key)?secondary:secondaryKeys.has(key)?!secondary:false;
-      input.closest('label')?.classList.toggle('hidden',hidden||(key==='glycolConcentrationMassPercent'&&secondaryFluid==='WATER'));
+  async function activateProject(id) {
+    if (id === project.id) {
+      $('projectsDialog').close();
+      return;
     }
-    $('refrigerantModelNote').classList.toggle('hidden',secondary||!['R134A','R404A','R407C','R449A','R452A'].includes(document.querySelector('[data-setting="fluid"]')?.value));
-    $('secondaryFreezeNote').classList.toggle('hidden',!secondary);
-    $('freezeTemperatureField').classList.toggle('hidden',!secondary);
-    const concentrationInput=document.querySelector('[data-setting="glycolConcentrationMassPercent"]'),concentrationLabel=$('glycolConcentrationLabel');
-    let info;try{info=RohrStoffdaten.secondaryInfo(secondaryFluid)}catch{}
-    if(info){concentrationInput.min=info.min;concentrationInput.max=info.max;concentrationInput.step=info.manufacturer?'0.1':'0.01';concentrationLabel.childNodes[0].textContent=`Konzentration (${info.basis})`;concentrationInput.value=Math.max(info.min,Math.min(info.max,Number(concentrationInput.value)||info.min));
-      $('secondaryFreezeNote').textContent=info.manufacturer?`${info.name}: Konzentration in Vol.-%. Herstellerdaten: ${info.source}${info.recommendedMin?` Empfohlene Mindestkonzentration: ${info.recommendedMin} Vol.-%.`:''}`:'Stoffwerte stammen aus dem CoolProp-Modell; Handelsinhibitoren sind nicht enthalten.'}
-    $('freezeTemperatureDisplay').disabled=secondaryFluid==='WATER';
-    updateFreezeTemperature();
-    const loadLabel=$('loadField');if(loadLabel)loadLabel.childNodes[0].textContent=secondary?'Kühlleistung':'Kälteleistung';
-    document.querySelectorAll('.terminal-riser,.terminal-riser-length').forEach(row=>row.classList.toggle('hidden',secondary));
-  }
-  function migrateTerminalRisers(){for(const node of project.nodes.filter(item=>item.type==='endpoint')){const edge=project.edges.find(item=>item.from===node.id||item.to===node.id);if(!edge)continue;if(Number(node.extraLengthM)>0)edge.extraLengthM=(Number(edge.extraLengthM)||0)+Number(node.extraLengthM);if(node.suctionRiser&&Number(node.riserLengthM)>0){edge.pipeRiser=true;edge.pipeRiserLengthM=(Number(edge.pipeRiserLengthM)||0)+Number(node.riserLengthM)}else if(node.suctionRiser!==false&&edge.suctionRiser&&Number(edge.riserLengthM)>0){edge.pipeRiser=true;edge.pipeRiserLengthM=(Number(edge.pipeRiserLengthM)||0)+Number(edge.riserLengthM)}delete node.extraLengthM;delete node.suctionRiser;delete node.riserLengthM;delete edge.suctionRiser;delete edge.riserLengthM}for(const edge of project.edges.filter(item=>item.suctionRiser)){if(Number(edge.riserLengthM)>0){edge.pipeRiser=true;edge.pipeRiserLengthM=(Number(edge.pipeRiserLengthM)||0)+Number(edge.riserLengthM)}delete edge.suctionRiser;delete edge.riserLengthM}}
-  function migrateStartName(){for(const node of project.nodes)if(node.type==='start'&&node.name==='Verbund')node.name='Start'}
-  function renderAll(){migrateStartName();migrateTerminalRisers();drawNetwork();renderTerminals();renderEdges();$('networkCount').textContent=`${project.nodes.length} Knoten · ${project.edges.length} Leitungen`;syncCalculationMode();updateSelection();updateCanvasGuide()}
-  function updateCanvasGuide(){const guide=$('canvasGuide');if(!guide)return;const hasStart=project.nodes.some(n=>n.type==='start'),hasEndpoint=project.nodes.some(n=>n.type==='endpoint'),hasEdge=project.edges.length>0;let text='';if(tool==='pipe')text='Leitung frei oder an einem Anschluss beginnen. Kreuzungen bleiben unverbunden; Start und Kühlstellen können später folgen.';else if(!hasStart)text=tool==='start'?'Klick in die Fläche setzt den Start.':'Werkzeug „Start“ wählen und in die Fläche klicken.';else if(!hasEndpoint)text=tool==='endpoint'?'Klick in die Fläche setzt eine Kühlstelle.':'Werkzeug „Kühlstelle“ wählen und Kühlstellen setzen.';else if(!hasEdge)text=tool==='endpoint'?'Weitere Kühlstellen setzen oder mit Werkzeug „Leitung“ verbinden.':tool==='pipe'?'Start anklicken, Ecken setzen und die Leitung an einer Kühlstelle beenden.':'Werkzeug „Leitung“ wählen und Start mit den Kühlstellen verbinden.';if(guide.textContent!==text)guide.textContent=text;guide.classList.toggle('hidden',!text)}
-  function ptScreen(point){return `${point.x},${point.y}`}
-  function edgePoints(edge){return edge.points||[project.nodes.find(n=>n.id===edge.from),project.nodes.find(n=>n.id===edge.to)].filter(Boolean)}
-  function labelWidth(text,fontSize=10){ctx.font=`600 ${fontSize}px Segoe UI, sans-serif`;return Math.ceil(ctx.measureText(text).width)}
-  function overlaps(a,b,pad=2){return a.left<b.right+pad&&a.right>b.left-pad&&a.top<b.bottom+pad&&a.bottom>b.top-pad}
-  function markerRadiusPx(type){const factor=Math.max(.8,Math.min(1.45,Math.sqrt(zoom)));return(type==='start'?6:type==='junction'?3.5:4.5)*factor}
-  function crossesSegment(box,line){const {a,b}=line;if(Math.abs(a.y-b.y)<.5)return a.y>=box.top&&a.y<=box.bottom&&Math.max(Math.min(a.x,b.x),box.left)<=Math.min(Math.max(a.x,b.x),box.right);return a.x>=box.left&&a.x<=box.right&&Math.max(Math.min(a.y,b.y),box.top)<=Math.min(Math.max(a.y,b.y),box.bottom)}
-  function labelBox(x,y,width,height){return{left:x-width/2,right:x+width/2,top:y-height/2,bottom:y+height/2}}
-  function appendSvgLabel(parent,text,x,y,scale,fontScale,className,key){const group=document.createElementNS(svgNS,'g');group.classList.add(className);if(!pdf||renderViewport&&(x<0||y<0||x>renderViewport.width||y>renderViewport.height))group.classList.add('outside-pdf');group.dataset.labelKey=key;group.setAttribute('pointer-events','none');const label=document.createElementNS(svgNS,'text');label.textContent=text;label.setAttribute('x',x);label.setAttribute('y',y);label.setAttribute('text-anchor','middle');label.setAttribute('dominant-baseline','central');label.style.fontSize=`${10*fontScale/scale}px`;label.style.strokeWidth=`${2.4/scale}px`;group.append(label);parent.append(group)}
-  function layoutNetworkLabels(){
-    const scale=Math.max(.001,baseScale*zoom),fontPx=Math.max(9.5,Math.min(14,10.5*Math.sqrt(zoom))),fontScale=fontPx/10,height=fontPx*1.4,lines=[];for(const edge of project.edges){const points=edgePoints(edge);for(let i=1;i<points.length;i++)lines.push({edgeId:edge.id,a:{x:points[i-1].x*scale,y:points[i-1].y*scale},b:{x:points[i].x*scale,y:points[i].y*scale}})}
-    const occupied=[];for(const node of project.nodes){const x=node.x*scale,y=node.y*scale,radius=markerRadiusPx(node.type)+1;occupied.push({left:x-radius,right:x+radius,top:y-radius,bottom:y+radius})}
-    const rowsByEdge=new Map();if(!dirty&&project.lastResult?.rows)for(const row of project.lastResult.rows){if(!rowsByEdge.has(row.edgeId))rowsByEdge.set(row.edgeId,{});rowsByEdge.get(row.edgeId)[row.type]=row}
-    const annotations=[];for(const edge of project.edges){const points=edgePoints(edge);if(points.length<2)continue;const rows=rowsByEdge.get(edge.id)||{},suction=rows.suction&&displaySizeLabel(rows.suction),liquid=rows.liquid&&displaySizeLabel(rows.liquid),inch=project.lastResult?.fluid==='R744',shortSize=value=>value?.replace(/\s*×\s*/g,'×').replace(/\s*mm$/,'').replace(/\s+/g,'')||'',dimension=inch?[suction,liquid].filter(Boolean).join(' / '):[suction&&shortSize(suction),liquid&&shortSize(liquid)].filter(Boolean).join(' / ')+(suction||liquid?' mm':''),measured=rows.suction?.lengthM??rows.liquid?.lengthM,length=Number.isFinite(measured)?measured:project.calibration>0?points.slice(1).reduce((sum,p,i)=>sum+Math.abs(p.x-points[i].x)+Math.abs(p.y-points[i].y),0)*project.calibration+Math.max(0,Number(edge.extraLengthM)||0):null,lengthText=Number.isFinite(length)?`${format(length,1)} m`:'';if(!dimension&&!lengthText)continue;
-      const candidates=points.slice(1).map((p,i)=>{const a=points[i],dx=p.x-a.x,dy=p.y-a.y,len=Math.hypot(dx,dy);return{a,b:p,len,tx:dx/len,ty:dy/len,nx:-dy/len,ny:dx/len}}).filter(s=>s.len>0).sort((a,b)=>b.len-a.len),longest=candidates[0];let placed=null;
-      if(longest){const segment=longest,vertical=Math.abs(segment.ty)>.5,lengthPx=segment.len*scale,dimWidth=dimension?labelWidth(dimension,fontPx):0,lenWidth=lengthText?labelWidth(lengthText,fontPx):0,maxExtent=vertical?height:Math.max(dimWidth,lenWidth);if(lengthPx>=maxExtent+8){const maxOffset=(lengthPx-maxExtent)/2/scale-4,offsets=[0];for(let n=16;n<=maxOffset;n+=16)offsets.push(n,-n);for(const offset of offsets){const mx=(segment.a.x+segment.b.x)*scale/2+segment.tx*offset*scale,my=(segment.a.y+segment.b.y)*scale/2+segment.ty*offset*scale,dimDistance=(vertical?dimWidth:height)/2+4,lenDistance=(vertical?lenWidth:height)/2+4,centers=[{x:mx+segment.nx*dimDistance,y:my+segment.ny*dimDistance,text:dimension,width:dimWidth},{x:mx-segment.nx*lenDistance,y:my-segment.ny*lenDistance,text:lengthText,width:lenWidth}].filter(item=>item.text);const boxes=centers.map(item=>labelBox(item.x,item.y,item.width,height));if(boxes.every(box=>!occupied.some(other=>overlaps(box,other))&&!lines.some(line=>crossesSegment(box,line)))){placed=centers;occupied.push(...boxes);break}}}}
-      if(placed)annotations.push(...placed.map(item=>({...item,edgeId:edge.id,key:item.text.endsWith(' m')?'length':'dimension',x:item.x/scale,y:item.y/scale})))
+    let records;
+    try {
+      records = await storedProjects();
+      if (records.some(item => item.id === project.id)) await persistProject();
+    } catch (error) {
+      toast('Aktuelles Projekt konnte nicht gespeichert werden; Wechsel abgebrochen. ' + (error?.message || ''));
+      return;
     }
-    const nodeLabels=new Map(),diagonals=[{x:-1,y:-1},{x:1,y:-1},{x:-1,y:1},{x:1,y:1}];for(const node of [...project.nodes].sort((a,b)=>(a.type==='endpoint')-(b.type==='endpoint'))){const directions=[];for(const edge of project.edges){if(edge.from!==node.id&&edge.to!==node.id)continue;const points=edgePoints(edge),ordered=edge.from===node.id?points:[...points].reverse(),next=ordered.find(point=>Math.hypot(point.x-node.x,point.y-node.y)>1);if(next)directions.push({x:Math.sign(next.x-node.x),y:Math.sign(next.y-node.y)})}const name=node.name||node.type,width=Math.max(20,labelWidth(name,fontPx)),ranked=diagonals.map(v=>({...v,score:directions.length?Math.min(...directions.map(d=>Math.acos(Math.max(-1,Math.min(1,(v.x*d.x+v.y*d.y)/Math.SQRT2))))):0})).sort((a,b)=>b.score-a.score);let chosen=null,chosenBox=null;for(const direction of ranked){const distance=Math.max(markerRadiusPx(node.type)+3,height/2+3)*Math.SQRT2/scale,dx=direction.x/Math.SQRT2,dy=direction.y/Math.SQRT2,anchorX=node.x*scale+dx*distance*scale,centerY=node.y*scale+dy*distance*scale,box={left:direction.x>0?anchorX:anchorX-width,right:direction.x>0?anchorX+width:anchorX,top:centerY-height/2,bottom:centerY+height/2};if(!occupied.some(other=>overlaps(box,other))&&!lines.some(line=>crossesSegment(box,line))){chosen={dx,dy,distance,anchor:direction.x>0?'start':'end'};chosenBox=box;break}}if(chosen){nodeLabels.set(node.id,chosen);occupied.push(chosenBox)}}
-    return{scale,fontScale,nodeLabels,annotations}
-  }
-  function selectedRouteEdges(){const selectedNode=selection?.kind==='node'?project.nodes.find(node=>node.id===selection.id):null;if(selectedNode?.type!=='endpoint')return new Set();const start=project.nodes.find(node=>node.type==='start');if(!start)return new Set();const adjacency=new Map(project.nodes.map(node=>[node.id,[]]));for(const edge of project.edges){adjacency.get(edge.from)?.push({nodeId:edge.to,edge});adjacency.get(edge.to)?.push({nodeId:edge.from,edge})}const previous=new Map([[selectedNode.id,null]]),queue=[selectedNode.id];for(let i=0;i<queue.length&&!previous.has(start.id);i++){const nodeId=queue[i];for(const next of adjacency.get(nodeId)||[]){if(previous.has(next.nodeId))continue;previous.set(next.nodeId,{nodeId,edge:next.edge});queue.push(next.nodeId)}}if(!previous.has(start.id))return new Set();const route=new Set();let nodeId=start.id;while(nodeId!==selectedNode.id){const step=previous.get(nodeId);if(!step)return new Set();route.add(step.edge.id);nodeId=step.nodeId}return route}
-  function drawNetwork(){net.replaceChildren();document.body.classList.toggle('has-pdf',Boolean(pdf));net.setAttribute('viewBox',renderViewport?`0 0 ${renderViewport.width} ${renderViewport.height}`:'0 0 1200 800');net.setAttribute('preserveAspectRatio','xMinYMin meet');
-    if(!pdf){const guide=document.createElementNS(svgNS,'g');guide.classList.add('grid');for(let x=0;x<1200;x+=40){const l=document.createElementNS(svgNS,'path');l.setAttribute('d',`M${x} 0V800`);guide.append(l)}for(let y=0;y<800;y+=40){const l=document.createElementNS(svgNS,'path');l.setAttribute('d',`M0 ${y}H1200`);guide.append(l)}net.append(guide)}
-    const visibleCalibration=calibrationHover&&calibrationPoints.length===1?[...calibrationPoints,calibrationHover]:calibrationPoints;if(visibleCalibration.length){const group=document.createElementNS(svgNS,'g');if(visibleCalibration.length===2){const line=document.createElementNS(svgNS,'line');line.classList.add('calibration-line');line.setAttribute('x1',visibleCalibration[0].x);line.setAttribute('y1',visibleCalibration[0].y);line.setAttribute('x2',visibleCalibration[1].x);line.setAttribute('y2',visibleCalibration[1].y);group.append(line)}for(const point of calibrationPoints){const marker=document.createElementNS(svgNS,'circle');marker.classList.add('calibration-point');marker.setAttribute('cx',point.x);marker.setAttribute('cy',point.y);marker.setAttribute('r',6);group.append(marker)}net.append(group)}
-    const routeEdges=selectedRouteEdges(),labelLayout=layoutNetworkLabels();for(const edge of project.edges){const path=document.createElementNS(svgNS,'polyline'),points=edgePoints(edge);if(points.length<2)continue;path.setAttribute('points',points.map(ptScreen).join(' '));path.classList.add('pipe-line');if(selection?.kind==='edge'&&selection.id===edge.id||routeEdges.has(edge.id))path.classList.add('selected');const hitPath=document.createElementNS(svgNS,'polyline');hitPath.setAttribute('points',path.getAttribute('points'));hitPath.classList.add('pipe-hit');hitPath.dataset.edge=edge.id;hitPath.setAttribute('tabindex','0');hitPath.setAttribute('role','button');hitPath.setAttribute('aria-label',`Rohrstrecke ${project.nodes.find(n=>n.id===edge.from)?.name||edge.from} zu ${project.nodes.find(n=>n.id===edge.to)?.name||edge.to}`);const activateEdge=e=>{e.stopPropagation();const p=svgPoint(e);if(tool==='endpoint'){createEndpoint(p);return}if(tool==='start'){if(!project.nodes.some(n=>n.type==='start'))createStart(p);return}if(tool==='pipe'){if(!pipeStart){remember();const node=splitEdgeAt(edge,p);if(node){pipeStart=node;pipeStartSplit=true;pipePoints=[{x:node.x,y:node.y}];pipeAxis=branchAxis(edge,p);renderAll();invalidate()}else{history.pop();updateHistoryButtons()}return}const route=Editor.finishOrthogonal(pipePoints,p,pipeAxis);if(!connectPipeToEdge(edge,p,route))return;resetPipe();selection=null;renderAll();invalidate();$('selectionInfo').textContent='Leitung abgeschlossen · nächsten Startpunkt wählen';return}selection={kind:'edge',id:edge.id};updateSelection();drawNetwork()};hitPath.addEventListener('click',activateEdge);hitPath.addEventListener('keydown',e=>{if(e.key!=='Enter'&&e.key!==' ')return;e.preventDefault();e.stopPropagation();const a=points[0],b=points[1];keyboardPoint={x:(a.x+b.x)/2,y:(a.y+b.y)/2};activateEdge({planPoint:{...keyboardPoint},stopPropagation(){}});stage.focus({preventScroll:true})});if(pdf){const casing=document.createElementNS(svgNS,'polyline');casing.setAttribute('points',points.map(ptScreen).join(' '));casing.classList.add('pipe-casing');net.append(casing)}net.append(path);if(tool==='select'&&selection?.kind==='edge'&&selection.id===edge.id)for(let index=1;index<points.length-1;index++){const corner=document.createElementNS(svgNS,'circle');corner.classList.add('pipe-corner');corner.dataset.edgeCorner=edge.id;corner.dataset.cornerIndex=String(index);corner.setAttribute('cx',points[index].x);corner.setAttribute('cy',points[index].y);corner.setAttribute('r',7/Math.max(.001,baseScale*zoom));corner.setAttribute('tabindex','0');corner.setAttribute('role','button');corner.setAttribute('aria-label',`Leitungsecke ${index} verschieben`);net.append(corner)}if(!path.classList.contains('selected')){const accent=document.createElementNS(svgNS,'polyline');accent.setAttribute('points',points.map(ptScreen).join(' '));accent.classList.add('pipe-glow');net.append(accent)}net.append(hitPath)}
-    if(pipeStart){const p=document.createElementNS(svgNS,'polyline');p.dataset.pipeCursor='1';p.setAttribute('points',pipePoints.map(ptScreen).join(' '));p.classList.add('pipe-preview');net.append(p)}
-    for(const item of labelLayout.annotations)appendSvgLabel(net,item.text,item.x,item.y,labelLayout.scale,labelLayout.fontScale,item.key==='length'?'length-annotation':'dimension-annotation',`${item.edgeId}:${item.key}`);
-    for(const node of project.nodes){const g=document.createElementNS(svgNS,'g');g.setAttribute('transform',`translate(${node.x} ${node.y})`);g.classList.add('network-node',node.type);if(selection?.id===node.id||multiSelection.has(node.id))g.classList.add('selected');g.dataset.node=node.id;const halo=document.createElementNS(svgNS,'circle');halo.dataset.radius=node.type==='start'?6:node.type==='junction'?3.5:4.5;halo.classList.add('node-halo');const core=document.createElementNS(svgNS,'circle');core.dataset.radius=node.type==='start'?2.8:node.type==='junction'?1.8:2.3;core.classList.add('node-core');const hit=document.createElementNS(svgNS,'circle');hit.classList.add('node-hit');g.append(hit,halo,core);const offset=labelLayout.nodeLabels.get(node.id);if(offset){const text=document.createElementNS(svgNS,'text');text.classList.add('node-name-label');if(!pdf||renderViewport&&(node.x+offset.dx*offset.distance<0||node.y+offset.dy*offset.distance<0||node.x+offset.dx*offset.distance>renderViewport.width||node.y+offset.dy*offset.distance>renderViewport.height))text.classList.add('outside-pdf');text.dataset.nodeLabel=node.id;text.textContent=node.name||node.type;text.setAttribute('x',offset.dx*offset.distance);text.setAttribute('y',offset.dy*offset.distance);text.setAttribute('text-anchor',offset.anchor);text.setAttribute('dominant-baseline','central');text.style.fontSize=`${10*labelLayout.fontScale/labelLayout.scale}px`;text.style.strokeWidth=`${2.4/labelLayout.scale}px`;g.append(text)}g.setAttribute('tabindex','0');g.setAttribute('role','button');g.setAttribute('aria-label',`${node.type==='start'?'Start':node.type==='junction'?'Abzweig':'Kühlstelle'} ${node.name||node.id}`);g.addEventListener('click',e=>onNodeClick(e,node));g.addEventListener('keydown',e=>{if(e.key!=='Enter'&&e.key!==' ')return;e.preventDefault();e.stopPropagation();keyboardPoint={x:node.x,y:node.y};onNodeClick(e,node);stage.focus({preventScroll:true})});net.append(g)}if(keyboardNavigation&&document.activeElement===stage){const marker=document.createElementNS(svgNS,'circle');marker.setAttribute('cx',keyboardPoint.x);marker.setAttribute('cy',keyboardPoint.y);marker.setAttribute('r',6/Math.max(.001,baseScale*zoom));marker.classList.add('keyboard-cursor');net.append(marker)}updateNetworkAppearance()
-  }
-  function updateNetworkAppearance(){const scale=Math.max(.001,baseScale*zoom),markerScale=Math.max(.8,Math.min(1.45,Math.sqrt(zoom))),fontPx=Math.max(9.5,Math.min(14,10.5*Math.sqrt(zoom))),fontSize=fontPx/scale,strokeWidth=2.4/scale;for(const line of net.querySelectorAll('.pipe-line'))line.style.strokeWidth=(line.classList.contains('selected')?4:3)/scale;for(const glow of net.querySelectorAll('.pipe-glow'))glow.style.strokeWidth=10/scale;for(const casing of net.querySelectorAll('.pipe-casing'))casing.style.strokeWidth=7/scale;for(const hit of net.querySelectorAll('.pipe-hit'))hit.style.strokeWidth=18/scale;for(const preview of net.querySelectorAll('.pipe-preview')){preview.style.strokeWidth=2.5/scale;preview.style.strokeDasharray=`${7/scale} ${6/scale}`}for(const marker of net.querySelectorAll('.calibration-point')){marker.setAttribute('r',6/scale);marker.style.strokeWidth=3/scale}for(const line of net.querySelectorAll('.calibration-line'))line.style.strokeWidth=2/scale;for(const group of net.querySelectorAll('.network-node')){const halo=group.querySelector('.node-halo'),core=group.querySelector('.node-core'),hit=group.querySelector('.node-hit');halo?.setAttribute('r',Number(halo.dataset.radius)*markerScale/scale);core?.setAttribute('r',Number(core.dataset.radius)*markerScale/scale);hit?.setAttribute('r',12/scale);if(halo)halo.style.strokeWidth=(group.classList.contains('selected')?2:1.3)/scale}for(const label of net.querySelectorAll('.length-annotation text,.dimension-annotation text,.node-name-label')){label.style.fontSize=`${fontSize}px`;label.style.strokeWidth=`${strokeWidth}px`}}
-  function updateLabelPositions(){const layout=layoutNetworkLabels(),annotations=new Map([...net.querySelectorAll('[data-label-key]')].map(label=>[label.dataset.labelKey,label.firstElementChild])),nodeLabels=new Map([...net.querySelectorAll('[data-node-label]')].map(label=>[label.dataset.nodeLabel,label]));for(const item of layout.annotations){const label=annotations.get(`${item.edgeId}:${item.key}`);if(label){label.setAttribute('x',item.x);label.setAttribute('y',item.y)}}for(const [id,offset] of layout.nodeLabels){const label=nodeLabels.get(id);if(label){label.setAttribute('x',offset.dx*offset.distance);label.setAttribute('y',offset.dy*offset.distance);label.setAttribute('text-anchor',offset.anchor)}}}
-  function svgPoint(e){if(e.planPoint)return e.planPoint;const p=net.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(net.getScreenCTM().inverse());return{x:q.x,y:q.y}}
-  let keyboardPoint={x:600,y:400},keyboardNavigation=false;
-  document.addEventListener('keydown',()=>{keyboardNavigation=true},true);
-  stage.addEventListener('pointerdown',e=>{keyboardNavigation=false;net.querySelector('.keyboard-cursor')?.remove();if(e.button===0){e.preventDefault();stage.focus({preventScroll:true})}},true);
-  function resetPipe(){pipeStart=null;pipePoints=[];pipeAxis=null;pipeHover=null;pipeCornerHistory=[];pipeStartSplit=false}
-  function setTool(value,dismiss=true,preservePipe=false){if(value!=='calibrate'){calibrationPending=false;calibrationPoints=[];calibrationHover=null}tool=value;for(const b of document.querySelectorAll('[data-tool]')){b.classList.toggle('active',b.dataset.tool===value);b.setAttribute?.('aria-pressed',String(b.dataset.tool===value))}stage.dataset.tool=value;if(dismiss)$('emptyState').classList.add('hidden');if(typeof updateCanvasGuide==='function')updateCanvasGuide();$('canvasHint').textContent=value==='pipe'?'Start frei oder am Knoten · Klick: Ecke · Doppelklick: Ende · Kreuzungen ohne Verbindung':value==='calibrate'?'Punkt 1 von 2 auf dem Plan wählen':'Ziehen zum Verschieben · Scrollen zum Zoomen';if(!preservePipe){if(typeof pipeStartSplit!=='undefined'&&pipeStartSplit&&history.length){restore(history.pop());updateHistoryButtons()}resetPipe()}drawNetwork()}
-  function openNodeDialog(type,p){$('nodeTitle').textContent=type==='start'?'Start setzen':type==='junction'?'Abzweig setzen':'Kühlstelle hinzufügen';$('saveNode').textContent=type==='start'?'Start setzen':type==='junction'?'T-Stück setzen':'Hinzufügen';$('loadField').classList.toggle('hidden',type!=='endpoint');$('nodeName').value=type==='start'?'Start':type==='junction'?`T-${project.nodes.filter(n=>n.type==='junction').length+1}`:`Kühlstelle ${String(project.nodes.filter(n=>n.type==='endpoint').length+1).padStart(2,'0')}`;$('nodeLoad').value='';$('nodeLoadError').textContent='';$('nodeX').value=p.x;$('nodeY').value=p.y;$('nodeDialog').dataset.type=type;$('nodeDialog').returnValue='';$('nodeDialog').showModal();$('nodeName').focus();$('nodeName').select()}
-  function attachPlacedNode(placed){const candidate=clone({nodes:project.nodes,edges:project.edges}),node=candidate.nodes.find(n=>n.id===placed.id),hit=edgeAt(node);if(hit){node.x=hit.point.x;node.y=hit.point.y}const free=candidate.nodes.find(n=>n.id!==node.id&&n.type==='junction'&&near(n,node,2)&&(!hit||hit.edge.from===n.id||hit.edge.to===n.id)&&candidate.edges.filter(e=>e.from===n.id||e.to===n.id).length<=1);if(free){node.x=free.x;node.y=free.y;for(const edge of candidate.edges){if(edge.from===free.id)edge.from=node.id;if(edge.to===free.id)edge.to=node.id}candidate.nodes=candidate.nodes.filter(n=>n.id!==free.id)}try{Editor.repairAnchors(candidate);const existingIssue=Editor.geometryIssues(candidate)[0];if(existingIssue)throw Error(existingIssue.message);Editor.connectTopology(candidate,uid,{attachments:hit?[{nodeId:node.id,edgeId:hit.edge.id}]:[]});project.nodes=candidate.nodes;project.edges=candidate.edges;return true}catch(error){project.nodes=project.nodes.filter(n=>n.id!==placed.id);toast(error.message);return false}}
-  function createStart(point){remember();const node={id:uid('start'),type:'start',name:'Start',x:point.x,y:point.y};project.nodes.push(node);if(!attachPlacedNode(node))return;selection=null;renderAll();invalidate();setTool('endpoint');$('selectionInfo').textContent='Start gesetzt · Kühlstellen direkt setzen'}
-  function createEndpoint(point){remember();const index=project.nodes.filter(node=>node.type==='endpoint').length+1,node={id:uid('endpoint'),type:'endpoint',name:`Kühlstelle ${String(index).padStart(2,'0')}`,coolingKW:0,x:point.x,y:point.y};project.nodes.push(node);if(!attachPlacedNode(node))return;selection={kind:'node',id:node.id};renderAll();invalidate();$('selectionInfo').textContent=`${node.name} gesetzt · Name und Leistung rechts bearbeiten · weitere Kühlstellen direkt setzen`}
-  const near=(a,b,tol=1)=>Editor.close(a,b,tol);
-  function edgeAt(point,tolerance=12){let best=null;for(const edge of project.edges){const hit=Editor.nearestSegment(edgePoints(edge),point,tolerance);if(hit&&(!best||hit.distance<best.distance))best={edge,point:hit.point,distance:hit.distance}}return best}
-  function splitEdgeAt(edge,point){const original=edge.points||[project.nodes.find(n=>n.id===edge.from),project.nodes.find(n=>n.id===edge.to)];let best=null;for(let i=1;i<original.length;i++){const a=original[i-1],b=original[i],q=Math.abs(a.x-b.x)<1e-6?{x:a.x,y:Math.max(Math.min(point.y,Math.max(a.y,b.y)),Math.min(a.y,b.y))}:{x:Math.max(Math.min(point.x,Math.max(a.x,b.x)),Math.min(a.x,b.x)),y:a.y},d=Math.hypot(point.x-q.x,point.y-q.y);if(!best||d<best.d)best={i,q,d}}if(best){const endpoint=[edge.from,edge.to].map(id=>project.nodes.find(n=>n.id===id)).find(n=>near(n,best.q,2));if(endpoint)return endpoint}if(!best||best.d>20){toast('Abzweig muss auf einem freien Leitungsabschnitt liegen.');return null}const parts=[original.slice(0,best.i),original.slice(best.i)];parts[0].push(best.q);parts[1].unshift(best.q);const node={id:uid('junction'),type:'junction',name:`T-${project.nodes.filter(n=>n.type==='junction').length+1}`,x:best.q.x,y:best.q.y};const fullLen=original.slice(1).reduce((s,p,i)=>s+Math.abs(p.x-original[i].x)+Math.abs(p.y-original[i].y),0),leftLen=parts[0].slice(1).reduce((s,p,i)=>s+Math.abs(p.x-parts[0][i].x)+Math.abs(p.y-parts[0][i].y),0),ratio=fullLen?leftLen/fullLen:.5,copy=(id,from,to,points,f)=>({...clone(edge),id,from,to,points,extraLengthM:(Number(edge.extraLengthM)||0)*f,pipeRiserLengthM:(Number(edge.pipeRiserLengthM)||0)*f,riserLengthM:(Number(edge.riserLengthM)||0)*f,zeta:(Number(edge.zeta)||0)*f,thermal:Object.fromEntries(['suction','liquid'].map(t=>[t,{...(edge.thermal?.[t]||{mode:'auto'}),deltaZ:(Number(edge.thermal?.[t]?.deltaZ)||0)*f}]))});if(!project.nodes.includes(node))project.nodes.push(node);project.edges=project.edges.filter(e=>e.id!==edge.id);project.edges.push(copy(uid('edge'),edge.from,node.id,parts[0],ratio),copy(uid('edge'),node.id,edge.to,parts[1],1-ratio));return node}
-  function orthogonal(from,to,preferX=true){return Editor.orthogonalPath(from,to,preferX?'x':'y')}
-  function branchAxis(edge,point){const points=edge.points||[project.nodes.find(n=>n.id===edge.from),project.nodes.find(n=>n.id===edge.to)];let best=null;for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i],horizontal=Math.abs(a.y-b.y)<1e-6,projected=horizontal?{x:Math.max(Math.min(point.x,Math.max(a.x,b.x)),Math.min(a.x,b.x)),y:a.y}:{x:a.x,y:Math.max(Math.min(point.y,Math.max(a.y,b.y)),Math.min(a.y,b.y))},distance=Math.hypot(point.x-projected.x,point.y-projected.y);if(!best||distance<best.distance)best={distance,axis:horizontal?'y':'x'}}return best?.axis||null}
-  function finishPipe(node){const points=Editor.finishOrthogonal(pipePoints,node,pipeAxis);if(!connectPipe(node,points))return;resetPipe();selection=null;renderAll();invalidate();$('selectionInfo').textContent='Leitung abgeschlossen · nächsten Startpunkt wählen'}
-  function undoPipeCorner(){const previous=pipeCornerHistory.pop();if(!previous)return false;pipePoints=previous.points;pipeAxis=previous.axis;pipeHover=null;drawNetwork();$('selectionInfo').textContent=`${pipeCornerHistory.length} Richtungswechsel · nächsten Punkt wählen`;return true}
-  function finishPipeAt(point){const existing=project.nodes.find(n=>near(n,point,2));if(existing&&existing.id!==pipeStart.id){finishPipe(existing);return}const route=Editor.finishOrthogonal(pipePoints,point,pipeAxis);if(routeLength(route)<1){toast('Leitungsende muss vom Start entfernt liegen.');return}const hit=edgeAt(point);let junction=null;if(hit){if(!connectPipeToEdge(hit.edge,hit.point,route))return}else{if(!pipeStartSplit)remember();junction={id:uid('junction'),type:'junction',name:`T-${project.nodes.filter(node=>node.type==='junction').length+1}`,x:point.x,y:point.y};project.nodes.push(junction);if(!addConnection(pipeStart.id,junction.id,route)){project.nodes=project.nodes.filter(n=>n.id!==junction.id);return}}resetPipe();selection=junction?{kind:'node',id:junction.id}:null;renderAll();invalidate();$('selectionInfo').textContent='Leitung abgeschlossen · Kreuzungen bleiben unverbunden'}
-  function onNodeClick(e,node){e.stopPropagation();if(tool==='select'&&e.shiftKey){if(multiSelection.has(node.id))multiSelection.delete(node.id);else multiSelection.add(node.id);selection={kind:'node',id:node.id};drawNetwork();updateSelection();return}if(tool==='endpoint'&&node.type==='junction'){createEndpoint(node);return}if(tool==='start'&&!project.nodes.some(n=>n.type==='start')){createStart(node);return}if(tool==='pipe'){if(e.detail>1)return;if(!pipeStart){pipeStart=node;pipePoints=[{x:node.x,y:node.y}];pipeAxis=null;pipeCornerHistory=[];$('selectionInfo').textContent=`Leitung ab ${node.name} · Klick: Ecke · Rechtsklick: zurück · Doppelklick: Ende`;drawNetwork();return}if(node.id===pipeStart.id)return;finishPipe(node);return}multiSelection.clear();selection={kind:'node',id:node.id};updateSelection();drawNetwork()}
-  function newEdge(from,to,points){return{id:uid('edge'),from,to,points,extraLengthM:0,zeta:0,thermal:{suction:{mode:'auto',deltaZ:0},liquid:{mode:'auto',deltaZ:0}}}}
-  function addConnection(from,to,points){const a=project.nodes.find(n=>n.id===from),b=project.nodes.find(n=>n.id===to);if(!a||!b||from===to)return false;const candidate=clone({nodes:project.nodes,edges:project.edges});candidate.edges.push(newEdge(from,to,Editor.anchorRoute(points,a,b)));try{Editor.repairAnchors(candidate);const existingIssue=Editor.geometryIssues(candidate)[0];if(existingIssue)throw Error(existingIssue.message);Editor.connectTopology(candidate,uid);const issue=Editor.geometryIssues(candidate)[0];if(issue)throw Error(issue.message);if(candidate.edges.some(e=>!Editor.isOrthogonal(e.points)))throw Error('Leitung konnte nicht rechtwinklig angeschlossen werden.');project.nodes=candidate.nodes;project.edges=candidate.edges;return true}catch(error){toast(error.message);return false}}
-  function routeLength(points){return points.slice(1).reduce((sum,point,index)=>sum+Math.abs(point.x-points[index].x)+Math.abs(point.y-points[index].y),0)}
-  function connectPipe(target,points){if(!pipeStartSplit)remember();return addConnection(pipeStart.id,target.id,points)}
-  function connectPipeToEdge(clickedEdge,clickedPoint,points){if(!pipeStartSplit)remember();const before=clone({nodes:project.nodes,edges:project.edges}),hit=Editor.nearestSegment(edgePoints(clickedEdge),clickedPoint),node=hit&&splitEdgeAt(clickedEdge,hit.point);if(!node){toast('Die vorhandene Leitung wurde nicht getroffen.');return false}const route=Editor.anchorRoute(points,pipeStart,node);if(addConnection(pipeStart.id,node.id,route))return true;project.nodes=before.nodes;project.edges=before.edges;return false}
-  function addJunction(edge,point){remember();const node=splitEdgeAt(edge,point);if(node){selection={kind:'node',id:node.id};renderAll();invalidate()}return node}
-  function startNetworkDrag(e,hit){if(tool!=='select')return;remember();if(hit.kind!=='node'||!multiSelection.has(hit.id))multiSelection.clear();selection={kind:hit.kind,id:hit.id};networkDrag={hit,start:svgPoint(e),startClient:{x:e.clientX,y:e.clientY},original:{nodes:clone(project.nodes),edges:clone(project.edges)},moved:false,pointerId:e.pointerId};stage.setPointerCapture?.(e.pointerId);e.preventDefault();e.stopPropagation();renderAll()}
-  function moveNetworkDrag(e){if(!networkDrag)return false;const drag=networkDrag,current=svgPoint(e),dx=current.x-drag.start.x,dy=current.y-drag.start.y;if(!drag.moved&&Math.hypot(e.clientX-drag.startClient.x,e.clientY-drag.startClient.y)<3)return true;drag.moved=true;const moved=drag.hit.kind==='node'?(multiSelection.size>1?Editor.moveNodes(drag.original,multiSelection,dx,dy):Editor.moveNode(drag.original,drag.hit.id,dx,dy)):drag.hit.kind==='corner'?Editor.moveEdgeCorner(drag.original,drag.hit.id,drag.hit.index,dx,dy):Editor.moveEdgeSegment(drag.original,drag.hit.id,drag.hit.index,dx,dy);project.nodes=moved.nodes;project.edges=moved.edges;renderAll();return true}
-  function finishNetworkDrag(cancel=false){if(!networkDrag)return false;const drag=networkDrag;networkDrag=null;if(cancel&&drag.moved){project.nodes=drag.original.nodes;project.edges=drag.original.edges}if(!drag.moved||cancel){history.pop();updateHistoryButtons()}else invalidate();renderAll();ignoreCanvasClick=true;setTimeout(()=>ignoreCanvasClick=false,0);return true}
-  function selectCalibrationPoint(e){if(tool!=='calibrate'||!calibrationPending)return;const p=svgPoint(e);e.preventDefault();e.stopPropagation();calibrationPoints.push(p);calibrationHover=null;$('coordX').textContent=Math.round(p.x);$('coordY').textContent=Math.round(p.y);if(calibrationPoints.length===1){$('canvasHint').textContent='Punkt 2 von 2 auf dem Plan wählen';drawNetwork();return}calibrationPending=false;const pixels=Math.hypot(calibrationPoints[1].x-calibrationPoints[0].x,calibrationPoints[1].y-calibrationPoints[0].y);$('calPrompt').textContent=`Messstrecke markiert (${Math.round(pixels)} Planpunkte). Jetzt reale Länge eingeben.`;$('knownDistance').value='';$('calError').textContent='';drawNetwork();$('calDialog').showModal();$('knownDistance').focus()}
-  net.addEventListener('click',e=>{if(tool==='pipe'&&e.detail>1){e.preventDefault();e.stopImmediatePropagation()}},true);
-  net.addEventListener('click',selectCalibrationPoint,true);
-  net.addEventListener('click',e=>{if(ignoreCanvasClick){ignoreCanvasClick=false;e.preventDefault();e.stopPropagation()}},true);
-  net.addEventListener('pointerdown',e=>{if(tool!=='select')return;const nodeElement=e.target.closest?.('[data-node]'),edgeElement=e.target.closest?.('[data-edge]');if(nodeElement){if(e.shiftKey)return;startNetworkDrag(e,{kind:'node',id:nodeElement.dataset.node});return}const cornerElement=e.target.closest?.('[data-edge-corner]');if(cornerElement){startNetworkDrag(e,{kind:'corner',id:cornerElement.dataset.edgeCorner,index:Number(cornerElement.dataset.cornerIndex)});return}if(edgeElement){const edge=project.edges.find(item=>item.id===edgeElement.dataset.edge),hit=edge&&Editor.nearestSegment(edge.points||[],svgPoint(e),10/Math.max(.001,baseScale*zoom));if(hit)startNetworkDrag(e,{kind:'edge',id:edge.id,index:hit.index})}},true);
-  function onCanvasClick(e){if(ignoreCanvasClick){ignoreCanvasClick=false;return}const p=svgPoint(e);$('coordX').textContent=Math.round(p.x);$('coordY').textContent=Math.round(p.y);if(tool==='start'){if(project.nodes.some(n=>n.type==='start'))return toast('In einem Netz ist ein Start vorgesehen.');createStart(p)}else if(tool==='endpoint')createEndpoint(p);else if(tool==='pipe'&&pipeStart){if(edgeAt(p)){finishPipeAt(p);return}pipeCornerHistory.push({points:pipePoints.map(point=>({...point})),axis:pipeAxis});const committed=Editor.commitCorner(pipePoints,p,pipeAxis);pipePoints=committed.points;pipeAxis=committed.axis;pipeHover=null;$('selectionInfo').textContent=`${pipePoints.length-1} Abschnitt(e) · nächste Richtung ${pipeAxis==='x'?'waagerecht':'senkrecht'}`;drawNetwork()}else if(tool==='pipe'&&!pipeStart){remember();const hit=edgeAt(p);let node=hit?splitEdgeAt(hit.edge,hit.point):project.nodes.find(n=>near(n,p,2));if(!node&&!hit){node={id:uid('junction'),type:'junction',name:`T-${project.nodes.filter(n=>n.type==='junction').length+1}`,x:p.x,y:p.y};project.nodes.push(node)}if(node){pipeStart=node;pipePoints=[{x:node.x,y:node.y}];pipeAxis=hit?branchAxis(hit.edge,hit.point):null;pipeCornerHistory=[];renderAll();invalidate()}}else if(tool==='select'){selection=null;multiSelection.clear();updateSelection();drawNetwork()}}
-  net.addEventListener('click',onCanvasClick);
-  stage.addEventListener('click',e=>{if(e.target!==stage)return;if(tool==='calibrate')selectCalibrationPoint(e);else onCanvasClick(e)});
-  stage.addEventListener('focus',e=>{if(e.target!==stage||!keyboardNavigation)return;const bounds=renderViewport||{width:1200,height:800};keyboardPoint={x:Math.min(bounds.width,keyboardPoint.x),y:Math.min(bounds.height,keyboardPoint.y)};drawNetwork()});
-  stage.addEventListener('blur',e=>{if(e.target===stage)net.querySelector('.keyboard-cursor')?.remove()});
-  stage.addEventListener('keydown',e=>{
-    if(e.target!==stage||e.altKey||e.ctrlKey||e.metaKey)return;
-    const offsets={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]},direction=offsets[e.key];
-    if(direction){e.preventDefault();const bounds=renderViewport||{width:1200,height:800},step=e.shiftKey?1:10;keyboardPoint={x:Math.max(0,Math.min(bounds.width,keyboardPoint.x+direction[0]*step)),y:Math.max(0,Math.min(bounds.height,keyboardPoint.y+direction[1]*step))};$('coordX').textContent=Math.round(keyboardPoint.x);$('coordY').textContent=Math.round(keyboardPoint.y);drawNetwork();return}
-    if(e.key==='Enter'||e.key===' '){e.preventDefault();const event={planPoint:{...keyboardPoint},preventDefault(){},stopPropagation(){}};tool==='calibrate'?selectCalibrationPoint(event):onCanvasClick(event);return}
-    if(tool==='pipe'&&e.key.toLowerCase()==='f'&&pipeStart){e.preventDefault();finishPipeAt(keyboardPoint);return}
-    if(tool==='pipe'&&e.key==='Backspace'){e.preventDefault();e.stopPropagation();undoPipeCorner()}
-  });
-  stage.addEventListener('contextmenu',e=>{if(tool!=='pipe'||!pipeStart)return;e.preventDefault();undoPipeCorner()});
-  function onPipeDoubleClick(e){if(tool!=='pipe'||!pipeStart)return;e.preventDefault();e.stopPropagation();undoPipeCorner();finishPipeAt(svgPoint(e))}
-  net.addEventListener('dblclick',onPipeDoubleClick);
-  stage.addEventListener('dblclick',e=>{if(e.target===stage)onPipeDoubleClick(e)});
-  $('nodeForm').addEventListener('submit',e=>{e.preventDefault();const type=$('nodeDialog').dataset.type,p={x:Number($('nodeX').value),y:Number($('nodeY').value)},coolingKW=Editor.parseDecimal($('nodeLoad').value);$('nodeLoadError').textContent='';if(type==='endpoint'&&!(coolingKW>0)){ $('nodeLoadError').textContent='Bitte eine frei gewählte positive Leistung eingeben (z. B. 3,75).';$('nodeLoad').focus();return}remember();const node={id:uid(type),type,name:$('nodeName').value.trim(),x:p.x,y:p.y};if(type==='endpoint')node.coolingKW=coolingKW;project.nodes.push(node);if(!attachPlacedNode(node))return;selection={kind:'node',id:node.id};$('nodeDialog').close('saved');renderAll();invalidate();if(type==='start')setTool('pipe');else setTool('select')});
-  document.addEventListener('click',e=>{const button=e.target.closest?.('[data-close]');if(!button)return;e.preventDefault();e.stopPropagation();const dialog=$(button.dataset.close);if(dialog?.open)dialog.close('cancel')},true);
-  function terminalRouteLength(node){
-    if(!(project.calibration>0))return null;
-    const queue=[{id:node.id,length:0}],seen=new Set([node.id]);
-    for(let index=0;index<queue.length;index++){const current=queue[index];if(project.nodes.find(item=>item.id===current.id)?.type==='start')return current.length;for(const edge of project.edges){if(edge.from!==current.id&&edge.to!==current.id)continue;const next=edge.from===current.id?edge.to:edge.from;if(seen.has(next))continue;const points=edgePoints(edge);let length=current.length+Math.max(0,Number(edge.extraLengthM)||0);length+=edge.pipeRiser?Math.max(0,Number(edge.pipeRiserLengthM)||0):0;if(edge.suctionRiser&&!project.nodes.some(item=>item.type==='endpoint'&&item.suctionRiser!==undefined&&(item.id===edge.from||item.id===edge.to)))length+=Math.max(0,Number(edge.riserLengthM)||0);for(let i=1;i<points.length;i++)length+=(Math.abs(points[i].x-points[i-1].x)+Math.abs(points[i].y-points[i-1].y))*project.calibration;queue.push({id:next,length});seen.add(next)}}
-    return null
-  }
-  function updateLengthDisplays(){for(const row of document.querySelectorAll('.terminal-card[data-terminal-id]')){const node=project.nodes.find(item=>item.id===row.dataset.terminalId),label=row.querySelector('.terminal-card-length strong');if(node&&label){const length=terminalRouteLength(node);label.textContent=length===null?'—':`${format(length,1)} m`}}for(const card of document.querySelectorAll('.edge-card[data-edge-card]')){const edge=project.edges.find(item=>item.id===card.dataset.edgeCard),label=card.querySelector('.terminal-card-length strong');if(!edge||!label)continue;const points=edgePoints(edge),length=project.calibration>0?points.slice(1).reduce((sum,point,index)=>sum+(Math.abs(point.x-points[index].x)+Math.abs(point.y-points[index].y))*project.calibration,Math.max(0,Number(edge.extraLengthM)||0)+riserLengthFor(edge)):null;label.textContent=length===null?'—':`${format(length,1)} m`}}
-  function renderTerminals(){
-    const list=$('terminalList'),ends=project.nodes.filter(n=>n.type==='endpoint');list.replaceChildren();
-    if(!ends.length){const p=document.createElement('div');p.className='empty-list';p.textContent='Noch keine Kühlstellen definiert';list.append(p)}
-    for(const node of ends){
-      const row=document.createElement('div');row.className='terminal-card';row.dataset.terminalId=node.id;row.classList.toggle('selected',selection?.kind==='node'&&selection.id===node.id);row.onclick=event=>{if(event.target.closest('button,input,label,.terminal-riser'))return;selection={kind:'node',id:node.id};updateSelection();drawNetwork()};
-      const name=document.createElement('input');name.value=node.name;name.setAttribute('aria-label','Kühlstellenname');name.onfocus=()=>{name.dataset.initial=node.name;remember()};name.onchange=()=>{const next=name.value.trim();if(!next){node.name=name.dataset.initial||'Kühlstelle';name.value=node.name;toast('Die Kühlstelle benötigt einen Namen.',name)}else{node.name=next;name.value=next;drawNetwork();renderEdges();updateSelection();invalidate()}};name.onblur=()=>{if(node.name===(name.dataset.initial||'')){history.pop();updateHistoryButtons()}};
-      const field=(caption,input,unit)=>{const label=document.createElement('label'),title=document.createElement('span');title.textContent=caption;label.append(title);const box=document.createElement('span');box.className='field-unit';const suffix=document.createElement('em');suffix.textContent=unit;box.append(input,suffix);label.append(box);return label};const wheel=input=>{input.addEventListener('click',()=>{input.dataset.wheelReady='1'});input.addEventListener('blur',()=>{delete input.dataset.wheelReady});input.addEventListener('wheel',event=>{if(input.dataset.wheelReady!=='1'||document.activeElement!==input)return;event.preventDefault();const before=input.value;if(!before)input.value='0';event.deltaY<0?input.stepUp():input.stepDown();if(input.value!==before){input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}},{passive:false})};
-      const value=document.createElement('input');value.type='number';value.min='0.1';value.step='0.1';value.inputMode='decimal';value.value=Number(node.coolingKW)>0?String(Number(node.coolingKW)):'';value.placeholder='—';value.setAttribute('aria-label',`${node.name}: Kälteleistung in kW`);value.onfocus=()=>{value.dataset.initial=String(node.coolingKW||0);remember()};value.onchange=()=>{const parsed=Editor.parseDecimal(value.value);if(!(parsed>0)){node.coolingKW=Number(value.dataset.initial)||0;value.value=node.coolingKW>0?String(node.coolingKW):'';toast('Kälteleistung muss eine positive Zahl sein, z. B. 3,75 kW.',value)}else{node.coolingKW=parsed;value.value=String(parsed);updateTotals();updateSelection();invalidate()}};value.onblur=()=>{if(String(node.coolingKW||0)===(value.dataset.initial||'0')){history.pop();updateHistoryButtons()}};wheel(value);
-      const total=document.createElement('strong'),lengthBox=document.createElement('div');lengthBox.className='terminal-card-length';lengthBox.innerHTML='<span>Gesamtlänge</span>';lengthBox.append(total);const length=terminalRouteLength(node);total.textContent=length===null?'—':`${format(length,1)} m`;const load=field('Leistung',value,'kW');load.className='terminal-load';const nameField=document.createElement('label'),nameTitle=document.createElement('span');nameField.className='terminal-name';nameTitle.textContent='Name';nameField.append(nameTitle,name);row.append(nameField,load,lengthBox);list.append(row)
-    }
-    updateTotals()
-  }
-  function renderEdges(){
-    const list=$('edgeList');list.replaceChildren();
-    if(!project.edges.length){const empty=document.createElement('div');empty.className='empty-list';empty.textContent='Noch keine Rohrstrecken definiert';list.append(empty);return}
-    const nodes=new Map(project.nodes.map(node=>[node.id,node])),{orderedEdges,edgeNodes}=resultEdgeOrder(),secondary=document.querySelector('[data-setting="mode"]').value==='secondary';
-    let edgeStatus=new Map();if(project.lastResult&&!project.resultStale)try{edgeStatus=resultStatusByEdge(project.lastResult)}catch{}
-    const seriesId=secondary?document.querySelector('[data-setting="secondaryPipeSeries"]').value:document.querySelector('[data-setting="fluid"]').value==='R744'?'k65-inch-120bar':'cuprofrio-metric';
-    const series=RohrKatalog.series.find(item=>item.id===seriesId),pressure=Number(document.querySelector('[data-setting="designPressureBar"]').value)+1.01325;
-    const options=(series?.sizes||[]).filter(size=>secondary||(size.catalogBar??120)>=pressure).map(size=>({id:`${size.odMm}x${size.wallMm}`,label:RohrRunnerEngine.sizeLabel(size)}));
-    for(const edge of orderedEdges){
-      const relation=edgeNodes.get(edge.id),child=relation?.child||(nodes.get(edge.from)?.type==='endpoint'?edge.from:nodes.get(edge.to)?.type==='endpoint'||nodes.get(edge.from)?.type==='start'?edge.to:edge.from),parent=relation?.parent||(child===edge.from?edge.to:edge.from),from=nodes.get(child)?.name||child,to=nodes.get(parent)?.name||parent,card=document.createElement('div');card.className='terminal-card edge-card';card.dataset.edgeCard=edge.id;card.classList.toggle('selected',selection?.kind==='edge'&&selection.id===edge.id);const state=edgeStatus.get(`${edge.id}:suction`);if(state)card.classList.add(state);
-      card.innerHTML='<div class="edge-card-head"><b></b><span class="terminal-card-length">Länge <strong></strong></span></div><div class="edge-card-grid"><label>Zus. Rohrleitung<span class="field-unit"><input data-edge-field="extraLengthM" type="number" min="0" step="0.1" inputmode="decimal"><em>m</em></span></label><div class="terminal-riser edge-riser"><span>Steigleitung</span><input data-edge-riser="enabled" type="checkbox" aria-label="Steigleitung an Rohrstrecke: ja"><span>ja</span></div><label class="terminal-riser-length edge-riser-length">Länge<span class="field-unit"><input data-edge-riser="length" type="number" min="0" step="0.1" inputmode="decimal" aria-label="Steigleitungslänge der Rohrstrecke in Metern"><em>m</em></span></label></div><details class="edge-card-details"><summary>Weitere Rohrdaten</summary><div class="form-grid"><label class="edge-suction-size">Saugrohr<select data-edge-field="suctionSize"></select></label><label class="edge-liquid-size">Flüssigkeitsrohr<select data-edge-field="liquidSize"></select></label><label>SL-Höhendifferenz<span class="field-unit"><input data-edge-field="suctionDeltaZ" type="number" step="0.1"><em>m</em></span></label><label>FL-Höhendifferenz<span class="field-unit"><input data-edge-field="liquidDeltaZ" type="number" step="0.1"><em>m</em></span></label><label>Einzelwiderstand Σζ<span class="field-unit"><input data-edge-field="zeta" type="number" min="0" step="0.1"><em>—</em></span></label></div><p class="edge-note">Höhendifferenz mit Vorzeichen in Fließrichtung; SL zum Start.</p></details>';
-      card.querySelector('.edge-card-head b').textContent=`${from} ↔ ${to}`;card.querySelectorAll('.edge-riser,.edge-riser-length').forEach(item=>item.classList.toggle('hidden',secondary));const enabled=card.querySelector('[data-edge-riser="enabled"]'),riserLength=card.querySelector('[data-edge-riser="length"]');enabled.checked=Boolean(edge.pipeRiser);riserLength.value=String(Number(edge.pipeRiserLengthM)||0);riserLength.disabled=!enabled.checked;riserLength.closest('label').classList.toggle('disabled',!enabled.checked);enabled.onchange=()=>{remember();edge.pipeRiser=enabled.checked;if(!edge.pipeRiser){edge.pipeRiserLengthM=0;if(!nodes.get(edge.from)?.suctionRiser&&!nodes.get(edge.to)?.suctionRiser&&!edge.suctionRiser)delete edge.riserSizeId}riserLength.disabled=!enabled.checked;riserLength.closest('label').classList.toggle('disabled',!enabled.checked);riserLength.value=String(Number(edge.pipeRiserLengthM)||0);updateLengthDisplays();syncRiserButtons();invalidate()};riserLength.onchange=()=>{const value=Editor.parseDecimal(riserLength.value);if(!Number.isFinite(value)||value<0){riserLength.value=String(Number(edge.pipeRiserLengthM)||0);toast('Steigleitungslänge muss mindestens 0 m betragen.',riserLength);return}remember();edge.pipeRiserLengthM=value;riserLength.value=String(value);updateLengthDisplays();syncRiserButtons();invalidate()};for(const key of ['suctionDeltaZ','liquidDeltaZ'])card.querySelector(`[data-edge-field="${key}"]`).closest('label').classList.toggle('hidden',secondary);card.querySelector('.edge-note').classList.toggle('hidden',secondary);if(secondary){card.querySelector('.edge-suction-size').firstChild.textContent='Vorlauf';card.querySelector('.edge-liquid-size').firstChild.textContent='Rücklauf'}
-      const points=edgePoints(edge),length=project.calibration>0?points.slice(1).reduce((sum,point,index)=>sum+(Math.abs(point.x-points[index].x)+Math.abs(point.y-points[index].y))*project.calibration,Math.max(0,Number(edge.extraLengthM)||0)+riserLengthFor(edge)):null;
-      card.querySelector('.terminal-card-length strong').textContent=length===null?'—':`${format(length,1)} m`;
-      for(const field of card.querySelectorAll('[data-edge-field]')){const key=field.dataset.edgeField;if(key==='suctionSize'||key==='liquidSize'){const type=key==='suctionSize'?'suction':'liquid',current=edge.thermal?.[type]||{mode:'auto'},row=project.lastResult?.rows.find(item=>item.edgeId===edge.id&&item.type===type);appendSizeOptions(field,options,autoSizeIdFor(edge,type,row));field.value=current.mode==='manual'?current.sizeId:'auto';field.onchange=()=>{remember();const previous=edge.thermal?.[type]||{},autoSizeId=autoSizeIdFor(edge,type,row);edge.thermal={...edge.thermal,[type]:{...previous,mode:field.value==='auto'?'auto':'manual',sizeId:field.value==='auto'?null:field.value,autoSizeId:field.value==='auto'?null:autoSizeId}};invalidate();calculate()};continue}const current=key==='suctionDeltaZ'?edge.thermal?.suction?.deltaZ:key==='liquidDeltaZ'?edge.thermal?.liquid?.deltaZ:edge[key];field.value=String(Number(current)||0);if(key==='extraLengthM'){field.onfocus=()=>{field.dataset.initial=String(Number(edge.extraLengthM)||0);remember()};field.oninput=()=>{const value=Editor.parseDecimal(field.value);if(!Number.isFinite(value)||value<0)return;edge.extraLengthM=value;updateLengthDisplays();invalidate()};field.onblur=()=>{if(String(Number(edge.extraLengthM)||0)===(field.dataset.initial||'0')){history.pop();updateHistoryButtons()}}}field.onchange=()=>{const value=Editor.parseDecimal(field.value);if(!Number.isFinite(value)||(['extraLengthM','zeta'].includes(key)&&value<0)){field.value=String(Number(key==='extraLengthM'?edge.extraLengthM:current)||0);toast('Bitte einen gültigen Wert eingeben.',field);return}if(key!=='extraLengthM')remember();if(key==='suctionDeltaZ'||key==='liquidDeltaZ'){const type=key==='suctionDeltaZ'?'suction':'liquid';edge.thermal={...edge.thermal,[type]:{...edge.thermal?.[type],mode:edge.thermal?.[type]?.mode||'auto',deltaZ:value}}}else edge[key]=value;field.value=String(value);if(key==='extraLengthM')updateLengthDisplays();invalidate()}}
-      card.onclick=event=>{if(event.target.closest('input,select,label,summary'))return;selection={kind:'edge',id:edge.id};updateSelection();drawNetwork()};list.append(card)
+    try {
+      const record = records.find(item => item.id === id);
+      if (!record) throw new Error('Projekt wurde nicht gefunden.');
+      const next = {...record};
+      delete next.pdfBytes;
+      delete next.pdfName;
+      delete next.updatedAt;
+      delete next.version;
+      await switchProject(next, {
+        saved: true,
+        bytes: record.pdfBytes ? new Uint8Array(record.pdfBytes).buffer : null,
+        pdfLabel: record.pdfName || '',
+        name: next.name || 'Neues Rohrnetz',
+        storedResult: true
+      });
+      localStorage.setItem(ACTIVE, project.id);
+      $('projectsDialog').close();
+    } catch (error) {
+      toast('Projekt konnte nicht geöffnet werden; das bisherige Projekt bleibt geöffnet. ' + (error?.message || ''));
     }
   }
-  function updateTotals(){const total=project.nodes.filter(n=>n.type==='endpoint').reduce((sum,n)=>sum+(Number(n.coolingKW)||0),0);$('totalLoad').innerHTML=total?`${format(total,1)} <small>kW</small>`:'— <small>kW</small>'}
-  function updateSelection(){const node=project.nodes.find(n=>n.id===selection?.id),edge=project.edges.find(e=>e.id===selection?.id);const nodeName=id=>project.nodes.find(n=>n.id===id)?.name||'—';$('selectionInfo').textContent=node?(node.type==='endpoint'?`${node.name} · ${format(Number(node.coolingKW)||0,1)} kW`:node.type==='junction'?`T-Stück ${node.name}`:node.name):edge?`Leitung ${nodeName(edge.from)} ↔ ${nodeName(edge.to)}`:'Keine Auswahl';syncResultSelection()}
-  function riserLengthFor(edge){return edge.pipeRiser?Math.max(0,Number(edge.pipeRiserLengthM)||0):0}
-  function showRiserButton(edge,result){return riserLengthFor(edge)>0&&(Boolean(edge.riserSizeId)||result?.issues?.some(issue=>issue.type==='oil-return'&&issue.edgeId===edge.id))}
-  function riserSuccess(edge,result){const row=result?.rows?.find(item=>item.edgeId===edge.id&&item.type==='suction');return Boolean(edge.riserSizeId&&!project.resultStale&&riserLengthFor(edge)>0&&row?.riserSizeId===edge.riserSizeId&&Math.abs(row.riserLengthM-riserLengthFor(edge))<1e-9&&!result.issues.some(issue=>issue.type==='oil-return'&&issue.edgeId===edge.id))}
-  function syncRiserButtons(){for(const section of document.querySelectorAll('.result-section[data-edge]')){const edge=project.edges.find(item=>item.id===section.dataset.edge),button=section.querySelector('.riser-open');if(button){button.hidden=!(edge&&showRiserButton(edge,project.lastResult));button.classList.toggle('success',Boolean(edge&&riserSuccess(edge,project.lastResult)))}}}
-  function syncResultSelection(){for(const section of document.querySelectorAll('.result-section[data-edge]'))section.classList.toggle('selected',selection?.kind==='edge'&&section.dataset.edge===selection.id);for(const row of document.querySelectorAll('.endpoint-result[data-node]'))row.classList.toggle('selected',selection?.kind==='node'&&row.dataset.node===selection.id);for(const row of document.querySelectorAll('.terminal-card[data-terminal-id]'))row.classList.toggle('selected',selection?.kind==='node'&&row.dataset.terminalId===selection.id);for(const row of document.querySelectorAll('.edge-card[data-edge-card]'))row.classList.toggle('selected',selection?.kind==='edge'&&row.dataset.edgeCard===selection.id)}
-  function updateHistoryButtons(){$('undo').disabled=!history.length;$('redo').disabled=!future.length}
-  function updateFreezeTemperature(){const fluid=document.querySelector('[data-setting="secondaryFluid"]')?.value,input=$('freezeTemperatureDisplay');if(!fluid)return;if(fluid==='WATER'){input.value='0.0';return}try{const concentration=Number(document.querySelector('[data-setting="glycolConcentrationMassPercent"]').value),info=RohrStoffdaten.secondaryInfo(fluid);if(!Number.isFinite(concentration)||concentration<info.min||concentration>info.max){input.value='';return}{const freezeC=RohrStoffdaten.secondaryFreezeTemperature(fluid,concentration);input.value=Number.isFinite(freezeC)?freezeC.toFixed(1):''}}catch{input.value='—'}}
-  function updateGlycolConcentrationFromFreeze(){const fluid=document.querySelector('[data-setting="secondaryFluid"]')?.value,input=$('freezeTemperatureDisplay'),concentrationInput=document.querySelector('[data-setting="glycolConcentrationMassPercent"]'),target=Number(input.value);if(!fluid||fluid==='WATER'||!Number.isFinite(target))return;try{const info=RohrStoffdaten.secondaryInfo(fluid),freezeAt=concentration=>RohrStoffdaten.secondaryFreezeTemperature(fluid,concentration);let low=info.min,high=info.max,lowValue=freezeAt(low),highValue=freezeAt(high);if(target>=Math.max(lowValue,highValue)){concentrationInput.value=info.min;updateFreezeTemperature();return}if(target<=Math.min(lowValue,highValue)){concentrationInput.value=info.max;updateFreezeTemperature();return}const increasing=highValue>lowValue;for(let iteration=0;iteration<30;iteration++){const middle=(low+high)/2,value=freezeAt(middle);if((value<target)===increasing)low=middle;else high=middle}concentrationInput.value=Number(((low+high)/2).toFixed(info.manufacturer?1:2));updateFreezeTemperature()}catch{}}
-  function toast(message,field){$('selectionInfo').textContent=message;const live=$('liveStatus');if(live){live.textContent='';setTimeout(()=>{live.textContent=message},50)}if(field)showFieldError(field,message);clearTimeout(toast.timer);toast.timer=setTimeout(updateSelection,5000)}
-  function showFieldError(field,message){const host=field.closest('.terminal-card:not(.edge-card),.edge-card-grid')||field.closest('label')||field.parentElement;let error=host.querySelector('.inline-field-error');if(!error){error=document.createElement('small');error.className='field-error inline-field-error';error.id=`field-error-${Math.random().toString(36).slice(2,9)}`;host.append(error)}error.textContent=message;field.setAttribute('aria-invalid','true');field.setAttribute('aria-describedby',error.id);field.addEventListener('input',()=>{error.remove();field.removeAttribute('aria-invalid');field.removeAttribute('aria-describedby')},{once:true})}
-  function updateScale(){const calibrated=project.calibration>0;$('scaleInput').value=calibrated?new Intl.NumberFormat('de-DE',{maximumFractionDigits:5,useGrouping:false}).format(project.calibration):'';$('calibrate').classList.toggle('calibrated',calibrated);$('calibrate').innerHTML=`<svg class="icon" aria-hidden="true"><use href="#i-${calibrated?'check':'ruler'}"/></svg> <span class="btn-label">Maßstab</span>${calibrated?'<span class="visually-hidden"> (kalibriert)</span>':''}`;$('calibrate').title=calibrated?'Maßstab gesetzt – erneut kalibrieren':'Maßstab festlegen';renderTerminals();renderEdges()}
-  function duplicateSelection(){
-    const ids=multiSelection.size?[...multiSelection]:selection?.kind==='node'?[selection.id]:selection?.kind==='edge'?[project.edges.find(edge=>edge.id===selection.id)?.from,project.edges.find(edge=>edge.id===selection.id)?.to]:[];
-    if(!ids.length)return;const chosen=new Set(ids),candidate=clone({nodes:project.nodes,edges:project.edges}),copies=new Map();
-    for(const node of project.nodes.filter(item=>chosen.has(item.id))){const copy={...clone(node),id:uid(node.type),type:node.type==='start'?'junction':node.type,name:(node.name||'Knoten')+' Kopie',x:node.x+40,y:node.y+40};copies.set(node.id,copy.id);candidate.nodes.push(copy)}
-    for(const edge of project.edges.filter(item=>copies.has(item.from)&&copies.has(item.to))){const copy=clone(edge);copy.id=uid('edge');copy.from=copies.get(edge.from);copy.to=copies.get(edge.to);copy.points=edge.points?.map(point=>({x:point.x+40,y:point.y+40}));candidate.edges.push(copy)}
-    try{const issue=Editor.geometryIssues(candidate)[0];if(issue)throw Error(issue.message);Editor.connectTopology(candidate,uid);remember();project.nodes=candidate.nodes;project.edges=candidate.edges;multiSelection=new Set(copies.values());selection={kind:'node',id:multiSelection.values().next().value};renderAll();invalidate();toast('Auswahl dupliziert und 40 Planpunkte versetzt.')}catch(error){toast('Duplizieren nicht möglich: '+error.message)}
-  }
-  function onDelete(){if(!selection&&!multiSelection.size)return;remember();let next=project;const ids=multiSelection.size?[...multiSelection]:[selection.id];for(const id of ids)if(next.nodes.some(node=>node.id===id))next=Editor.deleteSelection(next,{kind:'node',id});else if(next.edges.some(edge=>edge.id===id))next=Editor.deleteSelection(next,{kind:'edge',id});project.nodes=next.nodes;project.edges=next.edges;selection=null;multiSelection.clear();resetPipe();renderAll();invalidate()}
-  function format(v,d=2){if(!Number.isFinite(v))return '—';const cache=format.cache||(format.cache=new Map());let formatter=cache.get(d);if(!formatter){formatter=new Intl.NumberFormat('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d,useGrouping:false});cache.set(d,formatter)}return formatter.format(v)}
-  function materialOuterDiameter(row){const sizeId=String(row?.sizeId||''),sizeLabel=String(row?.sizeLabel||'');for(const series of RohrKatalog.series||[]){const size=(series.sizes||[]).find(item=>`${item.odMm}x${item.wallMm}`===sizeId||sizeLabel&&RohrRunnerEngine.sizeLabel(item)===sizeLabel);if(size)return Number(size.odMm)||0}const match=sizeId.match(/^([0-9]+(?:\.[0-9]+)?)(?:x|$)/i)||sizeLabel.match(/^\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:×|x)/i);return Number(match?.[1]?.replace(',','.'))||0}
-  function materialGroups(items,keyOf,labelOf,valueOf,sortValueOf){const groups=new Map();for(const item of items){const key=keyOf(item),current=groups.get(key)||{label:labelOf(item),value:0,sort:sortValueOf(item)};current.value+=valueOf(item);groups.set(key,current)}return [...groups.values()].sort((a,b)=>a.sort-b.sort||a.label.localeCompare(b.label,'de'))}
-  function splitRiserMaterialRows(rows){return rows.flatMap(row=>{const riserLength=Number(row.riserLengthM)||0;if(row.type!=='suction'||!riserLength)return [{...row,riser:false}];return [{...row,lengthM:Math.max(0,row.lengthM-riserLength),riser:false},{...row,sizeId:row.riserSizeId||row.sizeId,lengthM:riserLength,riser:true}].filter(item=>item.lengthM>0)})}
-  function renderMaterialList(result){
-    const box=$('materials');box.replaceChildren();
-    const rowsByEdge=new Map(result.rows.map(row=>[`${row.edgeId}:${row.type}`,row])),groupRows=(title,units,rows,labelKey,valueKey,valueDigits=1)=>{const section=document.createElement('details');section.className='material-section';section.open=true;const heading=document.createElement('summary');heading.className='material-section-heading';heading.innerHTML=`<b>${escapeHtml(title)}</b><span class="material-unit">${escapeHtml(units)}</span>`;section.append(heading);if(!rows.length){const empty=document.createElement('p');empty.className='material-empty';empty.textContent='Keine Positionen';section.append(empty);return section}const table=document.createElement('div');table.className='material-table';for(const row of rows){const line=document.createElement('div');line.className='material-row';const label=document.createElement('span');label.textContent=row[labelKey];const amount=document.createElement('b');amount.textContent=`${format(row[valueKey],valueDigits)} ${units}`;line.append(label,amount);table.append(line)}section.append(table);return section};
-    const diameterText=diameter=>format(diameter,diameter%1?2:0),teeTakeoff=window.RohrRunnerMaterials.teePositions(project.nodes,project.edges,result.rows,['suction','liquid'],materialOuterDiameter);
-    const teeGroups=materialGroups(teeTakeoff.tees,item=>item.diameterMm,item=>`Ø ${diameterText(item.diameterMm)} mm`,()=>1,item=>item.diameterMm);
-    const reducerGroups=materialGroups(teeTakeoff.reducers,item=>`${item.outerMm}:${item.innerMm}`,item=>`${diameterText(item.outerMm)}a–${diameterText(item.innerMm)}i mm`,()=>1,item=>item.outerMm*1000+item.innerMm);
-    const appendTeeMaterials=()=>{box.append(groupRows('T-Stücke · gleich','Stk.',teeGroups,'label','value',0));box.append(groupRows('Reduzierungen / Absatznippel','Stk.',reducerGroups,'label','value',0))};
-    if(result.mode==='secondary'){
-      const connectionLabel=row=>{const series=RohrKatalog.series.find(item=>item.id===result.settings?.secondaryPipeSeries),size=series?.sizes.find(item=>`${item.odMm}x${item.wallMm}`===row.sizeId);if(size?.dn&&size?.inch)return `DN ${size.dn} · ${size.inch.trim().replace(/\s+/g,'-')}"`;if(result.settings?.secondaryPipeSeries==='viega-temponox'){const nominal={15:[12,'3/8'],18:[15,'1/2'],22:[20,'3/4'],28:[25,'1'],35:[32,'1 1/4'],42:[40,'1 1/2'],54:[50,'2'],64:[65,'2 1/2'],76.1:[80,'3'],88.9:[100,'4'],108:[125,'5']}[Number(size?.odMm)];if(nominal)return `DN ${nominal[0]} · ${nominal[1].replace(/\s+/g,'-')}"`}return displaySizeLabel(row)};
-      const plainDiameter=row=>`Ø ${format(materialOuterDiameter(row),materialOuterDiameter(row)%1?2:0)} mm`;
-      const pipes=materialGroups(result.rows,row=>row.sizeId,row=>displaySizeLabel(row),row=>Number(row.lengthM)||0,row=>materialOuterDiameter(row));box.append(groupRows('Rohrleitungen','m',pipes,'label','value'));
-      const insulation=materialGroups(result.rows,row=>materialOuterDiameter(row),row=>plainDiameter(row),row=>Number(row.lengthM)||0,row=>materialOuterDiameter(row));box.append(groupRows('Armaflex Schlauch','m',insulation,'label','value'));
-      appendTeeMaterials();
-      const valves=[];for(const node of project.nodes.filter(item=>item.type==='endpoint')){const edge=project.edges.find(item=>item.from===node.id||item.to===node.id);for(const type of ['suction','liquid']){const row=edge&&rowsByEdge.get(`${edge.id}:${type}`);if(row)valves.push({key:row.sizeId,label:connectionLabel(row),value:1,sort:materialOuterDiameter(row)})}}box.append(groupRows('Kugelhähne','Stk.',materialGroups(valves,item=>item.key,item=>item.label,()=>1,item=>item.sort),'label','value',0));
-      return
-    }
-    const pipeMaterialRows=splitRiserMaterialRows(result.rows);
-    const lineTypes=[['suction','Saugleitung'],['liquid','Flüssigkeitsleitung']];
-    for(const [riser,title] of [[false,'Rohrleitung'],[true,'Steigleitung · Saugleitung']]){const pipes=materialGroups(pipeMaterialRows.filter(row=>row.riser===riser),row=>row.sizeId||row.sizeLabel,row=>displaySizeLabel(row),row=>Number(row.lengthM)||0,row=>materialOuterDiameter(row));if(pipes.length)box.append(groupRows(title,'m',pipes,'label','value'))}
-    for(const [type,title] of lineTypes){for(const riser of type==='suction'?[false,true]:[false]){const materialRows=pipeMaterialRows.filter(row=>row.type===type&&row.riser===riser);const hoses=materialGroups(materialRows,row=>materialOuterDiameter(row),row=>`Ø ${format(materialOuterDiameter(row),materialOuterDiameter(row)%1?2:0)} mm`,row=>Number(row.lengthM)||0,row=>materialOuterDiameter(row));if(hoses.length)box.append(groupRows(`Armaflex Schlauch · ${riser?'Steigleitung':title}`,'m',hoses,'label','value'))}}
-    appendTeeMaterials();
-    for(const [type,title] of lineTypes){const valves=[];for(const node of project.nodes.filter(item=>item.type==='endpoint')){const edge=project.edges.find(item=>item.from===node.id||item.to===node.id);const row=edge&&rowsByEdge.get(`${edge.id}:${type}`);if(row)valves.push({sizeId:materialOuterDiameter(row),label:`Ø ${diameterText(materialOuterDiameter(row))} mm`,value:1,sort:materialOuterDiameter(row)})}const pieces=materialGroups(valves,item=>item.sizeId,item=>item.label,()=>1,item=>item.sort);box.append(groupRows(`Kugelabsperrventile · ${title}`,'Stk.',pieces,'label','value',0));}
-  }
-  function displaySizeLabel(row){const seriesId=project.lastResult?.mode==='secondary'?project.lastResult.settings?.secondaryPipeSeries:project.lastResult?.fluid==='R744'?'k65-inch-120bar':'cuprofrio-metric',size=RohrKatalog.series.find(series=>series.id===seriesId)?.sizes.find(item=>`${item.odMm}x${item.wallMm}`===row.sizeId);return size?RohrRunnerEngine.sizeLabel(size):row.sizeLabel}
-  function sizeOptions(){const secondary=project.settings.mode==='secondary',series=RohrKatalog.series.find(item=>item.id===(secondary?project.settings.secondaryPipeSeries:project.settings.fluid==='R744'?'k65-inch-120bar':'cuprofrio-metric')),pressure=Number(project.settings.designPressureBar)+1.01325;return(series?.sizes||[]).filter(size=>secondary||(size.catalogBar??120)>=pressure).map(size=>({id:`${size.odMm}x${size.wallMm}`,label:RohrRunnerEngine.sizeLabel(size)}))}
-  function appendSizeOptions(select,options,autoSizeId){const autoSize=options.find(size=>size.id===autoSizeId);select.append(new Option(autoSize?`${autoSize.label} (auto)`:'Automatisch','auto'));for(const size of options)select.append(new Option(size.label,size.id))}
-  function autoSizeIdFor(edge,type,row){return row&&!row.manual?row.sizeId:edge.thermal?.[type]?.autoSizeId||null}
-  function setResultSize(edgeId,type,sizeId){const edge=project.edges.find(item=>item.id===edgeId);if(!edge)return;remember();const current=edge.thermal?.[type]||{},row=project.lastResult?.rows.find(item=>item.edgeId===edgeId&&item.type===type),autoSizeId=autoSizeIdFor(edge,type,row),locked=project.resultStale?null:{rows:project.lastResult?.rows,changedKey:`${edgeId}:${type}`};edge.thermal={...edge.thermal,[type]:{...current,mode:sizeId==='auto'?'auto':'manual',sizeId:sizeId==='auto'?null:sizeId,autoSizeId:sizeId==='auto'?null:autoSizeId}};renderEdges();invalidate();calculate(locked)}
-  function renderRiserPreview(result,edgeId,stale=false){
-    const preview=$('riserPreview'),row=result.rows.find(item=>item.edgeId===edgeId&&item.type==='suction');
-    if(!row){preview.className='riser-preview limit';preview.textContent='Kein Ergebnis für diese Rohrstrecke.';return}
-    $('riserCurrent').textContent=`SL ${displaySizeLabel(row)} · ${format(row.lengthM-row.riserLengthM,1)} m + ↑ ${format(row.riserLengthM,1)} m`;
-    const oilIssues=result.issues.filter(issue=>issue.edgeId===edgeId&&issue.type==='oil-return');
-    const critical=oilIssues.some(issue=>issue.severity==='critical'),low=oilIssues.length>0;
-    preview.className=`riser-preview ${stale?'check':critical?'limit':low?'check':'ok'}`;
-    const status=stale?'Ergebnis veraltet – bitte prüfen':critical?'Ölrückführung: Geschwindigkeit kritisch':low?'Ölrückführung: Mindestgeschwindigkeit unterschritten':'Ölrückführung: Mindestgeschwindigkeit eingehalten';
-    preview.innerHTML=`<div class="riser-status">${stale?'◇':critical?'!':low?'!':'✓'} ${status}</div><div class="riser-metrics"><div><span>Erforderlich mindestens</span><strong>${format(Number(result.settings.minVelocityMS),1)} <small>m/s</small></strong></div><div><span>Aktuell mindestens</span><strong>${format(row.riserVelocityMinMS,1)} <small>m/s</small></strong></div></div>`;
-  }
-  function openRiserDialog(edge,from,to,row){
-    const dialog=$('riserDialog'),size=$('riserSize'),options=sizeOptions();
-    const diameter=id=>RohrKatalog.series.flatMap(series=>series.sizes).find(item=>`${item.odMm}x${item.wallMm}`===id);
-    const base=diameter(row.sizeId),available=options.filter(item=>base&&RohrRunnerEngine.diameter(diameter(item.id))<=RohrRunnerEngine.diameter(base)+1e-9);
-    dialog._runId=(dialog._runId||0)+1;dialog.dataset.edgeId=edge.id;
-    $('riserTitle').textContent=`${from?.name||edge.from} ↔ ${to?.name||edge.to}`;
-    size.replaceChildren();for(const option of available)size.append(new Option(option.label,option.id));size.value=available.some(item=>item.id===edge.riserSizeId)?edge.riserSizeId:row.riserSizeId||row.sizeId;
-    $('riserLength').value=String(riserLengthFor(edge));$('riserCheck').disabled=false;$('riserApply').disabled=true;dialog._checked=null;$('riserCalcBadge').className='badge riser-calc-badge draft hidden';
-    renderRiserPreview(project.lastResult,edge.id,project.resultStale);dialog.showModal();
-  }
-  async function checkRiserDialog(){
-    const dialog=$('riserDialog'),token=dialog._runId+1,edge=project.edges.find(item=>item.id===dialog.dataset.edgeId),length=Editor.parseDecimal($('riserLength').value),sizeId=$('riserSize').value,preview=$('riserPreview'),button=$('riserCheck'),badge=$('riserCalcBadge');
-    dialog._runId=token;dialog._checked=null;$('riserApply').disabled=true;
-    if(!edge||!Number.isFinite(length)||length<=0||!sizeId){preview.className='riser-preview limit';preview.textContent='Bitte eine Steigleitungslänge größer 0 m und eine Rohrgröße eingeben.';return null}
-    const candidate=projectForCalculation(project.resultStale?null:{rows:project.lastResult.rows,changedKey:'riser'}),candidateEdge=candidate.edges.find(item=>item.id===edge.id),settings=settingsFromUI();
-    candidateEdge.pipeRiser=true;candidateEdge.pipeRiserLengthM=length;candidateEdge.riserLengthM=length;candidateEdge.suctionRiser=true;candidateEdge.riserSizeId=sizeId;preview.className='riser-preview pending';preview.textContent='Steigleitung wird geprüft …';button.disabled=true;
-    const started=performance.now(),updateStatus=()=>{badge.className='badge riser-calc-badge running';badge.innerHTML=`<i></i><span>BERECHNUNG LÄUFT</span><small>${((performance.now()-started)/1000).toFixed(1)} s</small>`};
-    updateStatus();clearInterval(dialog._statusTimer);dialog._statusTimer=setInterval(updateStatus,250);
-    try{
-      const activeWorker=await ensureWorker();if(token!==dialog._runId||!dialog.open)return null;
-      let result=null;
-      if(activeWorker){
-        const id=++runId,payload={id,project:candidate,calibration:project.calibration,settings};dialog._jobId=id;
-        result=await new Promise((resolve,reject)=>{pending.set(id,{payload,callback:(value,error)=>error?reject(new Error(error)):resolve(value)});try{activeWorker.postMessage(payload)}catch{pending.delete(id);resolve(null)}});
-        if(dialog._jobId===id)dialog._jobId=null;
+  async function restoreProjects() {
+    try {
+      let records = await storedProjects();
+      if (!records.length) {
+        const legacy = localStorage.getItem(STORAGE);
+        if (legacy) {
+          const saved = JSON.parse(legacy);
+          await putStoredProject({...saved, pdfName: saved.pdfName || '', pdfBytes: null, updatedAt: Date.now()});
+          localStorage.removeItem(STORAGE);
+        }
       }
-      if(token!==dialog._runId||!dialog.open)return null;
-      if(!result){await RohrStoffdaten.load();if(token!==dialog._runId||!dialog.open)return null;await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));if(token!==dialog._runId||!dialog.open)return null;result=RohrRunnerEngine.calculate(candidate,project.calibration,settings,RohrStoffdaten,RohrKatalog)}
-      for(const item of result.rows){const original=project.edges.find(e=>e.id===item.edgeId);item.manual=original?.thermal?.[item.type]?.mode==='manual'}
-      if(token!==dialog._runId||!dialog.open)return null;
-      dialog._checked={edgeId:edge.id,sizeId,length,result,settings};renderRiserPreview(result,edge.id);$('riserApply').disabled=false;
-      badge.className=`badge riser-calc-badge ${result.valid?'valid':'warning'}`;badge.innerHTML='<i></i><span>PRÜFUNG ABGESCHLOSSEN</span>';return result;
-    }catch(error){if(token===dialog._runId&&dialog.open){preview.className='riser-preview limit';preview.textContent=error.message||'Berechnung fehlgeschlagen.';badge.className='badge riser-calc-badge warning';badge.innerHTML='<i></i><span>BERECHNUNG FEHLGESCHLAGEN</span>'}return null}finally{if(token===dialog._runId){clearInterval(dialog._statusTimer);dialog._statusTimer=null;button.disabled=false}}
+      startEmpty();
+      updateScale();
+      renderAll();
+      renderProjectList();
+      $('saveState').innerHTML = '<i></i> Noch nicht gespeichert';
+    } catch (error) {
+      $('saveState').innerHTML = '<i class="warn"></i> Speicher nicht verfügbar';
+      console.error(error);
+    }
   }
-  function applyRiserDialog(){
-    const dialog=$('riserDialog'),checked=dialog._checked,edge=project.edges.find(item=>item.id===checked?.edgeId);
-    if(!checked||!edge||!dialog.open||$('riserApply').disabled)return;
-    dialog._checked=null;$('riserApply').disabled=true;
-    remember();edge.riserSizeId=checked.sizeId;edge.pipeRiserLengthM=checked.length;project.settings=checked.settings;showResult(checked.result,0);updateLengthDisplays();renderRiserPreview(checked.result,edge.id);
-    $('riserCalcBadge').className=`badge riser-calc-badge ${checked.result.valid?'valid':'warning'}`;$('riserCalcBadge').innerHTML='<i></i><span>ÜBERNOMMEN</span>';dialog.close();
+  function syncCalculationMode() {
+    const secondary = document.querySelector('[data-setting="mode"]')?.value === 'secondary';
+    const secondaryFluid = document.querySelector('[data-setting="secondaryFluid"]')?.value;
+    const refrigerantKeys = new Set([
+      'fluid',
+      'evaporationC',
+      'condensationC',
+      'superheatK',
+      'subcoolingK',
+      'suctionLimitK',
+      'liquidLimitK',
+      'minVelocityMS',
+      'maxVelocityMS',
+      'designPressureBar',
+      'roughnessMicroM'
+    ]);
+    const secondaryKeys = new Set([
+      'secondaryFluid',
+      'glycolConcentrationMassPercent',
+      'supplyTemperatureC',
+      'returnTemperatureC',
+      'secondaryPipeSeries',
+      'secondaryPressureLimitKPa',
+      'secondaryMaxVelocityMS',
+      'secondaryRoughnessMicroM'
+    ]);
+    for (const input of document.querySelectorAll('[data-setting]')) {
+      const key = input.dataset.setting,
+        hidden = refrigerantKeys.has(key) ? secondary : secondaryKeys.has(key) ? !secondary : false;
+      input
+        .closest('label')
+        ?.classList.toggle(
+          'hidden',
+          hidden || (key === 'glycolConcentrationMassPercent' && secondaryFluid === 'WATER')
+        );
+    }
+    $('refrigerantModelNote').classList.toggle(
+      'hidden',
+      secondary ||
+        !['R134A', 'R404A', 'R407C', 'R449A', 'R452A'].includes(document.querySelector('[data-setting="fluid"]')?.value)
+    );
+    $('secondaryFreezeNote').classList.toggle('hidden', !secondary);
+    $('freezeTemperatureField').classList.toggle('hidden', !secondary);
+    const concentrationInput = document.querySelector('[data-setting="glycolConcentrationMassPercent"]'),
+      concentrationLabel = $('glycolConcentrationLabel');
+    let info;
+    try {
+      info = RohrStoffdaten.secondaryInfo(secondaryFluid);
+    } catch {}
+    if (info) {
+      concentrationInput.min = info.min;
+      concentrationInput.max = info.max;
+      concentrationInput.step = info.manufacturer ? '0.1' : '0.01';
+      concentrationLabel.childNodes[0].textContent = `Konzentration (${info.basis})`;
+      concentrationInput.value = Math.max(info.min, Math.min(info.max, Number(concentrationInput.value) || info.min));
+      $('secondaryFreezeNote').textContent = info.manufacturer
+        ? `${info.name}: Konzentration in Vol.-%. Herstellerdaten: ${info.source}${info.recommendedMin ? ` Empfohlene Mindestkonzentration: ${info.recommendedMin} Vol.-%.` : ''}`
+        : 'Stoffwerte stammen aus dem CoolProp-Modell; Handelsinhibitoren sind nicht enthalten.';
+    }
+    $('freezeTemperatureDisplay').disabled = secondaryFluid === 'WATER';
+    updateFreezeTemperature();
+    const loadLabel = $('loadField');
+    if (loadLabel) loadLabel.childNodes[0].textContent = secondary ? 'Kühlleistung' : 'Kälteleistung';
+    document
+      .querySelectorAll('.terminal-riser,.terminal-riser-length')
+      .forEach(row => row.classList.toggle('hidden', secondary));
   }
-  function resultEdgeOrder(){const start=project.nodes.find(node=>node.type==='start'),adjacency=new Map(project.nodes.map(node=>[node.id,[]])),parent=new Map(),edgeNodes=new Map(),edgeDistance=new Map();for(const edge of project.edges){adjacency.get(edge.from)?.push(edge);adjacency.get(edge.to)?.push(edge)}if(start){const queue=[start.id],seen=new Set(queue);for(let i=0;i<queue.length;i++)for(const edge of adjacency.get(queue[i])||[]){const child=edge.from===queue[i]?edge.to:edge.from;if(seen.has(child))continue;seen.add(child);parent.set(child,{id:queue[i],edge});edgeNodes.set(edge.id,{parent:queue[i],child});queue.push(child)}for(const endpoint of project.nodes.filter(node=>node.type==='endpoint')){let current=endpoint.id,distance=0;while(current!==start.id){const relation=parent.get(current);if(!relation)break;edgeDistance.set(relation.edge.id,Math.max(edgeDistance.get(relation.edge.id)??0,distance));current=relation.id;distance++}}}const nodes=new Map(project.nodes.map(node=>[node.id,node])),rank=edge=>edgeDistance.get(edge.id)??(nodes.get(edge.from)?.type==='endpoint'||nodes.get(edge.to)?.type==='endpoint'?1e9:nodes.get(edge.from)?.type==='start'||nodes.get(edge.to)?.type==='start'?1e11:1e10);return {edgeNodes,orderedEdges:[...project.edges].sort((a,b)=>rank(a)-rank(b))}}
-  function projectForCalculation(locked){const calculation={nodes:clone(project.nodes),edges:clone(project.edges)};for(const edge of calculation.edges){const pipeLength=edge.pipeRiser?Number(edge.pipeRiserLengthM)||0:0;edge.riserLengthM=pipeLength;edge.suctionRiser=edge.riserLengthM>0;if(!edge.suctionRiser)delete edge.riserSizeId}if(!locked?.rows)return calculation;const byId=new Map(calculation.edges.map(edge=>[edge.id,edge]));for(const row of locked.rows){if(`${row.edgeId}:${row.type}`===locked.changedKey)continue;const edge=byId.get(row.edgeId);if(!edge||edge.thermal?.[row.type]?.mode==='manual')continue;edge.thermal={...edge.thermal,[row.type]:{...edge.thermal?.[row.type],mode:'manual',sizeId:row.sizeId}}}return calculation}
-  function resultStatusByEdge(result){const status=new Map();if(!result.issues.length)return status;const parent=RohrRunnerEngine.analyze(project,project.calibration||1).parent;for(const issue of result.issues){if(issue.type==='secondary-pressure'&&issue.edgeIds){for(const edgeId of issue.edgeIds)for(const type of ['suction','liquid'])status.set(`${edgeId}:${type}`,'limit');continue}if(issue.type==='velocity'&&issue.edgeId){status.set(`${issue.edgeId}:${issue.lineType==='liquid'?'liquid':'suction'}`,'limit');continue}if(['suction','liquid','phase'].includes(issue.type)&&issue.edgeIds){for(const id of issue.edgeIds)status.set(`${id}:${issue.type==='suction'?'suction':'liquid'}`,'limit');continue}if(issue.type==='oil-return'){const edge=project.edges.find(item=>item.id===issue.edgeId);if(edge){const key=`${edge.id}:suction`,next=issue.severity==='critical'?'limit':'check';if(status.get(key)!=='limit')status.set(key,next)}continue}const type=['suction','velocity'].includes(issue.type)?'suction':['liquid','phase'].includes(issue.type)?'liquid':null;if(!type)continue;let nodeId=issue.targetId,guard=0;while(nodeId&&parent.has(nodeId)&&guard++<project.edges.length){const {id:parentId,edge}=parent.get(nodeId),row=result.rows.find(item=>item.edgeId===edge.id&&item.type===type),directLimit=issue.type==='phase'||issue.type==='velocity'&&row?.velocityMS>Number(project.settings.maxVelocityMS)||issue.type==='oil-return'&&issue.severity==='critical'||issue.type==='suction'&&row?.temperatureDropK>Number(project.settings.suctionLimitK)||issue.type==='liquid'&&row?.temperatureDropK>Number(project.settings.liquidLimitK),next=directLimit?'limit':'check',key=`${edge.id}:${type}`;if((!['suction','liquid'].includes(issue.type)||directLimit)&&status.get(key)!=='limit')status.set(key,next);nodeId=parentId}}return status}
-  function endpointStates(result,id){const state={suction:'',liquid:'',subcooling:'',other:''};for(const issue of result.issues){if(issue.type==='velocity'){if(issue.targetIds?issue.targetIds.includes(id):issue.targetId===id)state.other='check';continue}if(issue.targetId!==id)continue;if(issue.type==='suction')state.suction='check';else if(issue.type==='liquid')state.liquid='check';else if(issue.type==='phase')state.subcooling='limit';else if(issue.type==='oil-return')state.other=issue.severity==='critical'?'limit':'check'}return {...state,row:Object.values(state).includes('limit')?'limit':Object.values(state).includes('check')?'check':''}}
-  function renderSecondaryResult(result,box){const lineStatus=resultStatusByEdge(result),affectedEdges=new Set(result.issues.flatMap(issue=>[...(issue.edgeIds||[]),...(issue.edgeId?[issue.edgeId]:[])])),affectedEndpoints=new Set(result.issues.flatMap(issue=>[...(issue.targetIds||[]),...(issue.targetId?[issue.targetId]:[])]));const summary=document.createElement('div');summary.className='secondary-summary';const glycolDetails=result.secondary.concentrationPercent>0?`${format(result.secondary.freezeTemperatureC,1)} °C · ${format(result.secondary.concentrationPercent,1)} ${result.secondary.concentrationBasis}`:`${format(result.secondary.freezeTemperatureC,1)} °C`;const summaryItems=[['Leistung',`${format(result.totalCoolingKW,1)} kW / ${format(result.secondary.designCoolingKW,1)} kW`],['Volumenstrom',`${format(result.secondary.totalVolumeFlowM3H,2)} m³/h`],['Gesamtes Rohrinnenvolumen',`${format(result.secondary.totalPipeVolumeL,1)} l`],['Frostschutz / Konzentration',glycolDetails],...(result.secondary.glycolMassInPipesKg>0?[['Glykolmenge im Rohrnetz',`${format(result.secondary.glycolMassInPipesKg,2)} kg`]]:[]),...(result.secondary.productMassInPipesKg>0?[[`${result.secondary.productName}-Konzentrat im Rohrnetz`,`${format(result.secondary.productMassInPipesKg,2)} kg`]]:[]),['Druckverlust kritischer Kreis',`${format(result.secondary.worstCircuitPressureDropKPa,1)} / ${format(result.secondary.pressureDropLimitKPa,1)} kPa`]];for(const [label,value] of summaryItems){const item=document.createElement('div');item.className='secondary-summary-item';item.innerHTML=`<span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b>`;summary.append(item)}box.append(summary);const byEdge=new Map();for(const row of result.rows){if(!byEdge.has(row.edgeId))byEdge.set(row.edgeId,{});byEdge.get(row.edgeId)[row.type]=row}const {edgeNodes,orderedEdges}=resultEdgeOrder(),nodes=new Map(project.nodes.map(node=>[node.id,node]));const table=document.createElement('div');table.className='result-table secondary-result-table';const header=document.createElement('div');header.className='result-table-header';header.innerHTML='<span>Länge</span><span>VL</span><span>RL</span><span>Δp VL</span><span>Δp RL</span><span>v</span>';table.append(header);for(const edge of orderedEdges){const rows=byEdge.get(edge.id);if(!rows)continue;const relation=edgeNodes.get(edge.id),from=nodes.get(relation?.child||edge.to),to=nodes.get(relation?.parent||edge.from),section=document.createElement('section');section.className='result-section';section.classList.toggle('limit',affectedEdges.has(edge.id));section.dataset.edge=edge.id;section.classList.toggle('selected',selection?.kind==='edge'&&selection.id===edge.id);const title=document.createElement('button');title.type='button';title.className='result-section-title';title.innerHTML=`<b>${escapeHtml(from?.name||'—')} ↔ ${escapeHtml(to?.name||'—')}</b>`;title.onclick=()=>{selection={kind:'edge',id:edge.id};updateSelection();drawNetwork()};const unitNode=(v,u)=>{const f=document.createDocumentFragment();f.append(v);const i=document.createElement('i');i.className='unit';i.textContent=' '+u;f.append(i);return f},cell=(kind,content)=>{const el=document.createElement('div');el.className=`result-cell ${kind}`;el.append(content);return el},sizeSelect=(type,row)=>{const select=document.createElement('select');select.className=`result-size-select ${type}`;select.setAttribute('aria-label',`${type==='suction'?'Vorlauf':'Rücklauf'} Rohrgröße`);appendSizeOptions(select,sizeOptions(),row.sizeId);select.value=row.manual?row.sizeId:'auto';select.onchange=()=>setResultSize(edge.id,type,select.value);return select},velocity=document.createElement('div');velocity.className='result-cell velocity-cell';velocity.innerHTML=`<span class="${lineStatus.get(`${edge.id}:suction`)||''}">VL ${format(rows.suction?.velocityMS,2)}<i class="unit"> m/s</i></span><span class="${lineStatus.get(`${edge.id}:liquid`)||''}">RL ${format(rows.liquid?.velocityMS,2)}<i class="unit"> m/s</i></span>`;const body=document.createElement('div');body.className='result-section-row';body.append(cell('metric-cell length-cell',unitNode(format(rows.suction?.lengthM??rows.liquid?.lengthM,1),'m')),cell('size-cell',sizeSelect('suction',rows.suction)),cell('size-cell',sizeSelect('liquid',rows.liquid)),cell(`metric-cell ${lineStatus.get(`${edge.id}:suction`)||''}`,unitNode(format(rows.suction?.pressureDropKPa,2),'kPa')),cell(`metric-cell ${lineStatus.get(`${edge.id}:liquid`)||''}`,unitNode(format(rows.liquid?.pressureDropKPa,2),'kPa')),velocity);section.append(title,body);table.append(section)}const pipeGroup=document.createElement('details');pipeGroup.className='result-group pipe-results';pipeGroup.open=true;const pipeHeading=document.createElement('summary');pipeHeading.textContent='Rohrstrecken';pipeGroup.append(pipeHeading,table);const endpoints=document.createElement('details');endpoints.className='endpoint-results result-group';endpoints.open=true;const heading=document.createElement('summary');heading.textContent='Kühlstellen';endpoints.append(heading);const endpointTable=document.createElement('div');endpointTable.className='secondary-endpoint-table';endpointTable.innerHTML='<div class="endpoint-table-header"><span>Kühlstelle</span><span>Leistung</span><span>Volumenstrom</span><span>Druckverlust</span></div>';for(const end of result.endpoints){const row=document.createElement('button');row.type='button';row.className='endpoint-result secondary-endpoint-result';row.classList.toggle('limit',affectedEndpoints.has(end.id));row.dataset.node=end.id;row.innerHTML=`<b>${escapeHtml(end.name)}</b><span>${format(end.coolingKW,2)}<i class="unit"> kW</i></span><span>${format(end.flowM3H,2)}<i class="unit"> m³/h</i></span><span>${format(end.pressureDropKPa,2)}<i class="unit"> kPa</i></span>`;row.onclick=()=>{selection={kind:'node',id:end.id};updateSelection();drawNetwork()};endpointTable.append(row)}endpoints.append(endpointTable);box.append(endpoints,pipeGroup)}
-  function showResult(result,elapsed){dirty=false;project.resultStale=false;$('issues').replaceChildren();if(result.issues.length){$('issues').classList.remove('hidden');for(const issue of result.issues){const div=document.createElement('div');div.className='issue '+(issue.severity||'');div.textContent=issue.message;const targetEdge=issue.edgeId||issue.edgeIds?.find(id=>project.edges.some(edge=>edge.id===id)),targetNode=issue.targetId||issue.targetIds?.find(id=>project.nodes.some(node=>node.id===id));if(targetEdge||targetNode){div.tabIndex=0;div.setAttribute('role','button');div.title='Betroffenes Element im Plan markieren';const focus=()=>{selection=targetEdge?{kind:'edge',id:targetEdge}:{kind:'node',id:targetNode};drawNetwork();updateSelection();centerOnSelection();stage.focus({preventScroll:true})};div.addEventListener('click',focus);div.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();focus()}})}$('issues').append(div)}}else{$('issues').classList.add('hidden')}
-    $('calcBadge').className=`badge ${result.valid?'valid':'warning'}`;$('calcBadge').title=elapsed>0?`Rechenzeit ${format(elapsed/1000,1)} s`:'';$('calcBadge').innerHTML=`<i></i><span>${result.valid?'GRENZEN EINGEHALTEN':'PRÜFEN'}</span>`;$('results').dataset.hasResult='1';$('results').dataset.stale='';const box=$('results');box.replaceChildren();project.lastResult=result;renderEdges();renderMaterialList(result);syncSizingResetButton();if(result.mode==='secondary'){renderSecondaryResult(result,box);$('exportCsv').classList.remove('hidden');$('exportMaterialsCsv').classList.remove('hidden');$('calculate').classList.add('ready');if(!RohrStoffdaten.secondaryInfo(result.secondary.fluid).manufacturer)$('secondaryFreezeNote').textContent=`Gefrierpunkt des Stoffdatenmodells: ${format(result.secondary.freezeTemperatureC,1)} °C. Handelsinhibitoren, Rohrdruckgrenzen und konkrete Werkstofffreigaben sind nicht geprüft.`;drawNetwork();scheduleSave();setInspectorTab('panelResults');return}const nodesById=new Map(project.nodes.map(node=>[node.id,node])),rowsByEdge=new Map();for(const row of result.rows){if(!rowsByEdge.has(row.edgeId))rowsByEdge.set(row.edgeId,{});rowsByEdge.get(row.edgeId)[row.type]=row}const status=resultStatusByEdge(result),{edgeNodes,orderedEdges}=resultEdgeOrder(),table=document.createElement('div');table.className='result-table';const header=document.createElement('div');header.className='result-table-header';header.innerHTML='<span>Länge</span><span>SL</span><span>FL</span><span>ΔT SL</span><span>ΔT FL</span><span>v</span>';table.append(header);
-    for(const edge of orderedEdges){const rows=rowsByEdge.get(edge.id);if(!rows)continue;const group=document.createElement('section'),sl=rows.suction,fl=rows.liquid,relation=edgeNodes.get(edge.id),source=nodesById.get(relation?.parent||edge.from),target=nodesById.get(relation?.child||edge.to),from=target,to=source,slState=status.get(`${edge.id}:suction`)||'',flState=status.get(`${edge.id}:liquid`)||'',sectionState=slState==='limit'||flState==='limit'?'limit':slState||flState;group.className=`result-section ${sectionState}`;group.dataset.edge=edge.id;group.classList.toggle('selected',selection?.kind==='edge'&&selection.id===edge.id);const title=document.createElement('button');title.type='button';title.className='result-section-title';title.innerHTML=`<b>${escapeHtml(from?.name||'—')} ↔ ${escapeHtml(to?.name||'—')}</b>`;title.onclick=()=>{selection={kind:'edge',id:edge.id};updateSelection();drawNetwork()};const cell=(kind,content)=>{const el=document.createElement('div');el.className=`result-cell ${kind}`;el.append(content);return el};const unitNode=(v,u)=>{const f=document.createDocumentFragment();f.append(v);const i=document.createElement('i');i.className='unit';i.textContent=' '+u;f.append(i);return f};const selectFor=(type,row)=>{const select=document.createElement('select');select.className=`result-size-select ${type}`;select.setAttribute('aria-label',`${type==='suction'?'SL':'FL'} Rohrgröße zwischen ${from?.name||''} und ${to?.name||''}`);const automaticSizeId=autoSizeIdFor(edge,type,row);appendSizeOptions(select,sizeOptions(),automaticSizeId);select.title=automaticSizeId?`Automatisch berechnet: ${sizeOptions().find(size=>size.id===automaticSizeId)?.label||automaticSizeId}`:'Automatisch';select.value=row.manual?row.sizeId:'auto';select.onchange=()=>setResultSize(edge.id,type,select.value);return select};const sizeCell=(type,row)=>cell('size-cell',selectFor(type,row));const velocity=document.createElement('div');velocity.className='result-cell velocity-cell';velocity.innerHTML=`<span>SL ${format(sl?.velocityMS,1)}<i class="unit"> m/s</i></span><span>FL ${format(fl?.velocityMS,1)}<i class="unit"> m/s</i></span>`;const body=document.createElement('div');body.className='result-section-row';body.append(cell('metric-cell length-cell',unitNode(format(sl?.lengthM??fl?.lengthM,1),'m')),sizeCell('suction',sl),sizeCell('liquid',fl),cell('metric-cell',unitNode(format(sl?.temperatureDropK,2),'K')),cell('metric-cell',unitNode(format(fl?.temperatureDropK,2),'K')),velocity);group.addEventListener('click',event=>{if(event.target.closest('select,button'))return;selection={kind:'edge',id:edge.id};updateSelection();drawNetwork()});const titleRow=document.createElement('div');titleRow.className='result-title-row';titleRow.append(title);const riserButton=document.createElement('button');riserButton.type='button';riserButton.className='riser-open';riserButton.textContent='SL prüfen';riserButton.title='Vorgegebene Steigleitung prüfen';riserButton.hidden=!showRiserButton(edge,result);riserButton.classList.toggle('success',riserSuccess(edge,result));riserButton.onclick=()=>openRiserDialog(edge,from,to,sl);titleRow.append(riserButton);group.append(titleRow,body);table.append(group)}const pipeGroup=document.createElement('details');pipeGroup.className='result-group pipe-results';pipeGroup.open=true;const pipeHeading=document.createElement('summary');pipeHeading.textContent='Rohrstrecken';pipeGroup.append(pipeHeading,table);
-    const endpoints=document.createElement('details');endpoints.className='endpoint-results result-group';endpoints.open=true;const heading=document.createElement('summary');heading.textContent='Kühlstellen';endpoints.append(heading);const endpointHeader=document.createElement('div');endpointHeader.className='endpoint-table-header';endpointHeader.innerHTML='<span>Kühlstelle</span><span title="Verdampfungstemperatur">Verd.</span><span>ΔT SL</span><span title="Verbleibende Unterkühlung">UK</span><span>ΔT FL</span><span title="Leistungsvorgabe">Last</span>';endpoints.append(endpointHeader);for(const end of result.endpoints){const el=document.createElement('button'),state=endpointStates(result,end.id);el.type='button';el.className=`endpoint-result ${state.row}`;el.dataset.node=end.id;el.classList.toggle('selected',selection?.kind==='node'&&selection.id===end.id);el.innerHTML=`<b>${escapeHtml(end.name)}</b><span class="endpoint-value ${state.suction}">${format(end.evaporationC,2)}<i class="unit"> °C</i></span><span class="endpoint-value ${state.suction}">${format(end.suctionK,2)}<i class="unit"> K</i></span><span class="endpoint-value ${state.subcooling}">${format(end.remainingSubcoolingK,2)}<i class="unit"> K</i></span><span class="endpoint-value ${state.liquid}">${format(end.liquidK,2)}<i class="unit"> K</i></span><span>${format(end.coolingKW,2)}<i class="unit"> kW</i></span>`;el.onclick=()=>{selection={kind:'node',id:end.id};updateSelection();drawNetwork()};endpoints.append(el)}box.append(endpoints,pipeGroup);$('exportCsv').classList.remove('hidden');$('exportMaterialsCsv').classList.remove('hidden');$('calculate').classList.add('ready');drawNetwork();scheduleSave();setInspectorTab('panelResults')}
-  function calculateOnMainThread(job,callback){(async()=>{try{await RohrStoffdaten.load();callback(RohrRunnerEngine.calculate(job.project,job.calibration,job.settings,RohrStoffdaten,RohrKatalog))}catch(e){callback(null,e.message||String(e))}})()}
-  function calculate(locked=null){setTool('select');const candidate=clone({nodes:project.nodes,edges:project.edges}),repaired=Editor.repairAnchors(candidate);if(repaired.length){remember();project.edges=candidate.edges;invalidate();toast(repaired.length+' Leitungsanschluss/-anschlüsse geometrisch korrigiert.')}const geometry=Editor.geometryIssues(project)[0];if(geometry){selection={kind:'edge',id:geometry.edgeId};drawNetwork();updateSelection();$('calculationError').classList.remove('hidden');$('calculationError').textContent=geometry.message+' Betroffene Leitung ist markiert. Bitte Anschluss neu zeichnen.';setInspectorTab('panelCalculation');return}project.settings=settingsFromUI();const start=performance.now(),id=++runId;clearInterval(calculationStatusTimer);const updateRunningStatus=()=>{$('calcBadge').className='badge running';$('calcBadge').innerHTML=`<i></i><span> BERECHNUNG LÄUFT</span><small>${((performance.now()-start)/1000).toFixed(1)} s</small>`};updateRunningStatus();calculationStatusTimer=setInterval(updateRunningStatus,250);$('calculate').disabled=true;$('calculate').innerHTML='<span>Berechnung läuft …</span><b class="spinner">◌</b>';$('issues').classList.add('hidden');$('calculationError').classList.add('hidden');
-    const done=(result,error)=>{if(id!==runId)return;clearInterval(calculationStatusTimer);calculationStatusTimer=null;$('calculate').disabled=false;$('calculate').innerHTML='<span>Netz berechnen</span>';if(error){$('calculationError').classList.remove('hidden');$('calculationError').innerHTML=`<div class="issue">${escapeHtml(error)}</div>`;$('calcBadge').className='badge warning';$('calcBadge').innerHTML='<i></i><span>EINGABEN PRÜFEN</span><small>Fehler</small>';setInspectorTab('panelCalculation');return}if(locked?.rows)for(const row of result.rows){const edge=project.edges.find(item=>item.id===row.edgeId);row.manual=edge?.thermal?.[row.type]?.mode==='manual'}showResult(result,performance.now()-start)};
-    const payload={id,project:projectForCalculation(locked),calibration:project.calibration||Editor.parseDecimal($('scaleInput').value)||0,settings:project.settings};
-    ensureWorker().then(activeWorker=>{if(id!==runId)return;if(!activeWorker){calculateOnMainThread(payload,(result,error)=>done(result,error));return}const callback=(result,error)=>done(result,error);pending.set(id,{payload,callback});try{activeWorker.postMessage(payload)}catch(error){pending.delete(id);calculateOnMainThread(payload,(result,fallbackError)=>done(result,fallbackError))}})
+  function migrateTerminalRisers() {
+    for (const node of project.nodes.filter(item => item.type === 'endpoint')) {
+      const edge = project.edges.find(item => item.from === node.id || item.to === node.id);
+      if (!edge) continue;
+      if (Number(node.extraLengthM) > 0)
+        edge.extraLengthM = (Number(edge.extraLengthM) || 0) + Number(node.extraLengthM);
+      if (node.suctionRiser && Number(node.riserLengthM) > 0) {
+        edge.pipeRiser = true;
+        edge.pipeRiserLengthM = (Number(edge.pipeRiserLengthM) || 0) + Number(node.riserLengthM);
+      } else if (node.suctionRiser !== false && edge.suctionRiser && Number(edge.riserLengthM) > 0) {
+        edge.pipeRiser = true;
+        edge.pipeRiserLengthM = (Number(edge.pipeRiserLengthM) || 0) + Number(edge.riserLengthM);
+      }
+      delete node.extraLengthM;
+      delete node.suctionRiser;
+      delete node.riserLengthM;
+      delete edge.suctionRiser;
+      delete edge.riserLengthM;
+    }
+    for (const edge of project.edges.filter(item => item.suctionRiser)) {
+      if (Number(edge.riserLengthM) > 0) {
+        edge.pipeRiser = true;
+        edge.pipeRiserLengthM = (Number(edge.pipeRiserLengthM) || 0) + Number(edge.riserLengthM);
+      }
+      delete edge.suctionRiser;
+      delete edge.riserLengthM;
+    }
   }
-  async function ensureWorker(){if(workerUnavailable||typeof Worker==='undefined')return null;if(worker)return worker;if(workerStarting)return workerStarting;workerStarting=(async()=>{try{if(location.protocol==='file:'){if(!workerSourceLoading)workerSourceLoading=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL('worker-bundle.js',appScriptUrl).href;script.onload=()=>{script.remove();typeof window.RohrRunnerWorkerBundle==='string'?resolve():reject(new Error('Worker-Bundle fehlt.'))};script.onerror=()=>reject(new Error('Worker-Bundle konnte nicht geladen werden.'));document.head.append(script)});if(!workerUrl){await workerSourceLoading;workerUrl=URL.createObjectURL(new Blob([window.RohrRunnerWorkerBundle],{type:'text/javascript'}));window.RohrRunnerWorkerBundle=null}worker=new Worker(workerUrl)}else worker=new Worker(new URL('worker.js',appScriptUrl));worker.onmessage=e=>{const request=pending.get(e.data.id);if(!request)return;pending.delete(e.data.id);e.data.error?request.callback(null,e.data.error):request.callback(e.data.result)};worker.onerror=()=>{workerUnavailable=true;worker?.terminate();worker=null;if(workerUrl){URL.revokeObjectURL(workerUrl);workerUrl=null}const jobs=[...pending.values()];pending.clear();for(const job of jobs)calculateOnMainThread(job.payload,job.callback)};return worker}catch{workerUnavailable=true;if(workerUrl){URL.revokeObjectURL(workerUrl);workerUrl=null}return null}})();return workerStarting.finally(()=>{workerStarting=null})}
-  function resetSizing(){if($('resetSizing').disabled)return;remember();for(const edge of project.edges)for(const type of ['suction','liquid'])if(edge.thermal?.[type]?.mode==='manual')edge.thermal[type]={...edge.thermal[type],mode:'auto',sizeId:null};for(const edge of project.edges)delete edge.riserSizeId;delete project.lastResult;delete project.resultStale;dirty=true;runId++;$('calcBadge').className='badge draft';$('calcBadge').innerHTML='<i></i> ENTWURF';$('calcBadge').title='';$('calculate').disabled=false;$('calculate').classList.remove('ready');$('calculate').innerHTML='<span>Netz berechnen</span>';$('issues').replaceChildren();$('issues').classList.add('hidden');$('results').dataset.hasResult='';$('results').innerHTML='<div class="result-placeholder"><span>◌</span><p>Berechnung zurückgesetzt. Netz bei Bedarf neu berechnen.</p></div>';$('materials').innerHTML='<div class="result-placeholder"><span>◌</span><p>Nach der Berechnung erscheinen hier die summierten Materialgrößen.</p></div>';$('exportCsv').classList.add('hidden');$('exportMaterialsCsv').classList.add('hidden');renderEdges();invalidate();setInspectorTab('panelCalculation')}
-  function escapeHtml(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
-  const csvSafeLabel=value=>{const text=String(value??'');return /^[\s\u0000-\u001f]*[=+\-@]/.test(text)?`'${text}`:text};
-  const csvText=rows=>'﻿'+rows.map(row=>row.map(value=>'"'+String(value??'').replaceAll('"','""')+'"').join(';')).join('\r\n');
-  const csvNumber=(value,digits=2)=>value===null||value===undefined||value===''||!Number.isFinite(Number(value))?'':Number(value).toFixed(digits).replace('.',',');
-  const csvStamp=()=>{const now=new Date(),pad=n=>String(n).padStart(2,'0');return `${pad(now.getDate())}.${pad(now.getMonth()+1)}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`};
-  const csvVersion=()=>{try{return document.querySelector('.welcome-version')?.textContent.replace(/^\s*Version\s*/i,'').trim()||''}catch{return ''}};
-  const csvHead=title=>[[title],['Projekt',csvSafeLabel(project.name||'Neues Rohrnetz')],['Stand',csvStamp()],['Programm',`RohrRunner ${csvVersion()}`.trim()],['Hinweis','Technische Vorbemessung, stationäre Rechnung. Ergebnisse und Grenzen vor Ausführung durch die verantwortliche Fachplanung prüfen.'],[]];
-  const csvIssueState=(issues,match)=>{const hits=issues.filter(match);return hits.some(issue=>issue.severity==='critical')?'Grenzwert überschritten':hits.length?'Prüfen':'OK'};
-  const csvIssues=issues=>[['Hinweise'],...(issues.length?[['Bewertung','Meldung'],...issues.map(issue=>[issue.severity==='critical'?'Kritisch':'Prüfen',csvSafeLabel(issue.message||'')])]:[['Keine Hinweise – alle Grenzwerte eingehalten.']])];
-  const csvSeries=id=>{try{return RohrKatalog.series.find(item=>item.id===id)||null}catch{return null}},csvSeriesName=id=>csvSeries(id)?.label||id||'';
-  function calculationCsv(){if(!project.lastResult||project.resultStale)return null;if(project.lastResult.mode==='secondary')return secondaryCalculationCsv(project.lastResult);
-    const result=project.lastResult,settings=result.settings||{},issues=result.issues||[],nodesById=new Map(project.nodes.map(node=>[node.id,node])),rowsByEdge=new Map();for(const row of result.rows){if(!rowsByEdge.has(row.edgeId))rowsByEdge.set(row.edgeId,{});rowsByEdge.get(row.edgeId)[row.type]=row}
-    const {edgeNodes,orderedEdges}=resultEdgeOrder(),edgesById=new Map(project.edges.map(edge=>[edge.id,edge])),endpoints=result.endpoints||[],hasRiser=result.rows.some(row=>row.riserLengthM>0);
-    const edgeState=id=>csvIssueState(issues,issue=>issue.edgeId===id||issue.edgeIds?.includes(id)),nodeState=id=>csvIssueState(issues,issue=>issue.targetId===id||issue.targetIds?.includes(id));
-    const pipeLines=[];let number=0,trasse=0;
-    for(const edge of orderedEdges){const line=rowsByEdge.get(edge.id),sl=line?.suction,fl=line?.liquid;if(!sl&&!fl)continue;number++;const relation=edgeNodes.get(edge.id),source=nodesById.get(relation?.parent||edge.from),target=nodesById.get(relation?.child||edge.to),length=sl?.lengthM??fl?.lengthM,liquidTemperature=fl?.liquidTemperatureC??sl?.liquidTemperatureC??(Number(settings.condensationC)-Number(settings.subcoolingK));trasse+=Number(length)||0;
-      pipeLines.push([String(number),csvSafeLabel(target?.name||edge.to),csvSafeLabel(source?.name||edge.from),csvNumber(length),csvNumber(edgesById.get(edge.id)?.extraLengthM||0),...(hasRiser?[csvNumber(sl?.riserLengthM||0)]:[]),csvNumber(sl?.powerKW??fl?.powerKW),csvNumber(sl?.flowKgH??fl?.flowKgH,1),sl?displaySizeLabel(sl):'—',sl?(sl.manual?'manuell':'automatisch'):'',csvNumber(sl?.velocityMS),csvNumber(sl?.temperatureDropK,3),csvNumber(sl?.pressureDropBar,4),fl?displaySizeLabel(fl):'—',fl?(fl.manual?'manuell':'automatisch'):'',csvNumber(fl?.velocityMS),csvNumber(fl?.temperatureDropK,3),csvNumber(fl?.pressureDropBar,4),csvNumber(sl?.evaporationTemperatureC??fl?.evaporationTemperatureC),csvNumber(liquidTemperature),...(hasRiser?[sl?.riserLengthM?displaySizeLabel({...sl,sizeId:sl.riserSizeId}):'',sl?.riserLengthM?csvNumber(sl.riserVelocityMinMS):'']:[]),edgeState(edge.id)])}
-    const maxOf=key=>endpoints.reduce((max,end)=>Number.isFinite(Number(end[key]))?Math.max(max,Number(end[key])):max,-Infinity);
-    const rows=[...csvHead('RohrRunner · Berechnung Kältemittelkreis'),
-      ['Auslegungsvorgaben'],['Parameter','Wert','Einheit'],
-      ['Kältemittel',result.fluid||settings.fluid||'',''],['Gesamtleistung',csvNumber(result.totalCoolingKW),'kW'],['Gleichzeitigkeit',csvNumber(settings.simultaneity),'–'],
-      ['Verdampfungstemperatur',csvNumber(settings.evaporationC),'°C'],['Verflüssigungstemperatur',csvNumber(settings.condensationC),'°C'],['Sauggasüberhitzung',csvNumber(settings.superheatK),'K'],['Unterkühlung',csvNumber(settings.subcoolingK),'K'],
-      ['Druckverlust Saugleitung max.',csvNumber(settings.suctionLimitK),'K'],['Druckverlust Flüssigkeitsleitung max.',csvNumber(settings.liquidLimitK),'K'],['Sauggasgeschwindigkeit max.',csvNumber(settings.maxVelocityMS),'m/s'],['Steigleitung Mindestgeschwindigkeit',csvNumber(settings.minVelocityMS),'m/s'],
-      ['Auslegungsdruck',csvNumber(settings.designPressureBar,1),'bar Ü'],['Rohrrauheit',csvNumber(settings.roughnessMicroM,1),'µm'],['Reibungszuschlag',csvNumber(settings.fittingsFactor),'–'],['Viskositätszuschlag',csvNumber(settings.viscosityMarginPercent,0),'%'],[],
-      ['Ergebnisübersicht'],['Kennwert','Wert','Einheit'],['Status',result.valid===false||issues.length?'Hinweise prüfen':'Grenzwerte eingehalten',''],['Kühlstellen',String(endpoints.length),'Stk.'],['Rohrstrecken',String(number),'Stk.'],['Trassenlänge gesamt',csvNumber(trasse,1),'m'],
-      ...(endpoints.length?[['Größter Druckverlust Saugleitung bis Kühlstelle',csvNumber(maxOf('suctionK')),'K'],['Größter Druckverlust Flüssigkeitsleitung bis Kühlstelle',csvNumber(maxOf('liquidK')),'K']]:[]),['Hinweise',String(issues.length),'Stk.'],[],
-      ['Kühlstellen'],['Kühlstelle','Leistung [kW]','Verdampfungstemperatur [°C]','Druckverlust Saugleitung [K]','Verbleibende Unterkühlung [K]','Druckverlust Flüssigkeitsleitung [K]','Leitungslänge bis Start [m]','Status'],
-      ...endpoints.map(end=>{const node=nodesById.get(end.id),length=node&&typeof terminalRouteLength==='function'?terminalRouteLength(node):null;return [csvSafeLabel(end.name||node?.name||''),csvNumber(end.coolingKW),csvNumber(end.evaporationC),csvNumber(end.suctionK),csvNumber(end.remainingSubcoolingK),csvNumber(end.liquidK),csvNumber(length,1),nodeState(end.id)]}),[],
-      ['Rohrstrecken (von der Kühlstelle zum Start)'],['Nr.','Von','Nach','Länge [m]','davon Zusatzlänge [m]',...(hasRiser?['davon Steigleitung [m]']:[]),'Leistung [kW]','Massenstrom [kg/h]','Saugleitung','Auswahl SL','Geschwindigkeit SL [m/s]','Druckverlust SL [K]','Druckverlust SL [bar]','Flüssigkeitsleitung','Auswahl FL','Geschwindigkeit FL [m/s]','Druckverlust FL [K]','Druckverlust FL [bar]','Verdampfungstemperatur [°C]','Flüssigkeitstemperatur [°C]',...(hasRiser?['Steigleitung Rohr','Steigleitung min. Geschwindigkeit [m/s]']:[]),'Status'],
-      ...pipeLines,[],...csvIssues(issues)];
-    return csvText(rows)}
-  function secondaryCalculationCsv(result){const s=result.secondary||{},settings=result.settings||{},issues=result.issues||[],nodesById=new Map(project.nodes.map(node=>[node.id,node])),endpoints=result.endpoints||[];
-    const lineState=row=>csvIssueState(issues,issue=>issue.edgeId===row.edgeId&&(!issue.lineType||issue.lineType===row.type)||issue.edgeIds?.includes(row.edgeId));
-    const rows=[...csvHead('RohrRunner · Berechnung Kälteträgerkreis'),
-      ['Auslegungsvorgaben'],['Parameter','Wert','Einheit'],['Medium',csvSafeLabel(result.fluid||''),''],['Rohrsystem',csvSafeLabel(s.pipeSeries||csvSeriesName(settings.secondaryPipeSeries)),''],['Vorlauftemperatur',csvNumber(s.supplyC),'°C'],['Rücklauftemperatur',csvNumber(s.returnC),'°C'],['Konzentration',csvNumber(s.concentrationPercent),csvSafeLabel(s.concentrationBasis||'%')],['Gleichzeitigkeit',csvNumber(settings.simultaneity),'–'],['Max. Geschwindigkeit',csvNumber(settings.secondaryMaxVelocityMS),'m/s'],['Druckverlust ungünstigster Kreis max.',csvNumber(s.pressureDropLimitKPa),'kPa'],[],
-      ['Ergebnisübersicht'],['Kennwert','Wert','Einheit'],['Status',result.valid===false||issues.length?'Hinweise prüfen':'Grenzwerte eingehalten',''],['Leistung angeschlossen',csvNumber(result.totalCoolingKW),'kW'],['Auslegungsleistung',csvNumber(s.designCoolingKW),'kW'],['Volumenstrom gesamt',csvNumber(s.totalVolumeFlowM3H,3),'m³/h'],['Rohrinnenvolumen gesamt',csvNumber(s.totalPipeVolumeL,1),'l'],['Frostschutztemperatur',csvNumber(s.freezeTemperatureC,1),'°C'],
-      ...(s.glycolMassInPipesKg>0?[['Glykolmenge im Rohrnetz',csvNumber(s.glycolMassInPipesKg),'kg']]:[]),...(s.productMassInPipesKg>0?[[csvSafeLabel(`${s.productName}-Konzentrat im Rohrnetz`),csvNumber(s.productMassInPipesKg),'kg']]:[]),['Druckverlust ungünstigster Kreis',csvNumber(s.worstCircuitPressureDropKPa),'kPa'],['Hinweise',String(issues.length),'Stk.'],[],
-      ['Kühlstellen'],['Kühlstelle','Leistung [kW]','Volumenstrom [m³/h]','Massenstrom [kg/s]','Druckverlust Kreis [kPa]','Status'],...endpoints.map(end=>[csvSafeLabel(end.name||''),csvNumber(end.coolingKW),csvNumber(end.flowM3H,3),csvNumber(end.flowKgS,3),csvNumber(end.pressureDropKPa),csvIssueState(issues,issue=>issue.targetId===end.id)]),[],
-      ['Leitungen'],['Nr.','Von','Nach','Fließrichtung','Rohrgröße','Länge [m]','Volumenstrom [m³/h]','Massenstrom [kg/s]','Geschwindigkeit [m/s]','Druckverlust [kPa]','Reynolds-Zahl','Status']];
-    result.rows.forEach((row,index)=>{const edge=project.edges.find(item=>item.id===row.edgeId),from=nodesById.get(edge?.from),to=nodesById.get(edge?.to);rows.push([String(index+1),csvSafeLabel(from?.name||edge?.from||''),csvSafeLabel(to?.name||edge?.to||''),row.type==='suction'?'Vorlauf':'Rücklauf',displaySizeLabel(row),csvNumber(row.lengthM),csvNumber(row.flowM3H,3),csvNumber(row.flowKgS,3),csvNumber(row.velocityMS),csvNumber(row.pressureDropKPa),csvNumber(row.reynolds,0),lineState(row)])});
-    rows.push([],...csvIssues(issues));return csvText(rows)}
-  async function exportCsv(){const csv=calculationCsv();if(csv)await download(csv,`${safeName(project.name)}-berechnung.csv`,'text/csv;charset=utf-8')}
-  function materialCsv(){if(!project.lastResult||project.resultStale)return null;const items=[],totals=new Map();let position=0;
-    for(const section of $('materials').querySelectorAll('.material-section')){const group=section.querySelector('.material-section-heading b')?.textContent||'',unit=section.querySelector('.material-unit')?.textContent||'';for(const item of section.querySelectorAll('.material-row')){const amount=item.querySelector('b')?.textContent||'',value=amount.endsWith(` ${unit}`)?amount.slice(0,-unit.length-1):amount;position++;items.push([String(position),csvSafeLabel(group),csvSafeLabel(item.querySelector('span')?.textContent||''),value,csvSafeLabel(unit)]);const numeric=Number(String(value).replace(',','.'));if(Number.isFinite(numeric)){const key=`${group}\u0000${unit}`;totals.set(key,(totals.get(key)||0)+numeric)}}}
-    if(!items.length)return null;const result=project.lastResult,secondary=result.mode==='secondary',settings=result.settings||{};
-    const seriesId=secondary?settings.secondaryPipeSeries:result.fluid==='R744'?'k65-inch-120bar':'cuprofrio-metric',series=csvSeries(seriesId);
-    const rows=[...csvHead('RohrRunner · Materialliste'),['Kältemittel / Medium',csvSafeLabel(result.fluid||'')],['Rohrsystem',csvSafeLabel(series?.label||seriesId||'')],...(series?.material?[['Werkstoff',csvSafeLabel(series.material)]]:[]),...(series?.standard?[['Norm',csvSafeLabel(series.standard)]]:[]),['Hinweis Mengen','Rohrlängen ohne Verschnitt; Dämmschlauch nach Rohr-Außendurchmesser, Dämmstärke nicht berücksichtigt.'],[],
-      ['Pos.','Gruppe','Größe / Anschlussgrößen','Menge','Einheit'],...items,[],['Summen je Gruppe'],['Gruppe','Menge','Einheit'],
-      ...[...totals].map(([key,total])=>{const [group,unit]=key.split('\u0000');return [csvSafeLabel(group),unit==='Stk.'?String(Math.round(total)):csvNumber(total,1),csvSafeLabel(unit)]})];
-    return csvText(rows)}
-  async function exportMaterialCsv(){const csv=materialCsv();if(csv)await download(csv,`${safeName(project.name)}-materialliste.csv`,'text/csv;charset=utf-8')}
-  async function download(content,name,type){const invoke=window.__TAURI__?.core?.invoke;if(typeof invoke==='function'){const bytes=content instanceof Uint8Array?content:new TextEncoder().encode(String(content));const extension=name.match(/\.([^.]+)$/)?.[1]?.toLowerCase()||'bin',filterName=extension.toUpperCase();try{const saved=await invoke('save_export_file',{defaultName:name,filterName,extension,data:Array.from(bytes)});return saved!==null}catch(error){toast('Datei konnte nicht gespeichert werden: '+(error?.message||error));return false}}
-    const blob=new Blob([content],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.style.display='none';document.body.append(a);a.click();setTimeout(()=>{a.remove();URL.revokeObjectURL(url)},60000);return true}
-  const safeName=name=>(name||'RohrRunner').replace(/[\\/:*?"<>|]+/g,'-');
-  const toBase64=bytes=>{let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(binary)};
-  const MAX_PDF_BYTES=25*1024*1024,MAX_PROJECT_BYTES=50*1024*1024;
-  function validateProjectImport(data){
-    if(!data||typeof data!=='object'||data.version!==1||!Array.isArray(data.nodes)||!Array.isArray(data.edges))throw Error('Dateiformat nicht erkannt.');
-    if(data.nodes.length>3000||data.edges.length>5000)throw Error('Projekt enthält zu viele Knoten oder Rohrstrecken.');
-    const validPoint=point=>point&&Number.isFinite(point.x)&&Number.isFinite(point.y);
-    const nodeIds=new Set(),edgeIds=new Set();
-    for(const node of data.nodes){
-      if(!validPoint(node)||typeof node.id!=='string'||!node.id||nodeIds.has(node.id)||!['start','junction','endpoint'].includes(node.type))throw Error('Projekt enthält ungültige Knoten.');
-      if(node.type==='endpoint'&&(!Number.isFinite(Number(node.coolingKW))||Number(node.coolingKW)<0))throw Error('Projekt enthält eine ungültige Kühlstellenleistung.');
+  function migrateStartName() {
+    for (const node of project.nodes) if (node.type === 'start' && node.name === 'Verbund') node.name = 'Start';
+  }
+  function renderAll() {
+    migrateStartName();
+    migrateTerminalRisers();
+    drawNetwork();
+    renderTerminals();
+    renderEdges();
+    $('networkCount').textContent = `${project.nodes.length} Knoten · ${project.edges.length} Leitungen`;
+    syncCalculationMode();
+    updateSelection();
+    updateCanvasGuide();
+  }
+  function updateCanvasGuide() {
+    const guide = $('canvasGuide');
+    if (!guide) return;
+    const hasStart = project.nodes.some(n => n.type === 'start'),
+      hasEndpoint = project.nodes.some(n => n.type === 'endpoint'),
+      hasEdge = project.edges.length > 0;
+    let text = '';
+    if (tool === 'pipe')
+      text =
+        'Leitung frei oder an einem Anschluss beginnen. Kreuzungen bleiben unverbunden; Start und Kühlstellen können später folgen.';
+    else if (!hasStart)
+      text =
+        tool === 'start'
+          ? 'Klick in die Fläche setzt den Start.'
+          : 'Werkzeug „Start“ wählen und in die Fläche klicken.';
+    else if (!hasEndpoint)
+      text =
+        tool === 'endpoint'
+          ? 'Klick in die Fläche setzt eine Kühlstelle.'
+          : 'Werkzeug „Kühlstelle“ wählen und Kühlstellen setzen.';
+    else if (!hasEdge)
+      text =
+        tool === 'endpoint'
+          ? 'Weitere Kühlstellen setzen oder mit Werkzeug „Leitung“ verbinden.'
+          : tool === 'pipe'
+            ? 'Start anklicken, Ecken setzen und die Leitung an einer Kühlstelle beenden.'
+            : 'Werkzeug „Leitung“ wählen und Start mit den Kühlstellen verbinden.';
+    if (guide.textContent !== text) guide.textContent = text;
+    guide.classList.toggle('hidden', !text);
+  }
+  function ptScreen(point) {
+    return `${point.x},${point.y}`;
+  }
+  function edgePoints(edge) {
+    return (
+      edge.points ||
+      [project.nodes.find(n => n.id === edge.from), project.nodes.find(n => n.id === edge.to)].filter(Boolean)
+    );
+  }
+  function labelWidth(text, fontSize = 10) {
+    ctx.font = `600 ${fontSize}px Segoe UI, sans-serif`;
+    return Math.ceil(ctx.measureText(text).width);
+  }
+  function overlaps(a, b, pad = 2) {
+    return a.left < b.right + pad && a.right > b.left - pad && a.top < b.bottom + pad && a.bottom > b.top - pad;
+  }
+  function markerRadiusPx(type) {
+    const factor = Math.max(0.8, Math.min(1.45, Math.sqrt(zoom)));
+    return (type === 'start' ? 6 : type === 'junction' ? 3.5 : 4.5) * factor;
+  }
+  function crossesSegment(box, line) {
+    const {a, b} = line;
+    if (Math.abs(a.y - b.y) < 0.5)
+      return (
+        a.y >= box.top &&
+        a.y <= box.bottom &&
+        Math.max(Math.min(a.x, b.x), box.left) <= Math.min(Math.max(a.x, b.x), box.right)
+      );
+    return (
+      a.x >= box.left &&
+      a.x <= box.right &&
+      Math.max(Math.min(a.y, b.y), box.top) <= Math.min(Math.max(a.y, b.y), box.bottom)
+    );
+  }
+  function labelBox(x, y, width, height) {
+    return {left: x - width / 2, right: x + width / 2, top: y - height / 2, bottom: y + height / 2};
+  }
+  function appendSvgLabel(parent, text, x, y, scale, fontScale, className, key) {
+    const group = document.createElementNS(svgNS, 'g');
+    group.classList.add(className);
+    if (!pdf || (renderViewport && (x < 0 || y < 0 || x > renderViewport.width || y > renderViewport.height)))
+      group.classList.add('outside-pdf');
+    group.dataset.labelKey = key;
+    group.setAttribute('pointer-events', 'none');
+    const label = document.createElementNS(svgNS, 'text');
+    label.textContent = text;
+    label.setAttribute('x', x);
+    label.setAttribute('y', y);
+    label.setAttribute('text-anchor', 'middle');
+    label.setAttribute('dominant-baseline', 'central');
+    label.style.fontSize = `${(10 * fontScale) / scale}px`;
+    label.style.strokeWidth = `${2.4 / scale}px`;
+    group.append(label);
+    parent.append(group);
+  }
+  function layoutNetworkLabels() {
+    const scale = Math.max(0.001, baseScale * zoom),
+      fontPx = Math.max(9.5, Math.min(14, 10.5 * Math.sqrt(zoom))),
+      fontScale = fontPx / 10,
+      height = fontPx * 1.4,
+      lines = [];
+    for (const edge of project.edges) {
+      const points = edgePoints(edge);
+      for (let i = 1; i < points.length; i++)
+        lines.push({
+          edgeId: edge.id,
+          a: {x: points[i - 1].x * scale, y: points[i - 1].y * scale},
+          b: {x: points[i].x * scale, y: points[i].y * scale}
+        });
+    }
+    const occupied = [];
+    for (const node of project.nodes) {
+      const x = node.x * scale,
+        y = node.y * scale,
+        radius = markerRadiusPx(node.type) + 1;
+      occupied.push({left: x - radius, right: x + radius, top: y - radius, bottom: y + radius});
+    }
+    const rowsByEdge = new Map();
+    if (!dirty && project.lastResult?.rows)
+      for (const row of project.lastResult.rows) {
+        if (!rowsByEdge.has(row.edgeId)) rowsByEdge.set(row.edgeId, {});
+        rowsByEdge.get(row.edgeId)[row.type] = row;
+      }
+    const annotations = [];
+    for (const edge of project.edges) {
+      const points = edgePoints(edge);
+      if (points.length < 2) continue;
+      const rows = rowsByEdge.get(edge.id) || {},
+        suction = rows.suction && displaySizeLabel(rows.suction),
+        liquid = rows.liquid && displaySizeLabel(rows.liquid),
+        inch = project.lastResult?.fluid === 'R744',
+        shortSize = value =>
+          value
+            ?.replace(/\s*×\s*/g, '×')
+            .replace(/\s*mm$/, '')
+            .replace(/\s+/g, '') || '',
+        dimension = inch
+          ? [suction, liquid].filter(Boolean).join(' / ')
+          : [suction && shortSize(suction), liquid && shortSize(liquid)].filter(Boolean).join(' / ') +
+            (suction || liquid ? ' mm' : ''),
+        measured = rows.suction?.lengthM ?? rows.liquid?.lengthM,
+        length = Number.isFinite(measured)
+          ? measured
+          : project.calibration > 0
+            ? points
+                .slice(1)
+                .reduce((sum, p, i) => sum + Math.abs(p.x - points[i].x) + Math.abs(p.y - points[i].y), 0) *
+                project.calibration +
+              Math.max(0, Number(edge.extraLengthM) || 0)
+            : null,
+        lengthText = Number.isFinite(length) ? `${format(length, 1)} m` : '';
+      if (!dimension && !lengthText) continue;
+      const candidates = points
+          .slice(1)
+          .map((p, i) => {
+            const a = points[i],
+              dx = p.x - a.x,
+              dy = p.y - a.y,
+              len = Math.hypot(dx, dy);
+            return {a, b: p, len, tx: dx / len, ty: dy / len, nx: -dy / len, ny: dx / len};
+          })
+          .filter(s => s.len > 0)
+          .sort((a, b) => b.len - a.len),
+        longest = candidates[0];
+      let placed = null;
+      if (longest) {
+        const segment = longest,
+          vertical = Math.abs(segment.ty) > 0.5,
+          lengthPx = segment.len * scale,
+          dimWidth = dimension ? labelWidth(dimension, fontPx) : 0,
+          lenWidth = lengthText ? labelWidth(lengthText, fontPx) : 0,
+          maxExtent = vertical ? height : Math.max(dimWidth, lenWidth);
+        if (lengthPx >= maxExtent + 8) {
+          const maxOffset = (lengthPx - maxExtent) / 2 / scale - 4,
+            offsets = [0];
+          for (let n = 16; n <= maxOffset; n += 16) offsets.push(n, -n);
+          for (const offset of offsets) {
+            const mx = ((segment.a.x + segment.b.x) * scale) / 2 + segment.tx * offset * scale,
+              my = ((segment.a.y + segment.b.y) * scale) / 2 + segment.ty * offset * scale,
+              dimDistance = (vertical ? dimWidth : height) / 2 + 4,
+              lenDistance = (vertical ? lenWidth : height) / 2 + 4,
+              centers = [
+                {x: mx + segment.nx * dimDistance, y: my + segment.ny * dimDistance, text: dimension, width: dimWidth},
+                {x: mx - segment.nx * lenDistance, y: my - segment.ny * lenDistance, text: lengthText, width: lenWidth}
+              ].filter(item => item.text);
+            const boxes = centers.map(item => labelBox(item.x, item.y, item.width, height));
+            if (
+              boxes.every(
+                box => !occupied.some(other => overlaps(box, other)) && !lines.some(line => crossesSegment(box, line))
+              )
+            ) {
+              placed = centers;
+              occupied.push(...boxes);
+              break;
+            }
+          }
+        }
+      }
+      if (placed)
+        annotations.push(
+          ...placed.map(item => ({
+            ...item,
+            edgeId: edge.id,
+            key: item.text.endsWith(' m') ? 'length' : 'dimension',
+            x: item.x / scale,
+            y: item.y / scale
+          }))
+        );
+    }
+    const nodeLabels = new Map(),
+      diagonals = [
+        {x: -1, y: -1},
+        {x: 1, y: -1},
+        {x: -1, y: 1},
+        {x: 1, y: 1}
+      ];
+    for (const node of [...project.nodes].sort((a, b) => (a.type === 'endpoint') - (b.type === 'endpoint'))) {
+      const directions = [];
+      for (const edge of project.edges) {
+        if (edge.from !== node.id && edge.to !== node.id) continue;
+        const points = edgePoints(edge),
+          ordered = edge.from === node.id ? points : [...points].reverse(),
+          next = ordered.find(point => Math.hypot(point.x - node.x, point.y - node.y) > 1);
+        if (next) directions.push({x: Math.sign(next.x - node.x), y: Math.sign(next.y - node.y)});
+      }
+      const name = node.name || node.type,
+        width = Math.max(20, labelWidth(name, fontPx)),
+        ranked = diagonals
+          .map(v => ({
+            ...v,
+            score: directions.length
+              ? Math.min(
+                  ...directions.map(d => Math.acos(Math.max(-1, Math.min(1, (v.x * d.x + v.y * d.y) / Math.SQRT2))))
+                )
+              : 0
+          }))
+          .sort((a, b) => b.score - a.score);
+      let chosen = null,
+        chosenBox = null;
+      for (const direction of ranked) {
+        const distance = (Math.max(markerRadiusPx(node.type) + 3, height / 2 + 3) * Math.SQRT2) / scale,
+          dx = direction.x / Math.SQRT2,
+          dy = direction.y / Math.SQRT2,
+          anchorX = node.x * scale + dx * distance * scale,
+          centerY = node.y * scale + dy * distance * scale,
+          box = {
+            left: direction.x > 0 ? anchorX : anchorX - width,
+            right: direction.x > 0 ? anchorX + width : anchorX,
+            top: centerY - height / 2,
+            bottom: centerY + height / 2
+          };
+        if (!occupied.some(other => overlaps(box, other)) && !lines.some(line => crossesSegment(box, line))) {
+          chosen = {dx, dy, distance, anchor: direction.x > 0 ? 'start' : 'end'};
+          chosenBox = box;
+          break;
+        }
+      }
+      if (chosen) {
+        nodeLabels.set(node.id, chosen);
+        occupied.push(chosenBox);
+      }
+    }
+    return {scale, fontScale, nodeLabels, annotations};
+  }
+  function selectedRouteEdges() {
+    const selectedNode = selection?.kind === 'node' ? project.nodes.find(node => node.id === selection.id) : null;
+    if (selectedNode?.type !== 'endpoint') return new Set();
+    const start = project.nodes.find(node => node.type === 'start');
+    if (!start) return new Set();
+    const adjacency = new Map(project.nodes.map(node => [node.id, []]));
+    for (const edge of project.edges) {
+      adjacency.get(edge.from)?.push({nodeId: edge.to, edge});
+      adjacency.get(edge.to)?.push({nodeId: edge.from, edge});
+    }
+    const previous = new Map([[selectedNode.id, null]]),
+      queue = [selectedNode.id];
+    for (let i = 0; i < queue.length && !previous.has(start.id); i++) {
+      const nodeId = queue[i];
+      for (const next of adjacency.get(nodeId) || []) {
+        if (previous.has(next.nodeId)) continue;
+        previous.set(next.nodeId, {nodeId, edge: next.edge});
+        queue.push(next.nodeId);
+      }
+    }
+    if (!previous.has(start.id)) return new Set();
+    const route = new Set();
+    let nodeId = start.id;
+    while (nodeId !== selectedNode.id) {
+      const step = previous.get(nodeId);
+      if (!step) return new Set();
+      route.add(step.edge.id);
+      nodeId = step.nodeId;
+    }
+    return route;
+  }
+  function drawNetwork() {
+    net.replaceChildren();
+    document.body.classList.toggle('has-pdf', Boolean(pdf));
+    net.setAttribute(
+      'viewBox',
+      renderViewport ? `0 0 ${renderViewport.width} ${renderViewport.height}` : '0 0 1200 800'
+    );
+    net.setAttribute('preserveAspectRatio', 'xMinYMin meet');
+    if (!pdf) {
+      const guide = document.createElementNS(svgNS, 'g');
+      guide.classList.add('grid');
+      for (let x = 0; x < 1200; x += 40) {
+        const l = document.createElementNS(svgNS, 'path');
+        l.setAttribute('d', `M${x} 0V800`);
+        guide.append(l);
+      }
+      for (let y = 0; y < 800; y += 40) {
+        const l = document.createElementNS(svgNS, 'path');
+        l.setAttribute('d', `M0 ${y}H1200`);
+        guide.append(l);
+      }
+      net.append(guide);
+    }
+    const visibleCalibration =
+      calibrationHover && calibrationPoints.length === 1 ? [...calibrationPoints, calibrationHover] : calibrationPoints;
+    if (visibleCalibration.length) {
+      const group = document.createElementNS(svgNS, 'g');
+      if (visibleCalibration.length === 2) {
+        const line = document.createElementNS(svgNS, 'line');
+        line.classList.add('calibration-line');
+        line.setAttribute('x1', visibleCalibration[0].x);
+        line.setAttribute('y1', visibleCalibration[0].y);
+        line.setAttribute('x2', visibleCalibration[1].x);
+        line.setAttribute('y2', visibleCalibration[1].y);
+        group.append(line);
+      }
+      for (const point of calibrationPoints) {
+        const marker = document.createElementNS(svgNS, 'circle');
+        marker.classList.add('calibration-point');
+        marker.setAttribute('cx', point.x);
+        marker.setAttribute('cy', point.y);
+        marker.setAttribute('r', 6);
+        group.append(marker);
+      }
+      net.append(group);
+    }
+    const routeEdges = selectedRouteEdges(),
+      labelLayout = layoutNetworkLabels();
+    for (const edge of project.edges) {
+      const path = document.createElementNS(svgNS, 'polyline'),
+        points = edgePoints(edge);
+      if (points.length < 2) continue;
+      path.setAttribute('points', points.map(ptScreen).join(' '));
+      path.classList.add('pipe-line');
+      if ((selection?.kind === 'edge' && selection.id === edge.id) || routeEdges.has(edge.id))
+        path.classList.add('selected');
+      const hitPath = document.createElementNS(svgNS, 'polyline');
+      hitPath.setAttribute('points', path.getAttribute('points'));
+      hitPath.classList.add('pipe-hit');
+      hitPath.dataset.edge = edge.id;
+      hitPath.setAttribute('tabindex', '0');
+      hitPath.setAttribute('role', 'button');
+      hitPath.setAttribute(
+        'aria-label',
+        `Rohrstrecke ${project.nodes.find(n => n.id === edge.from)?.name || edge.from} zu ${project.nodes.find(n => n.id === edge.to)?.name || edge.to}`
+      );
+      const activateEdge = e => {
+        e.stopPropagation();
+        const p = svgPoint(e);
+        if (tool === 'endpoint') {
+          createEndpoint(p);
+          return;
+        }
+        if (tool === 'start') {
+          if (!project.nodes.some(n => n.type === 'start')) createStart(p);
+          return;
+        }
+        if (tool === 'pipe') {
+          if (!pipeStart) {
+            remember();
+            const node = splitEdgeAt(edge, p);
+            if (node) {
+              pipeStart = node;
+              pipeStartSplit = true;
+              pipePoints = [{x: node.x, y: node.y}];
+              pipeAxis = branchAxis(edge, p);
+              renderAll();
+              invalidate();
+            } else {
+              history.pop();
+              updateHistoryButtons();
+            }
+            return;
+          }
+          const route = Editor.finishOrthogonal(pipePoints, p, pipeAxis);
+          if (!connectPipeToEdge(edge, p, route)) return;
+          resetPipe();
+          selection = null;
+          renderAll();
+          invalidate();
+          $('selectionInfo').textContent = 'Leitung abgeschlossen · nächsten Startpunkt wählen';
+          return;
+        }
+        selection = {kind: 'edge', id: edge.id};
+        updateSelection();
+        drawNetwork();
+      };
+      hitPath.addEventListener('click', activateEdge);
+      hitPath.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        e.stopPropagation();
+        const a = points[0],
+          b = points[1];
+        keyboardPoint = {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
+        activateEdge({planPoint: {...keyboardPoint}, stopPropagation() {}});
+        stage.focus({preventScroll: true});
+      });
+      if (pdf) {
+        const casing = document.createElementNS(svgNS, 'polyline');
+        casing.setAttribute('points', points.map(ptScreen).join(' '));
+        casing.classList.add('pipe-casing');
+        net.append(casing);
+      }
+      net.append(path);
+      if (tool === 'select' && selection?.kind === 'edge' && selection.id === edge.id)
+        for (let index = 1; index < points.length - 1; index++) {
+          const corner = document.createElementNS(svgNS, 'circle');
+          corner.classList.add('pipe-corner');
+          corner.dataset.edgeCorner = edge.id;
+          corner.dataset.cornerIndex = String(index);
+          corner.setAttribute('cx', points[index].x);
+          corner.setAttribute('cy', points[index].y);
+          corner.setAttribute('r', 7 / Math.max(0.001, baseScale * zoom));
+          corner.setAttribute('tabindex', '0');
+          corner.setAttribute('role', 'button');
+          corner.setAttribute('aria-label', `Leitungsecke ${index} verschieben`);
+          net.append(corner);
+        }
+      if (!path.classList.contains('selected')) {
+        const accent = document.createElementNS(svgNS, 'polyline');
+        accent.setAttribute('points', points.map(ptScreen).join(' '));
+        accent.classList.add('pipe-glow');
+        net.append(accent);
+      }
+      net.append(hitPath);
+    }
+    if (pipeStart) {
+      const p = document.createElementNS(svgNS, 'polyline');
+      p.dataset.pipeCursor = '1';
+      p.setAttribute('points', pipePoints.map(ptScreen).join(' '));
+      p.classList.add('pipe-preview');
+      net.append(p);
+    }
+    for (const item of labelLayout.annotations)
+      appendSvgLabel(
+        net,
+        item.text,
+        item.x,
+        item.y,
+        labelLayout.scale,
+        labelLayout.fontScale,
+        item.key === 'length' ? 'length-annotation' : 'dimension-annotation',
+        `${item.edgeId}:${item.key}`
+      );
+    for (const node of project.nodes) {
+      const g = document.createElementNS(svgNS, 'g');
+      g.setAttribute('transform', `translate(${node.x} ${node.y})`);
+      g.classList.add('network-node', node.type);
+      if (selection?.id === node.id || multiSelection.has(node.id)) g.classList.add('selected');
+      g.dataset.node = node.id;
+      const halo = document.createElementNS(svgNS, 'circle');
+      halo.dataset.radius = node.type === 'start' ? 6 : node.type === 'junction' ? 3.5 : 4.5;
+      halo.classList.add('node-halo');
+      const core = document.createElementNS(svgNS, 'circle');
+      core.dataset.radius = node.type === 'start' ? 2.8 : node.type === 'junction' ? 1.8 : 2.3;
+      core.classList.add('node-core');
+      const hit = document.createElementNS(svgNS, 'circle');
+      hit.classList.add('node-hit');
+      g.append(hit, halo, core);
+      const offset = labelLayout.nodeLabels.get(node.id);
+      if (offset) {
+        const text = document.createElementNS(svgNS, 'text');
+        text.classList.add('node-name-label');
+        if (
+          !pdf ||
+          (renderViewport &&
+            (node.x + offset.dx * offset.distance < 0 ||
+              node.y + offset.dy * offset.distance < 0 ||
+              node.x + offset.dx * offset.distance > renderViewport.width ||
+              node.y + offset.dy * offset.distance > renderViewport.height))
+        )
+          text.classList.add('outside-pdf');
+        text.dataset.nodeLabel = node.id;
+        text.textContent = node.name || node.type;
+        text.setAttribute('x', offset.dx * offset.distance);
+        text.setAttribute('y', offset.dy * offset.distance);
+        text.setAttribute('text-anchor', offset.anchor);
+        text.setAttribute('dominant-baseline', 'central');
+        text.style.fontSize = `${(10 * labelLayout.fontScale) / labelLayout.scale}px`;
+        text.style.strokeWidth = `${2.4 / labelLayout.scale}px`;
+        g.append(text);
+      }
+      g.setAttribute('tabindex', '0');
+      g.setAttribute('role', 'button');
+      g.setAttribute(
+        'aria-label',
+        `${node.type === 'start' ? 'Start' : node.type === 'junction' ? 'Abzweig' : 'Kühlstelle'} ${node.name || node.id}`
+      );
+      g.addEventListener('click', e => onNodeClick(e, node));
+      g.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        e.stopPropagation();
+        keyboardPoint = {x: node.x, y: node.y};
+        onNodeClick(e, node);
+        stage.focus({preventScroll: true});
+      });
+      net.append(g);
+    }
+    if (keyboardNavigation && document.activeElement === stage) {
+      const marker = document.createElementNS(svgNS, 'circle');
+      marker.setAttribute('cx', keyboardPoint.x);
+      marker.setAttribute('cy', keyboardPoint.y);
+      marker.setAttribute('r', 6 / Math.max(0.001, baseScale * zoom));
+      marker.classList.add('keyboard-cursor');
+      net.append(marker);
+    }
+    updateNetworkAppearance();
+  }
+  function updateNetworkAppearance() {
+    const scale = Math.max(0.001, baseScale * zoom),
+      markerScale = Math.max(0.8, Math.min(1.45, Math.sqrt(zoom))),
+      fontPx = Math.max(9.5, Math.min(14, 10.5 * Math.sqrt(zoom))),
+      fontSize = fontPx / scale,
+      strokeWidth = 2.4 / scale;
+    for (const line of net.querySelectorAll('.pipe-line'))
+      line.style.strokeWidth = (line.classList.contains('selected') ? 4 : 3) / scale;
+    for (const glow of net.querySelectorAll('.pipe-glow')) glow.style.strokeWidth = 10 / scale;
+    for (const casing of net.querySelectorAll('.pipe-casing')) casing.style.strokeWidth = 7 / scale;
+    for (const hit of net.querySelectorAll('.pipe-hit')) hit.style.strokeWidth = 18 / scale;
+    for (const preview of net.querySelectorAll('.pipe-preview')) {
+      preview.style.strokeWidth = 2.5 / scale;
+      preview.style.strokeDasharray = `${7 / scale} ${6 / scale}`;
+    }
+    for (const marker of net.querySelectorAll('.calibration-point')) {
+      marker.setAttribute('r', 6 / scale);
+      marker.style.strokeWidth = 3 / scale;
+    }
+    for (const line of net.querySelectorAll('.calibration-line')) line.style.strokeWidth = 2 / scale;
+    for (const group of net.querySelectorAll('.network-node')) {
+      const halo = group.querySelector('.node-halo'),
+        core = group.querySelector('.node-core'),
+        hit = group.querySelector('.node-hit');
+      halo?.setAttribute('r', (Number(halo.dataset.radius) * markerScale) / scale);
+      core?.setAttribute('r', (Number(core.dataset.radius) * markerScale) / scale);
+      hit?.setAttribute('r', 12 / scale);
+      if (halo) halo.style.strokeWidth = (group.classList.contains('selected') ? 2 : 1.3) / scale;
+    }
+    for (const label of net.querySelectorAll('.length-annotation text,.dimension-annotation text,.node-name-label')) {
+      label.style.fontSize = `${fontSize}px`;
+      label.style.strokeWidth = `${strokeWidth}px`;
+    }
+  }
+  function updateLabelPositions() {
+    const layout = layoutNetworkLabels(),
+      annotations = new Map(
+        [...net.querySelectorAll('[data-label-key]')].map(label => [label.dataset.labelKey, label.firstElementChild])
+      ),
+      nodeLabels = new Map(
+        [...net.querySelectorAll('[data-node-label]')].map(label => [label.dataset.nodeLabel, label])
+      );
+    for (const item of layout.annotations) {
+      const label = annotations.get(`${item.edgeId}:${item.key}`);
+      if (label) {
+        label.setAttribute('x', item.x);
+        label.setAttribute('y', item.y);
+      }
+    }
+    for (const [id, offset] of layout.nodeLabels) {
+      const label = nodeLabels.get(id);
+      if (label) {
+        label.setAttribute('x', offset.dx * offset.distance);
+        label.setAttribute('y', offset.dy * offset.distance);
+        label.setAttribute('text-anchor', offset.anchor);
+      }
+    }
+  }
+  function svgPoint(e) {
+    if (e.planPoint) return e.planPoint;
+    const p = net.createSVGPoint();
+    p.x = e.clientX;
+    p.y = e.clientY;
+    const q = p.matrixTransform(net.getScreenCTM().inverse());
+    return {x: q.x, y: q.y};
+  }
+  let keyboardPoint = {x: 600, y: 400},
+    keyboardNavigation = false;
+  document.addEventListener(
+    'keydown',
+    () => {
+      keyboardNavigation = true;
+    },
+    true
+  );
+  stage.addEventListener(
+    'pointerdown',
+    e => {
+      keyboardNavigation = false;
+      net.querySelector('.keyboard-cursor')?.remove();
+      if (e.button === 0) {
+        e.preventDefault();
+        stage.focus({preventScroll: true});
+      }
+    },
+    true
+  );
+  function resetPipe() {
+    pipeStart = null;
+    pipePoints = [];
+    pipeAxis = null;
+    pipeHover = null;
+    pipeCornerHistory = [];
+    pipeStartSplit = false;
+  }
+  function setTool(value, dismiss = true, preservePipe = false) {
+    if (value !== 'calibrate') {
+      calibrationPending = false;
+      calibrationPoints = [];
+      calibrationHover = null;
+    }
+    tool = value;
+    for (const b of document.querySelectorAll('[data-tool]')) {
+      b.classList.toggle('active', b.dataset.tool === value);
+      b.setAttribute?.('aria-pressed', String(b.dataset.tool === value));
+    }
+    stage.dataset.tool = value;
+    if (dismiss) $('emptyState').classList.add('hidden');
+    if (typeof updateCanvasGuide === 'function') updateCanvasGuide();
+    $('canvasHint').textContent =
+      value === 'pipe'
+        ? 'Start frei oder am Knoten · Klick: Ecke · Doppelklick: Ende · Kreuzungen ohne Verbindung'
+        : value === 'calibrate'
+          ? 'Punkt 1 von 2 auf dem Plan wählen'
+          : 'Ziehen zum Verschieben · Scrollen zum Zoomen';
+    if (!preservePipe) {
+      if (typeof pipeStartSplit !== 'undefined' && pipeStartSplit && history.length) {
+        restore(history.pop());
+        updateHistoryButtons();
+      }
+      resetPipe();
+    }
+    drawNetwork();
+  }
+  function openNodeDialog(type, p) {
+    $('nodeTitle').textContent =
+      type === 'start' ? 'Start setzen' : type === 'junction' ? 'Abzweig setzen' : 'Kühlstelle hinzufügen';
+    $('saveNode').textContent =
+      type === 'start' ? 'Start setzen' : type === 'junction' ? 'T-Stück setzen' : 'Hinzufügen';
+    $('loadField').classList.toggle('hidden', type !== 'endpoint');
+    $('nodeName').value =
+      type === 'start'
+        ? 'Start'
+        : type === 'junction'
+          ? `T-${project.nodes.filter(n => n.type === 'junction').length + 1}`
+          : `Kühlstelle ${String(project.nodes.filter(n => n.type === 'endpoint').length + 1).padStart(2, '0')}`;
+    $('nodeLoad').value = '';
+    $('nodeLoadError').textContent = '';
+    $('nodeX').value = p.x;
+    $('nodeY').value = p.y;
+    $('nodeDialog').dataset.type = type;
+    $('nodeDialog').returnValue = '';
+    $('nodeDialog').showModal();
+    $('nodeName').focus();
+    $('nodeName').select();
+  }
+  function attachPlacedNode(placed) {
+    const candidate = clone({nodes: project.nodes, edges: project.edges}),
+      node = candidate.nodes.find(n => n.id === placed.id),
+      hit = edgeAt(node);
+    if (hit) {
+      node.x = hit.point.x;
+      node.y = hit.point.y;
+    }
+    const free = candidate.nodes.find(
+      n =>
+        n.id !== node.id &&
+        n.type === 'junction' &&
+        near(n, node, 2) &&
+        (!hit || hit.edge.from === n.id || hit.edge.to === n.id) &&
+        candidate.edges.filter(e => e.from === n.id || e.to === n.id).length <= 1
+    );
+    if (free) {
+      node.x = free.x;
+      node.y = free.y;
+      for (const edge of candidate.edges) {
+        if (edge.from === free.id) edge.from = node.id;
+        if (edge.to === free.id) edge.to = node.id;
+      }
+      candidate.nodes = candidate.nodes.filter(n => n.id !== free.id);
+    }
+    try {
+      Editor.repairAnchors(candidate);
+      const existingIssue = Editor.geometryIssues(candidate)[0];
+      if (existingIssue) throw Error(existingIssue.message);
+      Editor.connectTopology(candidate, uid, {attachments: hit ? [{nodeId: node.id, edgeId: hit.edge.id}] : []});
+      project.nodes = candidate.nodes;
+      project.edges = candidate.edges;
+      return true;
+    } catch (error) {
+      project.nodes = project.nodes.filter(n => n.id !== placed.id);
+      toast(error.message);
+      return false;
+    }
+  }
+  function createStart(point) {
+    remember();
+    const node = {id: uid('start'), type: 'start', name: 'Start', x: point.x, y: point.y};
+    project.nodes.push(node);
+    if (!attachPlacedNode(node)) return;
+    selection = null;
+    renderAll();
+    invalidate();
+    setTool('endpoint');
+    $('selectionInfo').textContent = 'Start gesetzt · Kühlstellen direkt setzen';
+  }
+  function createEndpoint(point) {
+    remember();
+    const index = project.nodes.filter(node => node.type === 'endpoint').length + 1,
+      node = {
+        id: uid('endpoint'),
+        type: 'endpoint',
+        name: `Kühlstelle ${String(index).padStart(2, '0')}`,
+        coolingKW: 0,
+        x: point.x,
+        y: point.y
+      };
+    project.nodes.push(node);
+    if (!attachPlacedNode(node)) return;
+    selection = {kind: 'node', id: node.id};
+    renderAll();
+    invalidate();
+    $('selectionInfo').textContent =
+      `${node.name} gesetzt · Name und Leistung rechts bearbeiten · weitere Kühlstellen direkt setzen`;
+  }
+  const near = (a, b, tol = 1) => Editor.close(a, b, tol);
+  function edgeAt(point, tolerance = 12) {
+    let best = null;
+    for (const edge of project.edges) {
+      const hit = Editor.nearestSegment(edgePoints(edge), point, tolerance);
+      if (hit && (!best || hit.distance < best.distance)) best = {edge, point: hit.point, distance: hit.distance};
+    }
+    return best;
+  }
+  function splitEdgeAt(edge, point) {
+    const original = edge.points || [
+      project.nodes.find(n => n.id === edge.from),
+      project.nodes.find(n => n.id === edge.to)
+    ];
+    let best = null;
+    for (let i = 1; i < original.length; i++) {
+      const a = original[i - 1],
+        b = original[i],
+        q =
+          Math.abs(a.x - b.x) < 1e-6
+            ? {x: a.x, y: Math.max(Math.min(point.y, Math.max(a.y, b.y)), Math.min(a.y, b.y))}
+            : {x: Math.max(Math.min(point.x, Math.max(a.x, b.x)), Math.min(a.x, b.x)), y: a.y},
+        d = Math.hypot(point.x - q.x, point.y - q.y);
+      if (!best || d < best.d) best = {i, q, d};
+    }
+    if (best) {
+      const endpoint = [edge.from, edge.to]
+        .map(id => project.nodes.find(n => n.id === id))
+        .find(n => near(n, best.q, 2));
+      if (endpoint) return endpoint;
+    }
+    if (!best || best.d > 20) {
+      toast('Abzweig muss auf einem freien Leitungsabschnitt liegen.');
+      return null;
+    }
+    const parts = [original.slice(0, best.i), original.slice(best.i)];
+    parts[0].push(best.q);
+    parts[1].unshift(best.q);
+    const node = {
+      id: uid('junction'),
+      type: 'junction',
+      name: `T-${project.nodes.filter(n => n.type === 'junction').length + 1}`,
+      x: best.q.x,
+      y: best.q.y
+    };
+    const fullLen = original
+        .slice(1)
+        .reduce((s, p, i) => s + Math.abs(p.x - original[i].x) + Math.abs(p.y - original[i].y), 0),
+      leftLen = parts[0]
+        .slice(1)
+        .reduce((s, p, i) => s + Math.abs(p.x - parts[0][i].x) + Math.abs(p.y - parts[0][i].y), 0),
+      ratio = fullLen ? leftLen / fullLen : 0.5,
+      copy = (id, from, to, points, f) => ({
+        ...clone(edge),
+        id,
+        from,
+        to,
+        points,
+        extraLengthM: (Number(edge.extraLengthM) || 0) * f,
+        pipeRiserLengthM: (Number(edge.pipeRiserLengthM) || 0) * f,
+        riserLengthM: (Number(edge.riserLengthM) || 0) * f,
+        zeta: (Number(edge.zeta) || 0) * f,
+        thermal: Object.fromEntries(
+          ['suction', 'liquid'].map(t => [
+            t,
+            {...(edge.thermal?.[t] || {mode: 'auto'}), deltaZ: (Number(edge.thermal?.[t]?.deltaZ) || 0) * f}
+          ])
+        )
+      });
+    if (!project.nodes.includes(node)) project.nodes.push(node);
+    project.edges = project.edges.filter(e => e.id !== edge.id);
+    project.edges.push(
+      copy(uid('edge'), edge.from, node.id, parts[0], ratio),
+      copy(uid('edge'), node.id, edge.to, parts[1], 1 - ratio)
+    );
+    return node;
+  }
+  function orthogonal(from, to, preferX = true) {
+    return Editor.orthogonalPath(from, to, preferX ? 'x' : 'y');
+  }
+  function branchAxis(edge, point) {
+    const points = edge.points || [
+      project.nodes.find(n => n.id === edge.from),
+      project.nodes.find(n => n.id === edge.to)
+    ];
+    let best = null;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i],
+        horizontal = Math.abs(a.y - b.y) < 1e-6,
+        projected = horizontal
+          ? {x: Math.max(Math.min(point.x, Math.max(a.x, b.x)), Math.min(a.x, b.x)), y: a.y}
+          : {x: a.x, y: Math.max(Math.min(point.y, Math.max(a.y, b.y)), Math.min(a.y, b.y))},
+        distance = Math.hypot(point.x - projected.x, point.y - projected.y);
+      if (!best || distance < best.distance) best = {distance, axis: horizontal ? 'y' : 'x'};
+    }
+    return best?.axis || null;
+  }
+  function finishPipe(node) {
+    const points = Editor.finishOrthogonal(pipePoints, node, pipeAxis);
+    if (!connectPipe(node, points)) return;
+    resetPipe();
+    selection = null;
+    renderAll();
+    invalidate();
+    $('selectionInfo').textContent = 'Leitung abgeschlossen · nächsten Startpunkt wählen';
+  }
+  function undoPipeCorner() {
+    const previous = pipeCornerHistory.pop();
+    if (!previous) return false;
+    pipePoints = previous.points;
+    pipeAxis = previous.axis;
+    pipeHover = null;
+    drawNetwork();
+    $('selectionInfo').textContent = `${pipeCornerHistory.length} Richtungswechsel · nächsten Punkt wählen`;
+    return true;
+  }
+  function finishPipeAt(point) {
+    const existing = project.nodes.find(n => near(n, point, 2));
+    if (existing && existing.id !== pipeStart.id) {
+      finishPipe(existing);
+      return;
+    }
+    const route = Editor.finishOrthogonal(pipePoints, point, pipeAxis);
+    if (routeLength(route) < 1) {
+      toast('Leitungsende muss vom Start entfernt liegen.');
+      return;
+    }
+    const hit = edgeAt(point);
+    let junction = null;
+    if (hit) {
+      if (!connectPipeToEdge(hit.edge, hit.point, route)) return;
+    } else {
+      if (!pipeStartSplit) remember();
+      junction = {
+        id: uid('junction'),
+        type: 'junction',
+        name: `T-${project.nodes.filter(node => node.type === 'junction').length + 1}`,
+        x: point.x,
+        y: point.y
+      };
+      project.nodes.push(junction);
+      if (!addConnection(pipeStart.id, junction.id, route)) {
+        project.nodes = project.nodes.filter(n => n.id !== junction.id);
+        return;
+      }
+    }
+    resetPipe();
+    selection = junction ? {kind: 'node', id: junction.id} : null;
+    renderAll();
+    invalidate();
+    $('selectionInfo').textContent = 'Leitung abgeschlossen · Kreuzungen bleiben unverbunden';
+  }
+  function onNodeClick(e, node) {
+    e.stopPropagation();
+    if (tool === 'select' && e.shiftKey) {
+      if (multiSelection.has(node.id)) multiSelection.delete(node.id);
+      else multiSelection.add(node.id);
+      selection = {kind: 'node', id: node.id};
+      drawNetwork();
+      updateSelection();
+      return;
+    }
+    if (tool === 'endpoint' && node.type === 'junction') {
+      createEndpoint(node);
+      return;
+    }
+    if (tool === 'start' && !project.nodes.some(n => n.type === 'start')) {
+      createStart(node);
+      return;
+    }
+    if (tool === 'pipe') {
+      if (e.detail > 1) return;
+      if (!pipeStart) {
+        pipeStart = node;
+        pipePoints = [{x: node.x, y: node.y}];
+        pipeAxis = null;
+        pipeCornerHistory = [];
+        $('selectionInfo').textContent =
+          `Leitung ab ${node.name} · Klick: Ecke · Rechtsklick: zurück · Doppelklick: Ende`;
+        drawNetwork();
+        return;
+      }
+      if (node.id === pipeStart.id) return;
+      finishPipe(node);
+      return;
+    }
+    multiSelection.clear();
+    selection = {kind: 'node', id: node.id};
+    updateSelection();
+    drawNetwork();
+  }
+  function newEdge(from, to, points) {
+    return {
+      id: uid('edge'),
+      from,
+      to,
+      points,
+      extraLengthM: 0,
+      zeta: 0,
+      thermal: {suction: {mode: 'auto', deltaZ: 0}, liquid: {mode: 'auto', deltaZ: 0}}
+    };
+  }
+  function addConnection(from, to, points) {
+    const a = project.nodes.find(n => n.id === from),
+      b = project.nodes.find(n => n.id === to);
+    if (!a || !b || from === to) return false;
+    const candidate = clone({nodes: project.nodes, edges: project.edges});
+    candidate.edges.push(newEdge(from, to, Editor.anchorRoute(points, a, b)));
+    try {
+      Editor.repairAnchors(candidate);
+      const existingIssue = Editor.geometryIssues(candidate)[0];
+      if (existingIssue) throw Error(existingIssue.message);
+      Editor.connectTopology(candidate, uid);
+      const issue = Editor.geometryIssues(candidate)[0];
+      if (issue) throw Error(issue.message);
+      if (candidate.edges.some(e => !Editor.isOrthogonal(e.points)))
+        throw Error('Leitung konnte nicht rechtwinklig angeschlossen werden.');
+      project.nodes = candidate.nodes;
+      project.edges = candidate.edges;
+      return true;
+    } catch (error) {
+      toast(error.message);
+      return false;
+    }
+  }
+  function routeLength(points) {
+    return points
+      .slice(1)
+      .reduce(
+        (sum, point, index) => sum + Math.abs(point.x - points[index].x) + Math.abs(point.y - points[index].y),
+        0
+      );
+  }
+  function connectPipe(target, points) {
+    if (!pipeStartSplit) remember();
+    return addConnection(pipeStart.id, target.id, points);
+  }
+  function connectPipeToEdge(clickedEdge, clickedPoint, points) {
+    if (!pipeStartSplit) remember();
+    const before = clone({nodes: project.nodes, edges: project.edges}),
+      hit = Editor.nearestSegment(edgePoints(clickedEdge), clickedPoint),
+      node = hit && splitEdgeAt(clickedEdge, hit.point);
+    if (!node) {
+      toast('Die vorhandene Leitung wurde nicht getroffen.');
+      return false;
+    }
+    const route = Editor.anchorRoute(points, pipeStart, node);
+    if (addConnection(pipeStart.id, node.id, route)) return true;
+    project.nodes = before.nodes;
+    project.edges = before.edges;
+    return false;
+  }
+  function addJunction(edge, point) {
+    remember();
+    const node = splitEdgeAt(edge, point);
+    if (node) {
+      selection = {kind: 'node', id: node.id};
+      renderAll();
+      invalidate();
+    }
+    return node;
+  }
+  function startNetworkDrag(e, hit) {
+    if (tool !== 'select') return;
+    remember();
+    if (hit.kind !== 'node' || !multiSelection.has(hit.id)) multiSelection.clear();
+    selection = {kind: hit.kind, id: hit.id};
+    networkDrag = {
+      hit,
+      start: svgPoint(e),
+      startClient: {x: e.clientX, y: e.clientY},
+      original: {nodes: clone(project.nodes), edges: clone(project.edges)},
+      moved: false,
+      pointerId: e.pointerId
+    };
+    stage.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+    e.stopPropagation();
+    renderAll();
+  }
+  function moveNetworkDrag(e) {
+    if (!networkDrag) return false;
+    const drag = networkDrag,
+      current = svgPoint(e),
+      dx = current.x - drag.start.x,
+      dy = current.y - drag.start.y;
+    if (!drag.moved && Math.hypot(e.clientX - drag.startClient.x, e.clientY - drag.startClient.y) < 3) return true;
+    drag.moved = true;
+    const moved =
+      drag.hit.kind === 'node'
+        ? multiSelection.size > 1
+          ? Editor.moveNodes(drag.original, multiSelection, dx, dy)
+          : Editor.moveNode(drag.original, drag.hit.id, dx, dy)
+        : drag.hit.kind === 'corner'
+          ? Editor.moveEdgeCorner(drag.original, drag.hit.id, drag.hit.index, dx, dy)
+          : Editor.moveEdgeSegment(drag.original, drag.hit.id, drag.hit.index, dx, dy);
+    project.nodes = moved.nodes;
+    project.edges = moved.edges;
+    renderAll();
+    return true;
+  }
+  function finishNetworkDrag(cancel = false) {
+    if (!networkDrag) return false;
+    const drag = networkDrag;
+    networkDrag = null;
+    if (cancel && drag.moved) {
+      project.nodes = drag.original.nodes;
+      project.edges = drag.original.edges;
+    }
+    if (!drag.moved || cancel) {
+      history.pop();
+      updateHistoryButtons();
+    } else invalidate();
+    renderAll();
+    ignoreCanvasClick = true;
+    setTimeout(() => (ignoreCanvasClick = false), 0);
+    return true;
+  }
+  function selectCalibrationPoint(e) {
+    if (tool !== 'calibrate' || !calibrationPending) return;
+    const p = svgPoint(e);
+    e.preventDefault();
+    e.stopPropagation();
+    calibrationPoints.push(p);
+    calibrationHover = null;
+    $('coordX').textContent = Math.round(p.x);
+    $('coordY').textContent = Math.round(p.y);
+    if (calibrationPoints.length === 1) {
+      $('canvasHint').textContent = 'Punkt 2 von 2 auf dem Plan wählen';
+      drawNetwork();
+      return;
+    }
+    calibrationPending = false;
+    const pixels = Math.hypot(
+      calibrationPoints[1].x - calibrationPoints[0].x,
+      calibrationPoints[1].y - calibrationPoints[0].y
+    );
+    $('calPrompt').textContent = `Messstrecke markiert (${Math.round(pixels)} Planpunkte). Jetzt reale Länge eingeben.`;
+    $('knownDistance').value = '';
+    $('calError').textContent = '';
+    drawNetwork();
+    $('calDialog').showModal();
+    $('knownDistance').focus();
+  }
+  net.addEventListener(
+    'click',
+    e => {
+      if (tool === 'pipe' && e.detail > 1) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+  net.addEventListener('click', selectCalibrationPoint, true);
+  net.addEventListener(
+    'click',
+    e => {
+      if (ignoreCanvasClick) {
+        ignoreCanvasClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
+  net.addEventListener(
+    'pointerdown',
+    e => {
+      if (tool !== 'select') return;
+      const nodeElement = e.target.closest?.('[data-node]'),
+        edgeElement = e.target.closest?.('[data-edge]');
+      if (nodeElement) {
+        if (e.shiftKey) return;
+        startNetworkDrag(e, {kind: 'node', id: nodeElement.dataset.node});
+        return;
+      }
+      const cornerElement = e.target.closest?.('[data-edge-corner]');
+      if (cornerElement) {
+        startNetworkDrag(e, {
+          kind: 'corner',
+          id: cornerElement.dataset.edgeCorner,
+          index: Number(cornerElement.dataset.cornerIndex)
+        });
+        return;
+      }
+      if (edgeElement) {
+        const edge = project.edges.find(item => item.id === edgeElement.dataset.edge),
+          hit = edge && Editor.nearestSegment(edge.points || [], svgPoint(e), 10 / Math.max(0.001, baseScale * zoom));
+        if (hit) startNetworkDrag(e, {kind: 'edge', id: edge.id, index: hit.index});
+      }
+    },
+    true
+  );
+  function onCanvasClick(e) {
+    if (ignoreCanvasClick) {
+      ignoreCanvasClick = false;
+      return;
+    }
+    const p = svgPoint(e);
+    $('coordX').textContent = Math.round(p.x);
+    $('coordY').textContent = Math.round(p.y);
+    if (tool === 'start') {
+      if (project.nodes.some(n => n.type === 'start')) return toast('In einem Netz ist ein Start vorgesehen.');
+      createStart(p);
+    } else if (tool === 'endpoint') createEndpoint(p);
+    else if (tool === 'pipe' && pipeStart) {
+      if (edgeAt(p)) {
+        finishPipeAt(p);
+        return;
+      }
+      pipeCornerHistory.push({points: pipePoints.map(point => ({...point})), axis: pipeAxis});
+      const committed = Editor.commitCorner(pipePoints, p, pipeAxis);
+      pipePoints = committed.points;
+      pipeAxis = committed.axis;
+      pipeHover = null;
+      $('selectionInfo').textContent =
+        `${pipePoints.length - 1} Abschnitt(e) · nächste Richtung ${pipeAxis === 'x' ? 'waagerecht' : 'senkrecht'}`;
+      drawNetwork();
+    } else if (tool === 'pipe' && !pipeStart) {
+      remember();
+      const hit = edgeAt(p);
+      let node = hit ? splitEdgeAt(hit.edge, hit.point) : project.nodes.find(n => near(n, p, 2));
+      if (!node && !hit) {
+        node = {
+          id: uid('junction'),
+          type: 'junction',
+          name: `T-${project.nodes.filter(n => n.type === 'junction').length + 1}`,
+          x: p.x,
+          y: p.y
+        };
+        project.nodes.push(node);
+      }
+      if (node) {
+        pipeStart = node;
+        pipePoints = [{x: node.x, y: node.y}];
+        pipeAxis = hit ? branchAxis(hit.edge, hit.point) : null;
+        pipeCornerHistory = [];
+        renderAll();
+        invalidate();
+      }
+    } else if (tool === 'select') {
+      selection = null;
+      multiSelection.clear();
+      updateSelection();
+      drawNetwork();
+    }
+  }
+  net.addEventListener('click', onCanvasClick);
+  stage.addEventListener('click', e => {
+    if (e.target !== stage) return;
+    if (tool === 'calibrate') selectCalibrationPoint(e);
+    else onCanvasClick(e);
+  });
+  stage.addEventListener('focus', e => {
+    if (e.target !== stage || !keyboardNavigation) return;
+    const bounds = renderViewport || {width: 1200, height: 800};
+    keyboardPoint = {x: Math.min(bounds.width, keyboardPoint.x), y: Math.min(bounds.height, keyboardPoint.y)};
+    drawNetwork();
+  });
+  stage.addEventListener('blur', e => {
+    if (e.target === stage) net.querySelector('.keyboard-cursor')?.remove();
+  });
+  stage.addEventListener('keydown', e => {
+    if (e.target !== stage || e.altKey || e.ctrlKey || e.metaKey) return;
+    const offsets = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]},
+      direction = offsets[e.key];
+    if (direction) {
+      e.preventDefault();
+      const bounds = renderViewport || {width: 1200, height: 800},
+        step = e.shiftKey ? 1 : 10;
+      keyboardPoint = {
+        x: Math.max(0, Math.min(bounds.width, keyboardPoint.x + direction[0] * step)),
+        y: Math.max(0, Math.min(bounds.height, keyboardPoint.y + direction[1] * step))
+      };
+      $('coordX').textContent = Math.round(keyboardPoint.x);
+      $('coordY').textContent = Math.round(keyboardPoint.y);
+      drawNetwork();
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const event = {planPoint: {...keyboardPoint}, preventDefault() {}, stopPropagation() {}};
+      tool === 'calibrate' ? selectCalibrationPoint(event) : onCanvasClick(event);
+      return;
+    }
+    if (tool === 'pipe' && e.key.toLowerCase() === 'f' && pipeStart) {
+      e.preventDefault();
+      finishPipeAt(keyboardPoint);
+      return;
+    }
+    if (tool === 'pipe' && e.key === 'Backspace') {
+      e.preventDefault();
+      e.stopPropagation();
+      undoPipeCorner();
+    }
+  });
+  stage.addEventListener('contextmenu', e => {
+    if (tool !== 'pipe' || !pipeStart) return;
+    e.preventDefault();
+    undoPipeCorner();
+  });
+  function onPipeDoubleClick(e) {
+    if (tool !== 'pipe' || !pipeStart) return;
+    e.preventDefault();
+    e.stopPropagation();
+    undoPipeCorner();
+    finishPipeAt(svgPoint(e));
+  }
+  net.addEventListener('dblclick', onPipeDoubleClick);
+  stage.addEventListener('dblclick', e => {
+    if (e.target === stage) onPipeDoubleClick(e);
+  });
+  $('nodeForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const type = $('nodeDialog').dataset.type,
+      p = {x: Number($('nodeX').value), y: Number($('nodeY').value)},
+      coolingKW = Editor.parseDecimal($('nodeLoad').value);
+    $('nodeLoadError').textContent = '';
+    if (type === 'endpoint' && !(coolingKW > 0)) {
+      $('nodeLoadError').textContent = 'Bitte eine frei gewählte positive Leistung eingeben (z. B. 3,75).';
+      $('nodeLoad').focus();
+      return;
+    }
+    remember();
+    const node = {id: uid(type), type, name: $('nodeName').value.trim(), x: p.x, y: p.y};
+    if (type === 'endpoint') node.coolingKW = coolingKW;
+    project.nodes.push(node);
+    if (!attachPlacedNode(node)) return;
+    selection = {kind: 'node', id: node.id};
+    $('nodeDialog').close('saved');
+    renderAll();
+    invalidate();
+    if (type === 'start') setTool('pipe');
+    else setTool('select');
+  });
+  document.addEventListener(
+    'click',
+    e => {
+      const button = e.target.closest?.('[data-close]');
+      if (!button) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dialog = $(button.dataset.close);
+      if (dialog?.open) dialog.close('cancel');
+    },
+    true
+  );
+  function terminalRouteLength(node) {
+    if (!(project.calibration > 0)) return null;
+    const queue = [{id: node.id, length: 0}],
+      seen = new Set([node.id]);
+    for (let index = 0; index < queue.length; index++) {
+      const current = queue[index];
+      if (project.nodes.find(item => item.id === current.id)?.type === 'start') return current.length;
+      for (const edge of project.edges) {
+        if (edge.from !== current.id && edge.to !== current.id) continue;
+        const next = edge.from === current.id ? edge.to : edge.from;
+        if (seen.has(next)) continue;
+        const points = edgePoints(edge);
+        let length = current.length + Math.max(0, Number(edge.extraLengthM) || 0);
+        length += edge.pipeRiser ? Math.max(0, Number(edge.pipeRiserLengthM) || 0) : 0;
+        if (
+          edge.suctionRiser &&
+          !project.nodes.some(
+            item =>
+              item.type === 'endpoint' &&
+              item.suctionRiser !== undefined &&
+              (item.id === edge.from || item.id === edge.to)
+          )
+        )
+          length += Math.max(0, Number(edge.riserLengthM) || 0);
+        for (let i = 1; i < points.length; i++)
+          length +=
+            (Math.abs(points[i].x - points[i - 1].x) + Math.abs(points[i].y - points[i - 1].y)) * project.calibration;
+        queue.push({id: next, length});
+        seen.add(next);
+      }
+    }
+    return null;
+  }
+  function updateLengthDisplays() {
+    for (const row of document.querySelectorAll('.terminal-card[data-terminal-id]')) {
+      const node = project.nodes.find(item => item.id === row.dataset.terminalId),
+        label = row.querySelector('.terminal-card-length strong');
+      if (node && label) {
+        const length = terminalRouteLength(node);
+        label.textContent = length === null ? '—' : `${format(length, 1)} m`;
+      }
+    }
+    for (const card of document.querySelectorAll('.edge-card[data-edge-card]')) {
+      const edge = project.edges.find(item => item.id === card.dataset.edgeCard),
+        label = card.querySelector('.terminal-card-length strong');
+      if (!edge || !label) continue;
+      const points = edgePoints(edge),
+        length =
+          project.calibration > 0
+            ? points
+                .slice(1)
+                .reduce(
+                  (sum, point, index) =>
+                    sum +
+                    (Math.abs(point.x - points[index].x) + Math.abs(point.y - points[index].y)) * project.calibration,
+                  Math.max(0, Number(edge.extraLengthM) || 0) + riserLengthFor(edge)
+                )
+            : null;
+      label.textContent = length === null ? '—' : `${format(length, 1)} m`;
+    }
+  }
+  function renderTerminals() {
+    const list = $('terminalList'),
+      ends = project.nodes.filter(n => n.type === 'endpoint');
+    list.replaceChildren();
+    if (!ends.length) {
+      const p = document.createElement('div');
+      p.className = 'empty-list';
+      p.textContent = 'Noch keine Kühlstellen definiert';
+      list.append(p);
+    }
+    for (const node of ends) {
+      const row = document.createElement('div');
+      row.className = 'terminal-card';
+      row.dataset.terminalId = node.id;
+      row.classList.toggle('selected', selection?.kind === 'node' && selection.id === node.id);
+      row.onclick = event => {
+        if (event.target.closest('button,input,label,.terminal-riser')) return;
+        selection = {kind: 'node', id: node.id};
+        updateSelection();
+        drawNetwork();
+      };
+      const name = document.createElement('input');
+      name.value = node.name;
+      name.setAttribute('aria-label', 'Kühlstellenname');
+      name.onfocus = () => {
+        name.dataset.initial = node.name;
+        remember();
+      };
+      name.onchange = () => {
+        const next = name.value.trim();
+        if (!next) {
+          node.name = name.dataset.initial || 'Kühlstelle';
+          name.value = node.name;
+          toast('Die Kühlstelle benötigt einen Namen.', name);
+        } else {
+          node.name = next;
+          name.value = next;
+          drawNetwork();
+          renderEdges();
+          updateSelection();
+          invalidate();
+        }
+      };
+      name.onblur = () => {
+        if (node.name === (name.dataset.initial || '')) {
+          history.pop();
+          updateHistoryButtons();
+        }
+      };
+      const field = (caption, input, unit) => {
+        const label = document.createElement('label'),
+          title = document.createElement('span');
+        title.textContent = caption;
+        label.append(title);
+        const box = document.createElement('span');
+        box.className = 'field-unit';
+        const suffix = document.createElement('em');
+        suffix.textContent = unit;
+        box.append(input, suffix);
+        label.append(box);
+        return label;
+      };
+      const wheel = input => {
+        input.addEventListener('click', () => {
+          input.dataset.wheelReady = '1';
+        });
+        input.addEventListener('blur', () => {
+          delete input.dataset.wheelReady;
+        });
+        input.addEventListener(
+          'wheel',
+          event => {
+            if (input.dataset.wheelReady !== '1' || document.activeElement !== input) return;
+            event.preventDefault();
+            const before = input.value;
+            if (!before) input.value = '0';
+            event.deltaY < 0 ? input.stepUp() : input.stepDown();
+            if (input.value !== before) {
+              input.dispatchEvent(new Event('input', {bubbles: true}));
+              input.dispatchEvent(new Event('change', {bubbles: true}));
+            }
+          },
+          {passive: false}
+        );
+      };
+      const value = document.createElement('input');
+      value.type = 'number';
+      value.min = '0.1';
+      value.step = '0.1';
+      value.inputMode = 'decimal';
+      value.value = Number(node.coolingKW) > 0 ? String(Number(node.coolingKW)) : '';
+      value.placeholder = '—';
+      value.setAttribute('aria-label', `${node.name}: Kälteleistung in kW`);
+      value.onfocus = () => {
+        value.dataset.initial = String(node.coolingKW || 0);
+        remember();
+      };
+      value.onchange = () => {
+        const parsed = Editor.parseDecimal(value.value);
+        if (!(parsed > 0)) {
+          node.coolingKW = Number(value.dataset.initial) || 0;
+          value.value = node.coolingKW > 0 ? String(node.coolingKW) : '';
+          toast('Kälteleistung muss eine positive Zahl sein, z. B. 3,75 kW.', value);
+        } else {
+          node.coolingKW = parsed;
+          value.value = String(parsed);
+          updateTotals();
+          updateSelection();
+          invalidate();
+        }
+      };
+      value.onblur = () => {
+        if (String(node.coolingKW || 0) === (value.dataset.initial || '0')) {
+          history.pop();
+          updateHistoryButtons();
+        }
+      };
+      wheel(value);
+      const total = document.createElement('strong'),
+        lengthBox = document.createElement('div');
+      lengthBox.className = 'terminal-card-length';
+      lengthBox.innerHTML = '<span>Gesamtlänge</span>';
+      lengthBox.append(total);
+      const length = terminalRouteLength(node);
+      total.textContent = length === null ? '—' : `${format(length, 1)} m`;
+      const load = field('Leistung', value, 'kW');
+      load.className = 'terminal-load';
+      const nameField = document.createElement('label'),
+        nameTitle = document.createElement('span');
+      nameField.className = 'terminal-name';
+      nameTitle.textContent = 'Name';
+      nameField.append(nameTitle, name);
+      row.append(nameField, load, lengthBox);
+      list.append(row);
+    }
+    updateTotals();
+  }
+  function renderEdges() {
+    const list = $('edgeList');
+    list.replaceChildren();
+    if (!project.edges.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-list';
+      empty.textContent = 'Noch keine Rohrstrecken definiert';
+      list.append(empty);
+      return;
+    }
+    const nodes = new Map(project.nodes.map(node => [node.id, node])),
+      {orderedEdges, edgeNodes} = resultEdgeOrder(),
+      secondary = document.querySelector('[data-setting="mode"]').value === 'secondary';
+    let edgeStatus = new Map();
+    if (project.lastResult && !project.resultStale)
+      try {
+        edgeStatus = resultStatusByEdge(project.lastResult);
+      } catch {}
+    const seriesId = secondary
+      ? document.querySelector('[data-setting="secondaryPipeSeries"]').value
+      : document.querySelector('[data-setting="fluid"]').value === 'R744'
+        ? 'k65-inch-120bar'
+        : 'cuprofrio-metric';
+    const series = RohrKatalog.series.find(item => item.id === seriesId),
+      pressure = Number(document.querySelector('[data-setting="designPressureBar"]').value) + 1.01325;
+    const options = (series?.sizes || [])
+      .filter(size => secondary || (size.catalogBar ?? 120) >= pressure)
+      .map(size => ({id: `${size.odMm}x${size.wallMm}`, label: RohrRunnerEngine.sizeLabel(size)}));
+    for (const edge of orderedEdges) {
+      const relation = edgeNodes.get(edge.id),
+        child =
+          relation?.child ||
+          (nodes.get(edge.from)?.type === 'endpoint'
+            ? edge.from
+            : nodes.get(edge.to)?.type === 'endpoint' || nodes.get(edge.from)?.type === 'start'
+              ? edge.to
+              : edge.from),
+        parent = relation?.parent || (child === edge.from ? edge.to : edge.from),
+        from = nodes.get(child)?.name || child,
+        to = nodes.get(parent)?.name || parent,
+        card = document.createElement('div');
+      card.className = 'terminal-card edge-card';
+      card.dataset.edgeCard = edge.id;
+      card.classList.toggle('selected', selection?.kind === 'edge' && selection.id === edge.id);
+      const state = edgeStatus.get(`${edge.id}:suction`);
+      if (state) card.classList.add(state);
+      card.innerHTML =
+        '<div class="edge-card-head"><b></b><span class="terminal-card-length">Länge <strong></strong></span></div><div class="edge-card-grid"><label>Zus. Rohrleitung<span class="field-unit"><input data-edge-field="extraLengthM" type="number" min="0" step="0.1" inputmode="decimal"><em>m</em></span></label><div class="terminal-riser edge-riser"><span>Steigleitung</span><input data-edge-riser="enabled" type="checkbox" aria-label="Steigleitung an Rohrstrecke: ja"><span>ja</span></div><label class="terminal-riser-length edge-riser-length">Länge<span class="field-unit"><input data-edge-riser="length" type="number" min="0" step="0.1" inputmode="decimal" aria-label="Steigleitungslänge der Rohrstrecke in Metern"><em>m</em></span></label></div><details class="edge-card-details"><summary>Weitere Rohrdaten</summary><div class="form-grid"><label class="edge-suction-size">Saugrohr<select data-edge-field="suctionSize"></select></label><label class="edge-liquid-size">Flüssigkeitsrohr<select data-edge-field="liquidSize"></select></label><label>SL-Höhendifferenz<span class="field-unit"><input data-edge-field="suctionDeltaZ" type="number" step="0.1"><em>m</em></span></label><label>FL-Höhendifferenz<span class="field-unit"><input data-edge-field="liquidDeltaZ" type="number" step="0.1"><em>m</em></span></label><label>Einzelwiderstand Σζ<span class="field-unit"><input data-edge-field="zeta" type="number" min="0" step="0.1"><em>—</em></span></label></div><p class="edge-note">Höhendifferenz mit Vorzeichen in Fließrichtung; SL zum Start.</p></details>';
+      card.querySelector('.edge-card-head b').textContent = `${from} ↔ ${to}`;
+      card
+        .querySelectorAll('.edge-riser,.edge-riser-length')
+        .forEach(item => item.classList.toggle('hidden', secondary));
+      const enabled = card.querySelector('[data-edge-riser="enabled"]'),
+        riserLength = card.querySelector('[data-edge-riser="length"]');
+      enabled.checked = Boolean(edge.pipeRiser);
+      riserLength.value = String(Number(edge.pipeRiserLengthM) || 0);
+      riserLength.disabled = !enabled.checked;
+      riserLength.closest('label').classList.toggle('disabled', !enabled.checked);
+      enabled.onchange = () => {
+        remember();
+        edge.pipeRiser = enabled.checked;
+        if (!edge.pipeRiser) {
+          edge.pipeRiserLengthM = 0;
+          if (!nodes.get(edge.from)?.suctionRiser && !nodes.get(edge.to)?.suctionRiser && !edge.suctionRiser)
+            delete edge.riserSizeId;
+        }
+        riserLength.disabled = !enabled.checked;
+        riserLength.closest('label').classList.toggle('disabled', !enabled.checked);
+        riserLength.value = String(Number(edge.pipeRiserLengthM) || 0);
+        updateLengthDisplays();
+        syncRiserButtons();
+        invalidate();
+      };
+      riserLength.onchange = () => {
+        const value = Editor.parseDecimal(riserLength.value);
+        if (!Number.isFinite(value) || value < 0) {
+          riserLength.value = String(Number(edge.pipeRiserLengthM) || 0);
+          toast('Steigleitungslänge muss mindestens 0 m betragen.', riserLength);
+          return;
+        }
+        remember();
+        edge.pipeRiserLengthM = value;
+        riserLength.value = String(value);
+        updateLengthDisplays();
+        syncRiserButtons();
+        invalidate();
+      };
+      for (const key of ['suctionDeltaZ', 'liquidDeltaZ'])
+        card.querySelector(`[data-edge-field="${key}"]`).closest('label').classList.toggle('hidden', secondary);
+      card.querySelector('.edge-note').classList.toggle('hidden', secondary);
+      if (secondary) {
+        card.querySelector('.edge-suction-size').firstChild.textContent = 'Vorlauf';
+        card.querySelector('.edge-liquid-size').firstChild.textContent = 'Rücklauf';
+      }
+      const points = edgePoints(edge),
+        length =
+          project.calibration > 0
+            ? points
+                .slice(1)
+                .reduce(
+                  (sum, point, index) =>
+                    sum +
+                    (Math.abs(point.x - points[index].x) + Math.abs(point.y - points[index].y)) * project.calibration,
+                  Math.max(0, Number(edge.extraLengthM) || 0) + riserLengthFor(edge)
+                )
+            : null;
+      card.querySelector('.terminal-card-length strong').textContent = length === null ? '—' : `${format(length, 1)} m`;
+      for (const field of card.querySelectorAll('[data-edge-field]')) {
+        const key = field.dataset.edgeField;
+        if (key === 'suctionSize' || key === 'liquidSize') {
+          const type = key === 'suctionSize' ? 'suction' : 'liquid',
+            current = edge.thermal?.[type] || {mode: 'auto'},
+            row = project.lastResult?.rows.find(item => item.edgeId === edge.id && item.type === type);
+          appendSizeOptions(field, options, autoSizeIdFor(edge, type, row));
+          field.value = current.mode === 'manual' ? current.sizeId : 'auto';
+          field.onchange = () => {
+            remember();
+            const previous = edge.thermal?.[type] || {},
+              autoSizeId = autoSizeIdFor(edge, type, row);
+            edge.thermal = {
+              ...edge.thermal,
+              [type]: {
+                ...previous,
+                mode: field.value === 'auto' ? 'auto' : 'manual',
+                sizeId: field.value === 'auto' ? null : field.value,
+                autoSizeId: field.value === 'auto' ? null : autoSizeId
+              }
+            };
+            invalidate();
+            calculate();
+          };
+          continue;
+        }
+        const current =
+          key === 'suctionDeltaZ'
+            ? edge.thermal?.suction?.deltaZ
+            : key === 'liquidDeltaZ'
+              ? edge.thermal?.liquid?.deltaZ
+              : edge[key];
+        field.value = String(Number(current) || 0);
+        if (key === 'extraLengthM') {
+          field.onfocus = () => {
+            field.dataset.initial = String(Number(edge.extraLengthM) || 0);
+            remember();
+          };
+          field.oninput = () => {
+            const value = Editor.parseDecimal(field.value);
+            if (!Number.isFinite(value) || value < 0) return;
+            edge.extraLengthM = value;
+            updateLengthDisplays();
+            invalidate();
+          };
+          field.onblur = () => {
+            if (String(Number(edge.extraLengthM) || 0) === (field.dataset.initial || '0')) {
+              history.pop();
+              updateHistoryButtons();
+            }
+          };
+        }
+        field.onchange = () => {
+          const value = Editor.parseDecimal(field.value);
+          if (!Number.isFinite(value) || (['extraLengthM', 'zeta'].includes(key) && value < 0)) {
+            field.value = String(Number(key === 'extraLengthM' ? edge.extraLengthM : current) || 0);
+            toast('Bitte einen gültigen Wert eingeben.', field);
+            return;
+          }
+          if (key !== 'extraLengthM') remember();
+          if (key === 'suctionDeltaZ' || key === 'liquidDeltaZ') {
+            const type = key === 'suctionDeltaZ' ? 'suction' : 'liquid';
+            edge.thermal = {
+              ...edge.thermal,
+              [type]: {...edge.thermal?.[type], mode: edge.thermal?.[type]?.mode || 'auto', deltaZ: value}
+            };
+          } else edge[key] = value;
+          field.value = String(value);
+          if (key === 'extraLengthM') updateLengthDisplays();
+          invalidate();
+        };
+      }
+      card.onclick = event => {
+        if (event.target.closest('input,select,label,summary')) return;
+        selection = {kind: 'edge', id: edge.id};
+        updateSelection();
+        drawNetwork();
+      };
+      list.append(card);
+    }
+  }
+  function updateTotals() {
+    const total = project.nodes
+      .filter(n => n.type === 'endpoint')
+      .reduce((sum, n) => sum + (Number(n.coolingKW) || 0), 0);
+    $('totalLoad').innerHTML = total ? `${format(total, 1)} <small>kW</small>` : '— <small>kW</small>';
+  }
+  function updateSelection() {
+    const node = project.nodes.find(n => n.id === selection?.id),
+      edge = project.edges.find(e => e.id === selection?.id);
+    const nodeName = id => project.nodes.find(n => n.id === id)?.name || '—';
+    $('selectionInfo').textContent = node
+      ? node.type === 'endpoint'
+        ? `${node.name} · ${format(Number(node.coolingKW) || 0, 1)} kW`
+        : node.type === 'junction'
+          ? `T-Stück ${node.name}`
+          : node.name
+      : edge
+        ? `Leitung ${nodeName(edge.from)} ↔ ${nodeName(edge.to)}`
+        : 'Keine Auswahl';
+    syncResultSelection();
+  }
+  function riserLengthFor(edge) {
+    return edge.pipeRiser ? Math.max(0, Number(edge.pipeRiserLengthM) || 0) : 0;
+  }
+  function showRiserButton(edge, result) {
+    return (
+      riserLengthFor(edge) > 0 &&
+      (Boolean(edge.riserSizeId) ||
+        result?.issues?.some(issue => issue.type === 'oil-return' && issue.edgeId === edge.id))
+    );
+  }
+  function riserSuccess(edge, result) {
+    const row = result?.rows?.find(item => item.edgeId === edge.id && item.type === 'suction');
+    return Boolean(
+      edge.riserSizeId &&
+      !project.resultStale &&
+      riserLengthFor(edge) > 0 &&
+      row?.riserSizeId === edge.riserSizeId &&
+      Math.abs(row.riserLengthM - riserLengthFor(edge)) < 1e-9 &&
+      !result.issues.some(issue => issue.type === 'oil-return' && issue.edgeId === edge.id)
+    );
+  }
+  function syncRiserButtons() {
+    for (const section of document.querySelectorAll('.result-section[data-edge]')) {
+      const edge = project.edges.find(item => item.id === section.dataset.edge),
+        button = section.querySelector('.riser-open');
+      if (button) {
+        button.hidden = !(edge && showRiserButton(edge, project.lastResult));
+        button.classList.toggle('success', Boolean(edge && riserSuccess(edge, project.lastResult)));
+      }
+    }
+  }
+  function syncResultSelection() {
+    for (const section of document.querySelectorAll('.result-section[data-edge]'))
+      section.classList.toggle('selected', selection?.kind === 'edge' && section.dataset.edge === selection.id);
+    for (const row of document.querySelectorAll('.endpoint-result[data-node]'))
+      row.classList.toggle('selected', selection?.kind === 'node' && row.dataset.node === selection.id);
+    for (const row of document.querySelectorAll('.terminal-card[data-terminal-id]'))
+      row.classList.toggle('selected', selection?.kind === 'node' && row.dataset.terminalId === selection.id);
+    for (const row of document.querySelectorAll('.edge-card[data-edge-card]'))
+      row.classList.toggle('selected', selection?.kind === 'edge' && row.dataset.edgeCard === selection.id);
+  }
+  function updateHistoryButtons() {
+    $('undo').disabled = !history.length;
+    $('redo').disabled = !future.length;
+  }
+  function updateFreezeTemperature() {
+    const fluid = document.querySelector('[data-setting="secondaryFluid"]')?.value,
+      input = $('freezeTemperatureDisplay');
+    if (!fluid) return;
+    if (fluid === 'WATER') {
+      input.value = '0.0';
+      return;
+    }
+    try {
+      const concentration = Number(document.querySelector('[data-setting="glycolConcentrationMassPercent"]').value),
+        info = RohrStoffdaten.secondaryInfo(fluid);
+      if (!Number.isFinite(concentration) || concentration < info.min || concentration > info.max) {
+        input.value = '';
+        return;
+      }
+      {
+        const freezeC = RohrStoffdaten.secondaryFreezeTemperature(fluid, concentration);
+        input.value = Number.isFinite(freezeC) ? freezeC.toFixed(1) : '';
+      }
+    } catch {
+      input.value = '—';
+    }
+  }
+  function updateGlycolConcentrationFromFreeze() {
+    const fluid = document.querySelector('[data-setting="secondaryFluid"]')?.value,
+      input = $('freezeTemperatureDisplay'),
+      concentrationInput = document.querySelector('[data-setting="glycolConcentrationMassPercent"]'),
+      target = Number(input.value);
+    if (!fluid || fluid === 'WATER' || !Number.isFinite(target)) return;
+    try {
+      const info = RohrStoffdaten.secondaryInfo(fluid),
+        freezeAt = concentration => RohrStoffdaten.secondaryFreezeTemperature(fluid, concentration);
+      let low = info.min,
+        high = info.max,
+        lowValue = freezeAt(low),
+        highValue = freezeAt(high);
+      if (target >= Math.max(lowValue, highValue)) {
+        concentrationInput.value = info.min;
+        updateFreezeTemperature();
+        return;
+      }
+      if (target <= Math.min(lowValue, highValue)) {
+        concentrationInput.value = info.max;
+        updateFreezeTemperature();
+        return;
+      }
+      const increasing = highValue > lowValue;
+      for (let iteration = 0; iteration < 30; iteration++) {
+        const middle = (low + high) / 2,
+          value = freezeAt(middle);
+        if (value < target === increasing) low = middle;
+        else high = middle;
+      }
+      concentrationInput.value = Number(((low + high) / 2).toFixed(info.manufacturer ? 1 : 2));
+      updateFreezeTemperature();
+    } catch {}
+  }
+  function toast(message, field) {
+    $('selectionInfo').textContent = message;
+    const live = $('liveStatus');
+    if (live) {
+      live.textContent = '';
+      setTimeout(() => {
+        live.textContent = message;
+      }, 50);
+    }
+    if (field) showFieldError(field, message);
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(updateSelection, 5000);
+  }
+  function showFieldError(field, message) {
+    const host =
+      field.closest('.terminal-card:not(.edge-card),.edge-card-grid') || field.closest('label') || field.parentElement;
+    let error = host.querySelector('.inline-field-error');
+    if (!error) {
+      error = document.createElement('small');
+      error.className = 'field-error inline-field-error';
+      error.id = `field-error-${Math.random().toString(36).slice(2, 9)}`;
+      host.append(error);
+    }
+    error.textContent = message;
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', error.id);
+    field.addEventListener(
+      'input',
+      () => {
+        error.remove();
+        field.removeAttribute('aria-invalid');
+        field.removeAttribute('aria-describedby');
+      },
+      {once: true}
+    );
+  }
+  function updateScale() {
+    const calibrated = project.calibration > 0;
+    $('scaleInput').value = calibrated
+      ? new Intl.NumberFormat('de-DE', {maximumFractionDigits: 5, useGrouping: false}).format(project.calibration)
+      : '';
+    $('calibrate').classList.toggle('calibrated', calibrated);
+    $('calibrate').innerHTML =
+      `<svg class="icon" aria-hidden="true"><use href="#i-${calibrated ? 'check' : 'ruler'}"/></svg> <span class="btn-label">Maßstab</span>${calibrated ? '<span class="visually-hidden"> (kalibriert)</span>' : ''}`;
+    $('calibrate').title = calibrated ? 'Maßstab gesetzt – erneut kalibrieren' : 'Maßstab festlegen';
+    renderTerminals();
+    renderEdges();
+  }
+  function duplicateSelection() {
+    const ids = multiSelection.size
+      ? [...multiSelection]
+      : selection?.kind === 'node'
+        ? [selection.id]
+        : selection?.kind === 'edge'
+          ? [
+              project.edges.find(edge => edge.id === selection.id)?.from,
+              project.edges.find(edge => edge.id === selection.id)?.to
+            ]
+          : [];
+    if (!ids.length) return;
+    const chosen = new Set(ids),
+      candidate = clone({nodes: project.nodes, edges: project.edges}),
+      copies = new Map();
+    for (const node of project.nodes.filter(item => chosen.has(item.id))) {
+      const copy = {
+        ...clone(node),
+        id: uid(node.type),
+        type: node.type === 'start' ? 'junction' : node.type,
+        name: (node.name || 'Knoten') + ' Kopie',
+        x: node.x + 40,
+        y: node.y + 40
+      };
+      copies.set(node.id, copy.id);
+      candidate.nodes.push(copy);
+    }
+    for (const edge of project.edges.filter(item => copies.has(item.from) && copies.has(item.to))) {
+      const copy = clone(edge);
+      copy.id = uid('edge');
+      copy.from = copies.get(edge.from);
+      copy.to = copies.get(edge.to);
+      copy.points = edge.points?.map(point => ({x: point.x + 40, y: point.y + 40}));
+      candidate.edges.push(copy);
+    }
+    try {
+      const issue = Editor.geometryIssues(candidate)[0];
+      if (issue) throw Error(issue.message);
+      Editor.connectTopology(candidate, uid);
+      remember();
+      project.nodes = candidate.nodes;
+      project.edges = candidate.edges;
+      multiSelection = new Set(copies.values());
+      selection = {kind: 'node', id: multiSelection.values().next().value};
+      renderAll();
+      invalidate();
+      toast('Auswahl dupliziert und 40 Planpunkte versetzt.');
+    } catch (error) {
+      toast('Duplizieren nicht möglich: ' + error.message);
+    }
+  }
+  function onDelete() {
+    if (!selection && !multiSelection.size) return;
+    remember();
+    let next = project;
+    const ids = multiSelection.size ? [...multiSelection] : [selection.id];
+    for (const id of ids)
+      if (next.nodes.some(node => node.id === id)) next = Editor.deleteSelection(next, {kind: 'node', id});
+      else if (next.edges.some(edge => edge.id === id)) next = Editor.deleteSelection(next, {kind: 'edge', id});
+    project.nodes = next.nodes;
+    project.edges = next.edges;
+    selection = null;
+    multiSelection.clear();
+    resetPipe();
+    renderAll();
+    invalidate();
+  }
+  function format(v, d = 2) {
+    if (!Number.isFinite(v)) return '—';
+    const cache = format.cache || (format.cache = new Map());
+    let formatter = cache.get(d);
+    if (!formatter) {
+      formatter = new Intl.NumberFormat('de-DE', {
+        minimumFractionDigits: d,
+        maximumFractionDigits: d,
+        useGrouping: false
+      });
+      cache.set(d, formatter);
+    }
+    return formatter.format(v);
+  }
+  function materialOuterDiameter(row) {
+    const sizeId = String(row?.sizeId || ''),
+      sizeLabel = String(row?.sizeLabel || '');
+    for (const series of RohrKatalog.series || []) {
+      const size = (series.sizes || []).find(
+        item =>
+          `${item.odMm}x${item.wallMm}` === sizeId || (sizeLabel && RohrRunnerEngine.sizeLabel(item) === sizeLabel)
+      );
+      if (size) return Number(size.odMm) || 0;
+    }
+    const match =
+      sizeId.match(/^([0-9]+(?:\.[0-9]+)?)(?:x|$)/i) || sizeLabel.match(/^\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:×|x)/i);
+    return Number(match?.[1]?.replace(',', '.')) || 0;
+  }
+  function materialGroups(items, keyOf, labelOf, valueOf, sortValueOf) {
+    const groups = new Map();
+    for (const item of items) {
+      const key = keyOf(item),
+        current = groups.get(key) || {label: labelOf(item), value: 0, sort: sortValueOf(item)};
+      current.value += valueOf(item);
+      groups.set(key, current);
+    }
+    return [...groups.values()].sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label, 'de'));
+  }
+  function splitRiserMaterialRows(rows) {
+    return rows.flatMap(row => {
+      const riserLength = Number(row.riserLengthM) || 0;
+      if (row.type !== 'suction' || !riserLength) return [{...row, riser: false}];
+      return [
+        {...row, lengthM: Math.max(0, row.lengthM - riserLength), riser: false},
+        {...row, sizeId: row.riserSizeId || row.sizeId, lengthM: riserLength, riser: true}
+      ].filter(item => item.lengthM > 0);
+    });
+  }
+  function renderMaterialList(result) {
+    const box = $('materials');
+    box.replaceChildren();
+    const rowsByEdge = new Map(result.rows.map(row => [`${row.edgeId}:${row.type}`, row])),
+      groupRows = (title, units, rows, labelKey, valueKey, valueDigits = 1) => {
+        const section = document.createElement('details');
+        section.className = 'material-section';
+        section.open = true;
+        const heading = document.createElement('summary');
+        heading.className = 'material-section-heading';
+        heading.innerHTML = `<b>${escapeHtml(title)}</b><span class="material-unit">${escapeHtml(units)}</span>`;
+        section.append(heading);
+        if (!rows.length) {
+          const empty = document.createElement('p');
+          empty.className = 'material-empty';
+          empty.textContent = 'Keine Positionen';
+          section.append(empty);
+          return section;
+        }
+        const table = document.createElement('div');
+        table.className = 'material-table';
+        for (const row of rows) {
+          const line = document.createElement('div');
+          line.className = 'material-row';
+          const label = document.createElement('span');
+          label.textContent = row[labelKey];
+          const amount = document.createElement('b');
+          amount.textContent = `${format(row[valueKey], valueDigits)} ${units}`;
+          line.append(label, amount);
+          table.append(line);
+        }
+        section.append(table);
+        return section;
+      };
+    const diameterText = diameter => format(diameter, diameter % 1 ? 2 : 0),
+      teeTakeoff = window.RohrRunnerMaterials.teePositions(
+        project.nodes,
+        project.edges,
+        result.rows,
+        ['suction', 'liquid'],
+        materialOuterDiameter
+      );
+    const teeGroups = materialGroups(
+      teeTakeoff.tees,
+      item => item.diameterMm,
+      item => `Ø ${diameterText(item.diameterMm)} mm`,
+      () => 1,
+      item => item.diameterMm
+    );
+    const reducerGroups = materialGroups(
+      teeTakeoff.reducers,
+      item => `${item.outerMm}:${item.innerMm}`,
+      item => `${diameterText(item.outerMm)}a–${diameterText(item.innerMm)}i mm`,
+      () => 1,
+      item => item.outerMm * 1000 + item.innerMm
+    );
+    const appendTeeMaterials = () => {
+      box.append(groupRows('T-Stücke · gleich', 'Stk.', teeGroups, 'label', 'value', 0));
+      box.append(groupRows('Reduzierungen / Absatznippel', 'Stk.', reducerGroups, 'label', 'value', 0));
+    };
+    if (result.mode === 'secondary') {
+      const connectionLabel = row => {
+        const series = RohrKatalog.series.find(item => item.id === result.settings?.secondaryPipeSeries),
+          size = series?.sizes.find(item => `${item.odMm}x${item.wallMm}` === row.sizeId);
+        if (size?.dn && size?.inch) return `DN ${size.dn} · ${size.inch.trim().replace(/\s+/g, '-')}"`;
+        if (result.settings?.secondaryPipeSeries === 'viega-temponox') {
+          const nominal = {
+            15: [12, '3/8'],
+            18: [15, '1/2'],
+            22: [20, '3/4'],
+            28: [25, '1'],
+            35: [32, '1 1/4'],
+            42: [40, '1 1/2'],
+            54: [50, '2'],
+            64: [65, '2 1/2'],
+            76.1: [80, '3'],
+            88.9: [100, '4'],
+            108: [125, '5']
+          }[Number(size?.odMm)];
+          if (nominal) return `DN ${nominal[0]} · ${nominal[1].replace(/\s+/g, '-')}"`;
+        }
+        return displaySizeLabel(row);
+      };
+      const plainDiameter = row => `Ø ${format(materialOuterDiameter(row), materialOuterDiameter(row) % 1 ? 2 : 0)} mm`;
+      const pipes = materialGroups(
+        result.rows,
+        row => row.sizeId,
+        row => displaySizeLabel(row),
+        row => Number(row.lengthM) || 0,
+        row => materialOuterDiameter(row)
+      );
+      box.append(groupRows('Rohrleitungen', 'm', pipes, 'label', 'value'));
+      const insulation = materialGroups(
+        result.rows,
+        row => materialOuterDiameter(row),
+        row => plainDiameter(row),
+        row => Number(row.lengthM) || 0,
+        row => materialOuterDiameter(row)
+      );
+      box.append(groupRows('Armaflex Schlauch', 'm', insulation, 'label', 'value'));
+      appendTeeMaterials();
+      const valves = [];
+      for (const node of project.nodes.filter(item => item.type === 'endpoint')) {
+        const edge = project.edges.find(item => item.from === node.id || item.to === node.id);
+        for (const type of ['suction', 'liquid']) {
+          const row = edge && rowsByEdge.get(`${edge.id}:${type}`);
+          if (row)
+            valves.push({key: row.sizeId, label: connectionLabel(row), value: 1, sort: materialOuterDiameter(row)});
+        }
+      }
+      box.append(
+        groupRows(
+          'Kugelhähne',
+          'Stk.',
+          materialGroups(
+            valves,
+            item => item.key,
+            item => item.label,
+            () => 1,
+            item => item.sort
+          ),
+          'label',
+          'value',
+          0
+        )
+      );
+      return;
+    }
+    const pipeMaterialRows = splitRiserMaterialRows(result.rows);
+    const lineTypes = [
+      ['suction', 'Saugleitung'],
+      ['liquid', 'Flüssigkeitsleitung']
+    ];
+    for (const [riser, title] of [
+      [false, 'Rohrleitung'],
+      [true, 'Steigleitung · Saugleitung']
+    ]) {
+      const pipes = materialGroups(
+        pipeMaterialRows.filter(row => row.riser === riser),
+        row => row.sizeId || row.sizeLabel,
+        row => displaySizeLabel(row),
+        row => Number(row.lengthM) || 0,
+        row => materialOuterDiameter(row)
+      );
+      if (pipes.length) box.append(groupRows(title, 'm', pipes, 'label', 'value'));
+    }
+    for (const [type, title] of lineTypes) {
+      for (const riser of type === 'suction' ? [false, true] : [false]) {
+        const materialRows = pipeMaterialRows.filter(row => row.type === type && row.riser === riser);
+        const hoses = materialGroups(
+          materialRows,
+          row => materialOuterDiameter(row),
+          row => `Ø ${format(materialOuterDiameter(row), materialOuterDiameter(row) % 1 ? 2 : 0)} mm`,
+          row => Number(row.lengthM) || 0,
+          row => materialOuterDiameter(row)
+        );
+        if (hoses.length)
+          box.append(groupRows(`Armaflex Schlauch · ${riser ? 'Steigleitung' : title}`, 'm', hoses, 'label', 'value'));
+      }
+    }
+    appendTeeMaterials();
+    for (const [type, title] of lineTypes) {
+      const valves = [];
+      for (const node of project.nodes.filter(item => item.type === 'endpoint')) {
+        const edge = project.edges.find(item => item.from === node.id || item.to === node.id);
+        const row = edge && rowsByEdge.get(`${edge.id}:${type}`);
+        if (row)
+          valves.push({
+            sizeId: materialOuterDiameter(row),
+            label: `Ø ${diameterText(materialOuterDiameter(row))} mm`,
+            value: 1,
+            sort: materialOuterDiameter(row)
+          });
+      }
+      const pieces = materialGroups(
+        valves,
+        item => item.sizeId,
+        item => item.label,
+        () => 1,
+        item => item.sort
+      );
+      box.append(groupRows(`Kugelabsperrventile · ${title}`, 'Stk.', pieces, 'label', 'value', 0));
+    }
+  }
+  function displaySizeLabel(row) {
+    const seriesId =
+        project.lastResult?.mode === 'secondary'
+          ? project.lastResult.settings?.secondaryPipeSeries
+          : project.lastResult?.fluid === 'R744'
+            ? 'k65-inch-120bar'
+            : 'cuprofrio-metric',
+      size = RohrKatalog.series
+        .find(series => series.id === seriesId)
+        ?.sizes.find(item => `${item.odMm}x${item.wallMm}` === row.sizeId);
+    return size ? RohrRunnerEngine.sizeLabel(size) : row.sizeLabel;
+  }
+  function sizeOptions() {
+    const secondary = project.settings.mode === 'secondary',
+      series = RohrKatalog.series.find(
+        item =>
+          item.id ===
+          (secondary
+            ? project.settings.secondaryPipeSeries
+            : project.settings.fluid === 'R744'
+              ? 'k65-inch-120bar'
+              : 'cuprofrio-metric')
+      ),
+      pressure = Number(project.settings.designPressureBar) + 1.01325;
+    return (series?.sizes || [])
+      .filter(size => secondary || (size.catalogBar ?? 120) >= pressure)
+      .map(size => ({id: `${size.odMm}x${size.wallMm}`, label: RohrRunnerEngine.sizeLabel(size)}));
+  }
+  function appendSizeOptions(select, options, autoSizeId) {
+    const autoSize = options.find(size => size.id === autoSizeId);
+    select.append(new Option(autoSize ? `${autoSize.label} (auto)` : 'Automatisch', 'auto'));
+    for (const size of options) select.append(new Option(size.label, size.id));
+  }
+  function autoSizeIdFor(edge, type, row) {
+    return row && !row.manual ? row.sizeId : edge.thermal?.[type]?.autoSizeId || null;
+  }
+  function setResultSize(edgeId, type, sizeId) {
+    const edge = project.edges.find(item => item.id === edgeId);
+    if (!edge) return;
+    remember();
+    const current = edge.thermal?.[type] || {},
+      row = project.lastResult?.rows.find(item => item.edgeId === edgeId && item.type === type),
+      autoSizeId = autoSizeIdFor(edge, type, row),
+      locked = project.resultStale ? null : {rows: project.lastResult?.rows, changedKey: `${edgeId}:${type}`};
+    edge.thermal = {
+      ...edge.thermal,
+      [type]: {
+        ...current,
+        mode: sizeId === 'auto' ? 'auto' : 'manual',
+        sizeId: sizeId === 'auto' ? null : sizeId,
+        autoSizeId: sizeId === 'auto' ? null : autoSizeId
+      }
+    };
+    renderEdges();
+    invalidate();
+    calculate(locked);
+  }
+  function renderRiserPreview(result, edgeId, stale = false) {
+    const preview = $('riserPreview'),
+      row = result.rows.find(item => item.edgeId === edgeId && item.type === 'suction');
+    if (!row) {
+      preview.className = 'riser-preview limit';
+      preview.textContent = 'Kein Ergebnis für diese Rohrstrecke.';
+      return;
+    }
+    $('riserCurrent').textContent =
+      `SL ${displaySizeLabel(row)} · ${format(row.lengthM - row.riserLengthM, 1)} m + ↑ ${format(row.riserLengthM, 1)} m`;
+    const oilIssues = result.issues.filter(issue => issue.edgeId === edgeId && issue.type === 'oil-return');
+    const critical = oilIssues.some(issue => issue.severity === 'critical'),
+      low = oilIssues.length > 0;
+    preview.className = `riser-preview ${stale ? 'check' : critical ? 'limit' : low ? 'check' : 'ok'}`;
+    const status = stale
+      ? 'Ergebnis veraltet – bitte prüfen'
+      : critical
+        ? 'Ölrückführung: Geschwindigkeit kritisch'
+        : low
+          ? 'Ölrückführung: Mindestgeschwindigkeit unterschritten'
+          : 'Ölrückführung: Mindestgeschwindigkeit eingehalten';
+    preview.innerHTML = `<div class="riser-status">${stale ? '◇' : critical ? '!' : low ? '!' : '✓'} ${status}</div><div class="riser-metrics"><div><span>Erforderlich mindestens</span><strong>${format(Number(result.settings.minVelocityMS), 1)} <small>m/s</small></strong></div><div><span>Aktuell mindestens</span><strong>${format(row.riserVelocityMinMS, 1)} <small>m/s</small></strong></div></div>`;
+  }
+  function openRiserDialog(edge, from, to, row) {
+    const dialog = $('riserDialog'),
+      size = $('riserSize'),
+      options = sizeOptions();
+    const diameter = id =>
+      RohrKatalog.series.flatMap(series => series.sizes).find(item => `${item.odMm}x${item.wallMm}` === id);
+    const base = diameter(row.sizeId),
+      available = options.filter(
+        item => base && RohrRunnerEngine.diameter(diameter(item.id)) <= RohrRunnerEngine.diameter(base) + 1e-9
+      );
+    dialog._runId = (dialog._runId || 0) + 1;
+    dialog.dataset.edgeId = edge.id;
+    $('riserTitle').textContent = `${from?.name || edge.from} ↔ ${to?.name || edge.to}`;
+    size.replaceChildren();
+    for (const option of available) size.append(new Option(option.label, option.id));
+    size.value = available.some(item => item.id === edge.riserSizeId)
+      ? edge.riserSizeId
+      : row.riserSizeId || row.sizeId;
+    $('riserLength').value = String(riserLengthFor(edge));
+    $('riserCheck').disabled = false;
+    $('riserApply').disabled = true;
+    dialog._checked = null;
+    $('riserCalcBadge').className = 'badge riser-calc-badge draft hidden';
+    renderRiserPreview(project.lastResult, edge.id, project.resultStale);
+    dialog.showModal();
+  }
+  async function checkRiserDialog() {
+    const dialog = $('riserDialog'),
+      token = dialog._runId + 1,
+      edge = project.edges.find(item => item.id === dialog.dataset.edgeId),
+      length = Editor.parseDecimal($('riserLength').value),
+      sizeId = $('riserSize').value,
+      preview = $('riserPreview'),
+      button = $('riserCheck'),
+      badge = $('riserCalcBadge');
+    dialog._runId = token;
+    dialog._checked = null;
+    $('riserApply').disabled = true;
+    if (!edge || !Number.isFinite(length) || length <= 0 || !sizeId) {
+      preview.className = 'riser-preview limit';
+      preview.textContent = 'Bitte eine Steigleitungslänge größer 0 m und eine Rohrgröße eingeben.';
+      return null;
+    }
+    const candidate = projectForCalculation(
+        project.resultStale ? null : {rows: project.lastResult.rows, changedKey: 'riser'}
+      ),
+      candidateEdge = candidate.edges.find(item => item.id === edge.id),
+      settings = settingsFromUI();
+    candidateEdge.pipeRiser = true;
+    candidateEdge.pipeRiserLengthM = length;
+    candidateEdge.riserLengthM = length;
+    candidateEdge.suctionRiser = true;
+    candidateEdge.riserSizeId = sizeId;
+    preview.className = 'riser-preview pending';
+    preview.textContent = 'Steigleitung wird geprüft …';
+    button.disabled = true;
+    const started = performance.now(),
+      updateStatus = () => {
+        badge.className = 'badge riser-calc-badge running';
+        badge.innerHTML = `<i></i><span>BERECHNUNG LÄUFT</span><small>${((performance.now() - started) / 1000).toFixed(1)} s</small>`;
+      };
+    updateStatus();
+    clearInterval(dialog._statusTimer);
+    dialog._statusTimer = setInterval(updateStatus, 250);
+    try {
+      const activeWorker = await ensureWorker();
+      if (token !== dialog._runId || !dialog.open) return null;
+      let result = null;
+      if (activeWorker) {
+        const id = ++runId,
+          payload = {id, project: candidate, calibration: project.calibration, settings};
+        dialog._jobId = id;
+        result = await new Promise((resolve, reject) => {
+          pending.set(id, {payload, callback: (value, error) => (error ? reject(new Error(error)) : resolve(value))});
+          try {
+            activeWorker.postMessage(payload);
+          } catch {
+            pending.delete(id);
+            resolve(null);
+          }
+        });
+        if (dialog._jobId === id) dialog._jobId = null;
+      }
+      if (token !== dialog._runId || !dialog.open) return null;
+      if (!result) {
+        await RohrStoffdaten.load();
+        if (token !== dialog._runId || !dialog.open) return null;
+        await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+        if (token !== dialog._runId || !dialog.open) return null;
+        result = RohrRunnerEngine.calculate(candidate, project.calibration, settings, RohrStoffdaten, RohrKatalog);
+      }
+      for (const item of result.rows) {
+        const original = project.edges.find(e => e.id === item.edgeId);
+        item.manual = original?.thermal?.[item.type]?.mode === 'manual';
+      }
+      if (token !== dialog._runId || !dialog.open) return null;
+      dialog._checked = {edgeId: edge.id, sizeId, length, result, settings};
+      renderRiserPreview(result, edge.id);
+      $('riserApply').disabled = false;
+      badge.className = `badge riser-calc-badge ${result.valid ? 'valid' : 'warning'}`;
+      badge.innerHTML = '<i></i><span>PRÜFUNG ABGESCHLOSSEN</span>';
+      return result;
+    } catch (error) {
+      if (token === dialog._runId && dialog.open) {
+        preview.className = 'riser-preview limit';
+        preview.textContent = error.message || 'Berechnung fehlgeschlagen.';
+        badge.className = 'badge riser-calc-badge warning';
+        badge.innerHTML = '<i></i><span>BERECHNUNG FEHLGESCHLAGEN</span>';
+      }
+      return null;
+    } finally {
+      if (token === dialog._runId) {
+        clearInterval(dialog._statusTimer);
+        dialog._statusTimer = null;
+        button.disabled = false;
+      }
+    }
+  }
+  function applyRiserDialog() {
+    const dialog = $('riserDialog'),
+      checked = dialog._checked,
+      edge = project.edges.find(item => item.id === checked?.edgeId);
+    if (!checked || !edge || !dialog.open || $('riserApply').disabled) return;
+    dialog._checked = null;
+    $('riserApply').disabled = true;
+    remember();
+    edge.riserSizeId = checked.sizeId;
+    edge.pipeRiserLengthM = checked.length;
+    project.settings = checked.settings;
+    showResult(checked.result, 0);
+    updateLengthDisplays();
+    renderRiserPreview(checked.result, edge.id);
+    $('riserCalcBadge').className = `badge riser-calc-badge ${checked.result.valid ? 'valid' : 'warning'}`;
+    $('riserCalcBadge').innerHTML = '<i></i><span>ÜBERNOMMEN</span>';
+    dialog.close();
+  }
+  function resultEdgeOrder() {
+    const start = project.nodes.find(node => node.type === 'start'),
+      adjacency = new Map(project.nodes.map(node => [node.id, []])),
+      parent = new Map(),
+      edgeNodes = new Map(),
+      edgeDistance = new Map();
+    for (const edge of project.edges) {
+      adjacency.get(edge.from)?.push(edge);
+      adjacency.get(edge.to)?.push(edge);
+    }
+    if (start) {
+      const queue = [start.id],
+        seen = new Set(queue);
+      for (let i = 0; i < queue.length; i++)
+        for (const edge of adjacency.get(queue[i]) || []) {
+          const child = edge.from === queue[i] ? edge.to : edge.from;
+          if (seen.has(child)) continue;
+          seen.add(child);
+          parent.set(child, {id: queue[i], edge});
+          edgeNodes.set(edge.id, {parent: queue[i], child});
+          queue.push(child);
+        }
+      for (const endpoint of project.nodes.filter(node => node.type === 'endpoint')) {
+        let current = endpoint.id,
+          distance = 0;
+        while (current !== start.id) {
+          const relation = parent.get(current);
+          if (!relation) break;
+          edgeDistance.set(relation.edge.id, Math.max(edgeDistance.get(relation.edge.id) ?? 0, distance));
+          current = relation.id;
+          distance++;
+        }
+      }
+    }
+    const nodes = new Map(project.nodes.map(node => [node.id, node])),
+      rank = edge =>
+        edgeDistance.get(edge.id) ??
+        (nodes.get(edge.from)?.type === 'endpoint' || nodes.get(edge.to)?.type === 'endpoint'
+          ? 1e9
+          : nodes.get(edge.from)?.type === 'start' || nodes.get(edge.to)?.type === 'start'
+            ? 1e11
+            : 1e10);
+    return {edgeNodes, orderedEdges: [...project.edges].sort((a, b) => rank(a) - rank(b))};
+  }
+  function projectForCalculation(locked) {
+    const calculation = {nodes: clone(project.nodes), edges: clone(project.edges)};
+    for (const edge of calculation.edges) {
+      const pipeLength = edge.pipeRiser ? Number(edge.pipeRiserLengthM) || 0 : 0;
+      edge.riserLengthM = pipeLength;
+      edge.suctionRiser = edge.riserLengthM > 0;
+      if (!edge.suctionRiser) delete edge.riserSizeId;
+    }
+    if (!locked?.rows) return calculation;
+    const byId = new Map(calculation.edges.map(edge => [edge.id, edge]));
+    for (const row of locked.rows) {
+      if (`${row.edgeId}:${row.type}` === locked.changedKey) continue;
+      const edge = byId.get(row.edgeId);
+      if (!edge || edge.thermal?.[row.type]?.mode === 'manual') continue;
+      edge.thermal = {...edge.thermal, [row.type]: {...edge.thermal?.[row.type], mode: 'manual', sizeId: row.sizeId}};
+    }
+    return calculation;
+  }
+  function resultStatusByEdge(result) {
+    const status = new Map();
+    if (!result.issues.length) return status;
+    const parent = RohrRunnerEngine.analyze(project, project.calibration || 1).parent;
+    for (const issue of result.issues) {
+      if (issue.type === 'secondary-pressure' && issue.edgeIds) {
+        for (const edgeId of issue.edgeIds)
+          for (const type of ['suction', 'liquid']) status.set(`${edgeId}:${type}`, 'limit');
+        continue;
+      }
+      if (issue.type === 'velocity' && issue.edgeId) {
+        status.set(`${issue.edgeId}:${issue.lineType === 'liquid' ? 'liquid' : 'suction'}`, 'limit');
+        continue;
+      }
+      if (['suction', 'liquid', 'phase'].includes(issue.type) && issue.edgeIds) {
+        for (const id of issue.edgeIds) status.set(`${id}:${issue.type === 'suction' ? 'suction' : 'liquid'}`, 'limit');
+        continue;
+      }
+      if (issue.type === 'oil-return') {
+        const edge = project.edges.find(item => item.id === issue.edgeId);
+        if (edge) {
+          const key = `${edge.id}:suction`,
+            next = issue.severity === 'critical' ? 'limit' : 'check';
+          if (status.get(key) !== 'limit') status.set(key, next);
+        }
+        continue;
+      }
+      const type = ['suction', 'velocity'].includes(issue.type)
+        ? 'suction'
+        : ['liquid', 'phase'].includes(issue.type)
+          ? 'liquid'
+          : null;
+      if (!type) continue;
+      let nodeId = issue.targetId,
+        guard = 0;
+      while (nodeId && parent.has(nodeId) && guard++ < project.edges.length) {
+        const {id: parentId, edge} = parent.get(nodeId),
+          row = result.rows.find(item => item.edgeId === edge.id && item.type === type),
+          directLimit =
+            issue.type === 'phase' ||
+            (issue.type === 'velocity' && row?.velocityMS > Number(project.settings.maxVelocityMS)) ||
+            (issue.type === 'oil-return' && issue.severity === 'critical') ||
+            (issue.type === 'suction' && row?.temperatureDropK > Number(project.settings.suctionLimitK)) ||
+            (issue.type === 'liquid' && row?.temperatureDropK > Number(project.settings.liquidLimitK)),
+          next = directLimit ? 'limit' : 'check',
+          key = `${edge.id}:${type}`;
+        if ((!['suction', 'liquid'].includes(issue.type) || directLimit) && status.get(key) !== 'limit')
+          status.set(key, next);
+        nodeId = parentId;
+      }
+    }
+    return status;
+  }
+  function endpointStates(result, id) {
+    const state = {suction: '', liquid: '', subcooling: '', other: ''};
+    for (const issue of result.issues) {
+      if (issue.type === 'velocity') {
+        if (issue.targetIds ? issue.targetIds.includes(id) : issue.targetId === id) state.other = 'check';
+        continue;
+      }
+      if (issue.targetId !== id) continue;
+      if (issue.type === 'suction') state.suction = 'check';
+      else if (issue.type === 'liquid') state.liquid = 'check';
+      else if (issue.type === 'phase') state.subcooling = 'limit';
+      else if (issue.type === 'oil-return') state.other = issue.severity === 'critical' ? 'limit' : 'check';
+    }
+    return {
+      ...state,
+      row: Object.values(state).includes('limit') ? 'limit' : Object.values(state).includes('check') ? 'check' : ''
+    };
+  }
+  function renderSecondaryResult(result, box) {
+    const lineStatus = resultStatusByEdge(result),
+      affectedEdges = new Set(
+        result.issues.flatMap(issue => [...(issue.edgeIds || []), ...(issue.edgeId ? [issue.edgeId] : [])])
+      ),
+      affectedEndpoints = new Set(
+        result.issues.flatMap(issue => [...(issue.targetIds || []), ...(issue.targetId ? [issue.targetId] : [])])
+      );
+    const summary = document.createElement('div');
+    summary.className = 'secondary-summary';
+    const glycolDetails =
+      result.secondary.concentrationPercent > 0
+        ? `${format(result.secondary.freezeTemperatureC, 1)} °C · ${format(result.secondary.concentrationPercent, 1)} ${result.secondary.concentrationBasis}`
+        : `${format(result.secondary.freezeTemperatureC, 1)} °C`;
+    const summaryItems = [
+      ['Leistung', `${format(result.totalCoolingKW, 1)} kW / ${format(result.secondary.designCoolingKW, 1)} kW`],
+      ['Volumenstrom', `${format(result.secondary.totalVolumeFlowM3H, 2)} m³/h`],
+      ['Gesamtes Rohrinnenvolumen', `${format(result.secondary.totalPipeVolumeL, 1)} l`],
+      ['Frostschutz / Konzentration', glycolDetails],
+      ...(result.secondary.glycolMassInPipesKg > 0
+        ? [['Glykolmenge im Rohrnetz', `${format(result.secondary.glycolMassInPipesKg, 2)} kg`]]
+        : []),
+      ...(result.secondary.productMassInPipesKg > 0
+        ? [
+            [
+              `${result.secondary.productName}-Konzentrat im Rohrnetz`,
+              `${format(result.secondary.productMassInPipesKg, 2)} kg`
+            ]
+          ]
+        : []),
+      [
+        'Druckverlust kritischer Kreis',
+        `${format(result.secondary.worstCircuitPressureDropKPa, 1)} / ${format(result.secondary.pressureDropLimitKPa, 1)} kPa`
+      ]
+    ];
+    for (const [label, value] of summaryItems) {
+      const item = document.createElement('div');
+      item.className = 'secondary-summary-item';
+      item.innerHTML = `<span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b>`;
+      summary.append(item);
+    }
+    box.append(summary);
+    const byEdge = new Map();
+    for (const row of result.rows) {
+      if (!byEdge.has(row.edgeId)) byEdge.set(row.edgeId, {});
+      byEdge.get(row.edgeId)[row.type] = row;
+    }
+    const {edgeNodes, orderedEdges} = resultEdgeOrder(),
+      nodes = new Map(project.nodes.map(node => [node.id, node]));
+    const table = document.createElement('div');
+    table.className = 'result-table secondary-result-table';
+    const header = document.createElement('div');
+    header.className = 'result-table-header';
+    header.innerHTML =
+      '<span>Länge</span><span>VL</span><span>RL</span><span>Δp VL</span><span>Δp RL</span><span>v</span>';
+    table.append(header);
+    for (const edge of orderedEdges) {
+      const rows = byEdge.get(edge.id);
+      if (!rows) continue;
+      const relation = edgeNodes.get(edge.id),
+        from = nodes.get(relation?.child || edge.to),
+        to = nodes.get(relation?.parent || edge.from),
+        section = document.createElement('section');
+      section.className = 'result-section';
+      section.classList.toggle('limit', affectedEdges.has(edge.id));
+      section.dataset.edge = edge.id;
+      section.classList.toggle('selected', selection?.kind === 'edge' && selection.id === edge.id);
+      const title = document.createElement('button');
+      title.type = 'button';
+      title.className = 'result-section-title';
+      title.innerHTML = `<b>${escapeHtml(from?.name || '—')} ↔ ${escapeHtml(to?.name || '—')}</b>`;
+      title.onclick = () => {
+        selection = {kind: 'edge', id: edge.id};
+        updateSelection();
+        drawNetwork();
+      };
+      const unitNode = (v, u) => {
+          const f = document.createDocumentFragment();
+          f.append(v);
+          const i = document.createElement('i');
+          i.className = 'unit';
+          i.textContent = ' ' + u;
+          f.append(i);
+          return f;
+        },
+        cell = (kind, content) => {
+          const el = document.createElement('div');
+          el.className = `result-cell ${kind}`;
+          el.append(content);
+          return el;
+        },
+        sizeSelect = (type, row) => {
+          const select = document.createElement('select');
+          select.className = `result-size-select ${type}`;
+          select.setAttribute('aria-label', `${type === 'suction' ? 'Vorlauf' : 'Rücklauf'} Rohrgröße`);
+          appendSizeOptions(select, sizeOptions(), row.sizeId);
+          select.value = row.manual ? row.sizeId : 'auto';
+          select.onchange = () => setResultSize(edge.id, type, select.value);
+          return select;
+        },
+        velocity = document.createElement('div');
+      velocity.className = 'result-cell velocity-cell';
+      velocity.innerHTML = `<span class="${lineStatus.get(`${edge.id}:suction`) || ''}">VL ${format(rows.suction?.velocityMS, 2)}<i class="unit"> m/s</i></span><span class="${lineStatus.get(`${edge.id}:liquid`) || ''}">RL ${format(rows.liquid?.velocityMS, 2)}<i class="unit"> m/s</i></span>`;
+      const body = document.createElement('div');
+      body.className = 'result-section-row';
+      body.append(
+        cell('metric-cell length-cell', unitNode(format(rows.suction?.lengthM ?? rows.liquid?.lengthM, 1), 'm')),
+        cell('size-cell', sizeSelect('suction', rows.suction)),
+        cell('size-cell', sizeSelect('liquid', rows.liquid)),
+        cell(
+          `metric-cell ${lineStatus.get(`${edge.id}:suction`) || ''}`,
+          unitNode(format(rows.suction?.pressureDropKPa, 2), 'kPa')
+        ),
+        cell(
+          `metric-cell ${lineStatus.get(`${edge.id}:liquid`) || ''}`,
+          unitNode(format(rows.liquid?.pressureDropKPa, 2), 'kPa')
+        ),
+        velocity
+      );
+      section.append(title, body);
+      table.append(section);
+    }
+    const pipeGroup = document.createElement('details');
+    pipeGroup.className = 'result-group pipe-results';
+    pipeGroup.open = true;
+    const pipeHeading = document.createElement('summary');
+    pipeHeading.textContent = 'Rohrstrecken';
+    pipeGroup.append(pipeHeading, table);
+    const endpoints = document.createElement('details');
+    endpoints.className = 'endpoint-results result-group';
+    endpoints.open = true;
+    const heading = document.createElement('summary');
+    heading.textContent = 'Kühlstellen';
+    endpoints.append(heading);
+    const endpointTable = document.createElement('div');
+    endpointTable.className = 'secondary-endpoint-table';
+    endpointTable.innerHTML =
+      '<div class="endpoint-table-header"><span>Kühlstelle</span><span>Leistung</span><span>Volumenstrom</span><span>Druckverlust</span></div>';
+    for (const end of result.endpoints) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'endpoint-result secondary-endpoint-result';
+      row.classList.toggle('limit', affectedEndpoints.has(end.id));
+      row.dataset.node = end.id;
+      row.innerHTML = `<b>${escapeHtml(end.name)}</b><span>${format(end.coolingKW, 2)}<i class="unit"> kW</i></span><span>${format(end.flowM3H, 2)}<i class="unit"> m³/h</i></span><span>${format(end.pressureDropKPa, 2)}<i class="unit"> kPa</i></span>`;
+      row.onclick = () => {
+        selection = {kind: 'node', id: end.id};
+        updateSelection();
+        drawNetwork();
+      };
+      endpointTable.append(row);
+    }
+    endpoints.append(endpointTable);
+    box.append(endpoints, pipeGroup);
+  }
+  function showResult(result, elapsed) {
+    dirty = false;
+    project.resultStale = false;
+    $('issues').replaceChildren();
+    if (result.issues.length) {
+      $('issues').classList.remove('hidden');
+      for (const issue of result.issues) {
+        const div = document.createElement('div');
+        div.className = 'issue ' + (issue.severity || '');
+        div.textContent = issue.message;
+        const targetEdge = issue.edgeId || issue.edgeIds?.find(id => project.edges.some(edge => edge.id === id)),
+          targetNode = issue.targetId || issue.targetIds?.find(id => project.nodes.some(node => node.id === id));
+        if (targetEdge || targetNode) {
+          div.tabIndex = 0;
+          div.setAttribute('role', 'button');
+          div.title = 'Betroffenes Element im Plan markieren';
+          const focus = () => {
+            selection = targetEdge ? {kind: 'edge', id: targetEdge} : {kind: 'node', id: targetNode};
+            drawNetwork();
+            updateSelection();
+            centerOnSelection();
+            stage.focus({preventScroll: true});
+          };
+          div.addEventListener('click', focus);
+          div.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              focus();
+            }
+          });
+        }
+        $('issues').append(div);
+      }
+    } else {
+      $('issues').classList.add('hidden');
+    }
+    $('calcBadge').className = `badge ${result.valid ? 'valid' : 'warning'}`;
+    $('calcBadge').title = elapsed > 0 ? `Rechenzeit ${format(elapsed / 1000, 1)} s` : '';
+    $('calcBadge').innerHTML = `<i></i><span>${result.valid ? 'GRENZEN EINGEHALTEN' : 'PRÜFEN'}</span>`;
+    $('results').dataset.hasResult = '1';
+    $('results').dataset.stale = '';
+    const box = $('results');
+    box.replaceChildren();
+    project.lastResult = result;
+    renderEdges();
+    renderMaterialList(result);
+    syncSizingResetButton();
+    if (result.mode === 'secondary') {
+      renderSecondaryResult(result, box);
+      $('exportCsv').classList.remove('hidden');
+      $('exportMaterialsCsv').classList.remove('hidden');
+      $('calculate').classList.add('ready');
+      if (!RohrStoffdaten.secondaryInfo(result.secondary.fluid).manufacturer)
+        $('secondaryFreezeNote').textContent =
+          `Gefrierpunkt des Stoffdatenmodells: ${format(result.secondary.freezeTemperatureC, 1)} °C. Handelsinhibitoren, Rohrdruckgrenzen und konkrete Werkstofffreigaben sind nicht geprüft.`;
+      drawNetwork();
+      scheduleSave();
+      setInspectorTab('panelResults');
+      return;
+    }
+    const nodesById = new Map(project.nodes.map(node => [node.id, node])),
+      rowsByEdge = new Map();
+    for (const row of result.rows) {
+      if (!rowsByEdge.has(row.edgeId)) rowsByEdge.set(row.edgeId, {});
+      rowsByEdge.get(row.edgeId)[row.type] = row;
+    }
+    const status = resultStatusByEdge(result),
+      {edgeNodes, orderedEdges} = resultEdgeOrder(),
+      table = document.createElement('div');
+    table.className = 'result-table';
+    const header = document.createElement('div');
+    header.className = 'result-table-header';
+    header.innerHTML =
+      '<span>Länge</span><span>SL</span><span>FL</span><span>ΔT SL</span><span>ΔT FL</span><span>v</span>';
+    table.append(header);
+    for (const edge of orderedEdges) {
+      const rows = rowsByEdge.get(edge.id);
+      if (!rows) continue;
+      const group = document.createElement('section'),
+        sl = rows.suction,
+        fl = rows.liquid,
+        relation = edgeNodes.get(edge.id),
+        source = nodesById.get(relation?.parent || edge.from),
+        target = nodesById.get(relation?.child || edge.to),
+        from = target,
+        to = source,
+        slState = status.get(`${edge.id}:suction`) || '',
+        flState = status.get(`${edge.id}:liquid`) || '',
+        sectionState = slState === 'limit' || flState === 'limit' ? 'limit' : slState || flState;
+      group.className = `result-section ${sectionState}`;
+      group.dataset.edge = edge.id;
+      group.classList.toggle('selected', selection?.kind === 'edge' && selection.id === edge.id);
+      const title = document.createElement('button');
+      title.type = 'button';
+      title.className = 'result-section-title';
+      title.innerHTML = `<b>${escapeHtml(from?.name || '—')} ↔ ${escapeHtml(to?.name || '—')}</b>`;
+      title.onclick = () => {
+        selection = {kind: 'edge', id: edge.id};
+        updateSelection();
+        drawNetwork();
+      };
+      const cell = (kind, content) => {
+        const el = document.createElement('div');
+        el.className = `result-cell ${kind}`;
+        el.append(content);
+        return el;
+      };
+      const unitNode = (v, u) => {
+        const f = document.createDocumentFragment();
+        f.append(v);
+        const i = document.createElement('i');
+        i.className = 'unit';
+        i.textContent = ' ' + u;
+        f.append(i);
+        return f;
+      };
+      const selectFor = (type, row) => {
+        const select = document.createElement('select');
+        select.className = `result-size-select ${type}`;
+        select.setAttribute(
+          'aria-label',
+          `${type === 'suction' ? 'SL' : 'FL'} Rohrgröße zwischen ${from?.name || ''} und ${to?.name || ''}`
+        );
+        const automaticSizeId = autoSizeIdFor(edge, type, row);
+        appendSizeOptions(select, sizeOptions(), automaticSizeId);
+        select.title = automaticSizeId
+          ? `Automatisch berechnet: ${sizeOptions().find(size => size.id === automaticSizeId)?.label || automaticSizeId}`
+          : 'Automatisch';
+        select.value = row.manual ? row.sizeId : 'auto';
+        select.onchange = () => setResultSize(edge.id, type, select.value);
+        return select;
+      };
+      const sizeCell = (type, row) => cell('size-cell', selectFor(type, row));
+      const velocity = document.createElement('div');
+      velocity.className = 'result-cell velocity-cell';
+      velocity.innerHTML = `<span>SL ${format(sl?.velocityMS, 1)}<i class="unit"> m/s</i></span><span>FL ${format(fl?.velocityMS, 1)}<i class="unit"> m/s</i></span>`;
+      const body = document.createElement('div');
+      body.className = 'result-section-row';
+      body.append(
+        cell('metric-cell length-cell', unitNode(format(sl?.lengthM ?? fl?.lengthM, 1), 'm')),
+        sizeCell('suction', sl),
+        sizeCell('liquid', fl),
+        cell('metric-cell', unitNode(format(sl?.temperatureDropK, 2), 'K')),
+        cell('metric-cell', unitNode(format(fl?.temperatureDropK, 2), 'K')),
+        velocity
+      );
+      group.addEventListener('click', event => {
+        if (event.target.closest('select,button')) return;
+        selection = {kind: 'edge', id: edge.id};
+        updateSelection();
+        drawNetwork();
+      });
+      const titleRow = document.createElement('div');
+      titleRow.className = 'result-title-row';
+      titleRow.append(title);
+      const riserButton = document.createElement('button');
+      riserButton.type = 'button';
+      riserButton.className = 'riser-open';
+      riserButton.textContent = 'SL prüfen';
+      riserButton.title = 'Vorgegebene Steigleitung prüfen';
+      riserButton.hidden = !showRiserButton(edge, result);
+      riserButton.classList.toggle('success', riserSuccess(edge, result));
+      riserButton.onclick = () => openRiserDialog(edge, from, to, sl);
+      titleRow.append(riserButton);
+      group.append(titleRow, body);
+      table.append(group);
+    }
+    const pipeGroup = document.createElement('details');
+    pipeGroup.className = 'result-group pipe-results';
+    pipeGroup.open = true;
+    const pipeHeading = document.createElement('summary');
+    pipeHeading.textContent = 'Rohrstrecken';
+    pipeGroup.append(pipeHeading, table);
+    const endpoints = document.createElement('details');
+    endpoints.className = 'endpoint-results result-group';
+    endpoints.open = true;
+    const heading = document.createElement('summary');
+    heading.textContent = 'Kühlstellen';
+    endpoints.append(heading);
+    const endpointHeader = document.createElement('div');
+    endpointHeader.className = 'endpoint-table-header';
+    endpointHeader.innerHTML =
+      '<span>Kühlstelle</span><span title="Verdampfungstemperatur">Verd.</span><span>ΔT SL</span><span title="Verbleibende Unterkühlung">UK</span><span>ΔT FL</span><span title="Leistungsvorgabe">Last</span>';
+    endpoints.append(endpointHeader);
+    for (const end of result.endpoints) {
+      const el = document.createElement('button'),
+        state = endpointStates(result, end.id);
+      el.type = 'button';
+      el.className = `endpoint-result ${state.row}`;
+      el.dataset.node = end.id;
+      el.classList.toggle('selected', selection?.kind === 'node' && selection.id === end.id);
+      el.innerHTML = `<b>${escapeHtml(end.name)}</b><span class="endpoint-value ${state.suction}">${format(end.evaporationC, 2)}<i class="unit"> °C</i></span><span class="endpoint-value ${state.suction}">${format(end.suctionK, 2)}<i class="unit"> K</i></span><span class="endpoint-value ${state.subcooling}">${format(end.remainingSubcoolingK, 2)}<i class="unit"> K</i></span><span class="endpoint-value ${state.liquid}">${format(end.liquidK, 2)}<i class="unit"> K</i></span><span>${format(end.coolingKW, 2)}<i class="unit"> kW</i></span>`;
+      el.onclick = () => {
+        selection = {kind: 'node', id: end.id};
+        updateSelection();
+        drawNetwork();
+      };
+      endpoints.append(el);
+    }
+    box.append(endpoints, pipeGroup);
+    $('exportCsv').classList.remove('hidden');
+    $('exportMaterialsCsv').classList.remove('hidden');
+    $('calculate').classList.add('ready');
+    drawNetwork();
+    scheduleSave();
+    setInspectorTab('panelResults');
+  }
+  function calculateOnMainThread(job, callback) {
+    (async () => {
+      try {
+        await RohrStoffdaten.load();
+        callback(RohrRunnerEngine.calculate(job.project, job.calibration, job.settings, RohrStoffdaten, RohrKatalog));
+      } catch (e) {
+        callback(null, e.message || String(e));
+      }
+    })();
+  }
+  function calculate(locked = null) {
+    setTool('select');
+    const candidate = clone({nodes: project.nodes, edges: project.edges}),
+      repaired = Editor.repairAnchors(candidate);
+    if (repaired.length) {
+      remember();
+      project.edges = candidate.edges;
+      invalidate();
+      toast(repaired.length + ' Leitungsanschluss/-anschlüsse geometrisch korrigiert.');
+    }
+    const geometry = Editor.geometryIssues(project)[0];
+    if (geometry) {
+      selection = {kind: 'edge', id: geometry.edgeId};
+      drawNetwork();
+      updateSelection();
+      $('calculationError').classList.remove('hidden');
+      $('calculationError').textContent =
+        geometry.message + ' Betroffene Leitung ist markiert. Bitte Anschluss neu zeichnen.';
+      setInspectorTab('panelCalculation');
+      return;
+    }
+    project.settings = settingsFromUI();
+    const start = performance.now(),
+      id = ++runId;
+    clearInterval(calculationStatusTimer);
+    const updateRunningStatus = () => {
+      $('calcBadge').className = 'badge running';
+      $('calcBadge').innerHTML =
+        `<i></i><span> BERECHNUNG LÄUFT</span><small>${((performance.now() - start) / 1000).toFixed(1)} s</small>`;
+    };
+    updateRunningStatus();
+    calculationStatusTimer = setInterval(updateRunningStatus, 250);
+    $('calculate').disabled = true;
+    $('calculate').innerHTML = '<span>Berechnung läuft …</span><b class="spinner">◌</b>';
+    $('issues').classList.add('hidden');
+    $('calculationError').classList.add('hidden');
+    const done = (result, error) => {
+      if (id !== runId) return;
+      clearInterval(calculationStatusTimer);
+      calculationStatusTimer = null;
+      $('calculate').disabled = false;
+      $('calculate').innerHTML = '<span>Netz berechnen</span>';
+      if (error) {
+        $('calculationError').classList.remove('hidden');
+        $('calculationError').innerHTML = `<div class="issue">${escapeHtml(error)}</div>`;
+        $('calcBadge').className = 'badge warning';
+        $('calcBadge').innerHTML = '<i></i><span>EINGABEN PRÜFEN</span><small>Fehler</small>';
+        setInspectorTab('panelCalculation');
+        return;
+      }
+      if (locked?.rows)
+        for (const row of result.rows) {
+          const edge = project.edges.find(item => item.id === row.edgeId);
+          row.manual = edge?.thermal?.[row.type]?.mode === 'manual';
+        }
+      showResult(result, performance.now() - start);
+    };
+    const payload = {
+      id,
+      project: projectForCalculation(locked),
+      calibration: project.calibration || Editor.parseDecimal($('scaleInput').value) || 0,
+      settings: project.settings
+    };
+    ensureWorker().then(activeWorker => {
+      if (id !== runId) return;
+      if (!activeWorker) {
+        calculateOnMainThread(payload, (result, error) => done(result, error));
+        return;
+      }
+      const callback = (result, error) => done(result, error);
+      pending.set(id, {payload, callback});
+      try {
+        activeWorker.postMessage(payload);
+      } catch (error) {
+        pending.delete(id);
+        calculateOnMainThread(payload, (result, fallbackError) => done(result, fallbackError));
+      }
+    });
+  }
+  async function ensureWorker() {
+    if (workerUnavailable || typeof Worker === 'undefined') return null;
+    if (worker) return worker;
+    if (workerStarting) return workerStarting;
+    workerStarting = (async () => {
+      try {
+        if (location.protocol === 'file:') {
+          if (!workerSourceLoading)
+            workerSourceLoading = new Promise((resolve, reject) => {
+              const script = document.createElement('script');
+              script.src = new URL('worker-bundle.js', appScriptUrl).href;
+              script.onload = () => {
+                script.remove();
+                typeof window.RohrRunnerWorkerBundle === 'string'
+                  ? resolve()
+                  : reject(new Error('Worker-Bundle fehlt.'));
+              };
+              script.onerror = () => reject(new Error('Worker-Bundle konnte nicht geladen werden.'));
+              document.head.append(script);
+            });
+          if (!workerUrl) {
+            await workerSourceLoading;
+            workerUrl = URL.createObjectURL(new Blob([window.RohrRunnerWorkerBundle], {type: 'text/javascript'}));
+            window.RohrRunnerWorkerBundle = null;
+          }
+          worker = new Worker(workerUrl);
+        } else worker = new Worker(new URL('worker.js', appScriptUrl));
+        worker.onmessage = e => {
+          const request = pending.get(e.data.id);
+          if (!request) return;
+          pending.delete(e.data.id);
+          e.data.error ? request.callback(null, e.data.error) : request.callback(e.data.result);
+        };
+        worker.onerror = () => {
+          workerUnavailable = true;
+          worker?.terminate();
+          worker = null;
+          if (workerUrl) {
+            URL.revokeObjectURL(workerUrl);
+            workerUrl = null;
+          }
+          const jobs = [...pending.values()];
+          pending.clear();
+          for (const job of jobs) calculateOnMainThread(job.payload, job.callback);
+        };
+        return worker;
+      } catch {
+        workerUnavailable = true;
+        if (workerUrl) {
+          URL.revokeObjectURL(workerUrl);
+          workerUrl = null;
+        }
+        return null;
+      }
+    })();
+    return workerStarting.finally(() => {
+      workerStarting = null;
+    });
+  }
+  function resetSizing() {
+    if ($('resetSizing').disabled) return;
+    remember();
+    for (const edge of project.edges)
+      for (const type of ['suction', 'liquid'])
+        if (edge.thermal?.[type]?.mode === 'manual')
+          edge.thermal[type] = {...edge.thermal[type], mode: 'auto', sizeId: null};
+    for (const edge of project.edges) delete edge.riserSizeId;
+    delete project.lastResult;
+    delete project.resultStale;
+    dirty = true;
+    runId++;
+    $('calcBadge').className = 'badge draft';
+    $('calcBadge').innerHTML = '<i></i> ENTWURF';
+    $('calcBadge').title = '';
+    $('calculate').disabled = false;
+    $('calculate').classList.remove('ready');
+    $('calculate').innerHTML = '<span>Netz berechnen</span>';
+    $('issues').replaceChildren();
+    $('issues').classList.add('hidden');
+    $('results').dataset.hasResult = '';
+    $('results').innerHTML =
+      '<div class="result-placeholder"><span>◌</span><p>Berechnung zurückgesetzt. Netz bei Bedarf neu berechnen.</p></div>';
+    $('materials').innerHTML =
+      '<div class="result-placeholder"><span>◌</span><p>Nach der Berechnung erscheinen hier die summierten Materialgrößen.</p></div>';
+    $('exportCsv').classList.add('hidden');
+    $('exportMaterialsCsv').classList.add('hidden');
+    renderEdges();
+    invalidate();
+    setInspectorTab('panelCalculation');
+  }
+  function escapeHtml(s) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  }
+  const csvSafeLabel = value => {
+    const text = String(value ?? '');
+    return /^[\s\u0000-\u001f]*[=+\-@]/.test(text) ? `'${text}` : text;
+  };
+  const csvText = rows =>
+    '﻿' +
+    rows.map(row => row.map(value => '"' + String(value ?? '').replaceAll('"', '""') + '"').join(';')).join('\r\n');
+  const csvNumber = (value, digits = 2) =>
+    value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
+      ? ''
+      : Number(value).toFixed(digits).replace('.', ',');
+  const csvStamp = () => {
+    const now = new Date(),
+      pad = n => String(n).padStart(2, '0');
+    return `${pad(now.getDate())}.${pad(now.getMonth() + 1)}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  };
+  const csvVersion = () => {
+    try {
+      return (
+        document
+          .querySelector('.welcome-version')
+          ?.textContent.replace(/^\s*Version\s*/i, '')
+          .trim() || ''
+      );
+    } catch {
+      return '';
+    }
+  };
+  const csvHead = title => [
+    [title],
+    ['Projekt', csvSafeLabel(project.name || 'Neues Rohrnetz')],
+    ['Stand', csvStamp()],
+    ['Programm', `RohrRunner ${csvVersion()}`.trim()],
+    [
+      'Hinweis',
+      'Technische Vorbemessung, stationäre Rechnung. Ergebnisse und Grenzen vor Ausführung durch die verantwortliche Fachplanung prüfen.'
+    ],
+    []
+  ];
+  const csvIssueState = (issues, match) => {
+    const hits = issues.filter(match);
+    return hits.some(issue => issue.severity === 'critical')
+      ? 'Grenzwert überschritten'
+      : hits.length
+        ? 'Prüfen'
+        : 'OK';
+  };
+  const csvIssues = issues => [
+    ['Hinweise'],
+    ...(issues.length
+      ? [
+          ['Bewertung', 'Meldung'],
+          ...issues.map(issue => [
+            issue.severity === 'critical' ? 'Kritisch' : 'Prüfen',
+            csvSafeLabel(issue.message || '')
+          ])
+        ]
+      : [['Keine Hinweise – alle Grenzwerte eingehalten.']])
+  ];
+  const csvSeries = id => {
+      try {
+        return RohrKatalog.series.find(item => item.id === id) || null;
+      } catch {
+        return null;
+      }
+    },
+    csvSeriesName = id => csvSeries(id)?.label || id || '';
+  function calculationCsv() {
+    if (!project.lastResult || project.resultStale) return null;
+    if (project.lastResult.mode === 'secondary') return secondaryCalculationCsv(project.lastResult);
+    const result = project.lastResult,
+      settings = result.settings || {},
+      issues = result.issues || [],
+      nodesById = new Map(project.nodes.map(node => [node.id, node])),
+      rowsByEdge = new Map();
+    for (const row of result.rows) {
+      if (!rowsByEdge.has(row.edgeId)) rowsByEdge.set(row.edgeId, {});
+      rowsByEdge.get(row.edgeId)[row.type] = row;
+    }
+    const {edgeNodes, orderedEdges} = resultEdgeOrder(),
+      edgesById = new Map(project.edges.map(edge => [edge.id, edge])),
+      endpoints = result.endpoints || [],
+      hasRiser = result.rows.some(row => row.riserLengthM > 0);
+    const edgeState = id => csvIssueState(issues, issue => issue.edgeId === id || issue.edgeIds?.includes(id)),
+      nodeState = id => csvIssueState(issues, issue => issue.targetId === id || issue.targetIds?.includes(id));
+    const pipeLines = [];
+    let number = 0,
+      trasse = 0;
+    for (const edge of orderedEdges) {
+      const line = rowsByEdge.get(edge.id),
+        sl = line?.suction,
+        fl = line?.liquid;
+      if (!sl && !fl) continue;
+      number++;
+      const relation = edgeNodes.get(edge.id),
+        source = nodesById.get(relation?.parent || edge.from),
+        target = nodesById.get(relation?.child || edge.to),
+        length = sl?.lengthM ?? fl?.lengthM,
+        liquidTemperature =
+          fl?.liquidTemperatureC ??
+          sl?.liquidTemperatureC ??
+          Number(settings.condensationC) - Number(settings.subcoolingK);
+      trasse += Number(length) || 0;
+      pipeLines.push([
+        String(number),
+        csvSafeLabel(target?.name || edge.to),
+        csvSafeLabel(source?.name || edge.from),
+        csvNumber(length),
+        csvNumber(edgesById.get(edge.id)?.extraLengthM || 0),
+        ...(hasRiser ? [csvNumber(sl?.riserLengthM || 0)] : []),
+        csvNumber(sl?.powerKW ?? fl?.powerKW),
+        csvNumber(sl?.flowKgH ?? fl?.flowKgH, 1),
+        sl ? displaySizeLabel(sl) : '—',
+        sl ? (sl.manual ? 'manuell' : 'automatisch') : '',
+        csvNumber(sl?.velocityMS),
+        csvNumber(sl?.temperatureDropK, 3),
+        csvNumber(sl?.pressureDropBar, 4),
+        fl ? displaySizeLabel(fl) : '—',
+        fl ? (fl.manual ? 'manuell' : 'automatisch') : '',
+        csvNumber(fl?.velocityMS),
+        csvNumber(fl?.temperatureDropK, 3),
+        csvNumber(fl?.pressureDropBar, 4),
+        csvNumber(sl?.evaporationTemperatureC ?? fl?.evaporationTemperatureC),
+        csvNumber(liquidTemperature),
+        ...(hasRiser
+          ? [
+              sl?.riserLengthM ? displaySizeLabel({...sl, sizeId: sl.riserSizeId}) : '',
+              sl?.riserLengthM ? csvNumber(sl.riserVelocityMinMS) : ''
+            ]
+          : []),
+        edgeState(edge.id)
+      ]);
+    }
+    const maxOf = key =>
+      endpoints.reduce(
+        (max, end) => (Number.isFinite(Number(end[key])) ? Math.max(max, Number(end[key])) : max),
+        -Infinity
+      );
+    const rows = [
+      ...csvHead('RohrRunner · Berechnung Kältemittelkreis'),
+      ['Auslegungsvorgaben'],
+      ['Parameter', 'Wert', 'Einheit'],
+      ['Kältemittel', result.fluid || settings.fluid || '', ''],
+      ['Gesamtleistung', csvNumber(result.totalCoolingKW), 'kW'],
+      ['Gleichzeitigkeit', csvNumber(settings.simultaneity), '–'],
+      ['Verdampfungstemperatur', csvNumber(settings.evaporationC), '°C'],
+      ['Verflüssigungstemperatur', csvNumber(settings.condensationC), '°C'],
+      ['Sauggasüberhitzung', csvNumber(settings.superheatK), 'K'],
+      ['Unterkühlung', csvNumber(settings.subcoolingK), 'K'],
+      ['Druckverlust Saugleitung max.', csvNumber(settings.suctionLimitK), 'K'],
+      ['Druckverlust Flüssigkeitsleitung max.', csvNumber(settings.liquidLimitK), 'K'],
+      ['Sauggasgeschwindigkeit max.', csvNumber(settings.maxVelocityMS), 'm/s'],
+      ['Steigleitung Mindestgeschwindigkeit', csvNumber(settings.minVelocityMS), 'm/s'],
+      ['Auslegungsdruck', csvNumber(settings.designPressureBar, 1), 'bar Ü'],
+      ['Rohrrauheit', csvNumber(settings.roughnessMicroM, 1), 'µm'],
+      ['Reibungszuschlag', csvNumber(settings.fittingsFactor), '–'],
+      ['Viskositätszuschlag', csvNumber(settings.viscosityMarginPercent, 0), '%'],
+      [],
+      ['Ergebnisübersicht'],
+      ['Kennwert', 'Wert', 'Einheit'],
+      ['Status', result.valid === false || issues.length ? 'Hinweise prüfen' : 'Grenzwerte eingehalten', ''],
+      ['Kühlstellen', String(endpoints.length), 'Stk.'],
+      ['Rohrstrecken', String(number), 'Stk.'],
+      ['Trassenlänge gesamt', csvNumber(trasse, 1), 'm'],
+      ...(endpoints.length
+        ? [
+            ['Größter Druckverlust Saugleitung bis Kühlstelle', csvNumber(maxOf('suctionK')), 'K'],
+            ['Größter Druckverlust Flüssigkeitsleitung bis Kühlstelle', csvNumber(maxOf('liquidK')), 'K']
+          ]
+        : []),
+      ['Hinweise', String(issues.length), 'Stk.'],
+      [],
+      ['Kühlstellen'],
+      [
+        'Kühlstelle',
+        'Leistung [kW]',
+        'Verdampfungstemperatur [°C]',
+        'Druckverlust Saugleitung [K]',
+        'Verbleibende Unterkühlung [K]',
+        'Druckverlust Flüssigkeitsleitung [K]',
+        'Leitungslänge bis Start [m]',
+        'Status'
+      ],
+      ...endpoints.map(end => {
+        const node = nodesById.get(end.id),
+          length = node && typeof terminalRouteLength === 'function' ? terminalRouteLength(node) : null;
+        return [
+          csvSafeLabel(end.name || node?.name || ''),
+          csvNumber(end.coolingKW),
+          csvNumber(end.evaporationC),
+          csvNumber(end.suctionK),
+          csvNumber(end.remainingSubcoolingK),
+          csvNumber(end.liquidK),
+          csvNumber(length, 1),
+          nodeState(end.id)
+        ];
+      }),
+      [],
+      ['Rohrstrecken (von der Kühlstelle zum Start)'],
+      [
+        'Nr.',
+        'Von',
+        'Nach',
+        'Länge [m]',
+        'davon Zusatzlänge [m]',
+        ...(hasRiser ? ['davon Steigleitung [m]'] : []),
+        'Leistung [kW]',
+        'Massenstrom [kg/h]',
+        'Saugleitung',
+        'Auswahl SL',
+        'Geschwindigkeit SL [m/s]',
+        'Druckverlust SL [K]',
+        'Druckverlust SL [bar]',
+        'Flüssigkeitsleitung',
+        'Auswahl FL',
+        'Geschwindigkeit FL [m/s]',
+        'Druckverlust FL [K]',
+        'Druckverlust FL [bar]',
+        'Verdampfungstemperatur [°C]',
+        'Flüssigkeitstemperatur [°C]',
+        ...(hasRiser ? ['Steigleitung Rohr', 'Steigleitung min. Geschwindigkeit [m/s]'] : []),
+        'Status'
+      ],
+      ...pipeLines,
+      [],
+      ...csvIssues(issues)
+    ];
+    return csvText(rows);
+  }
+  function secondaryCalculationCsv(result) {
+    const s = result.secondary || {},
+      settings = result.settings || {},
+      issues = result.issues || [],
+      nodesById = new Map(project.nodes.map(node => [node.id, node])),
+      endpoints = result.endpoints || [];
+    const lineState = row =>
+      csvIssueState(
+        issues,
+        issue =>
+          (issue.edgeId === row.edgeId && (!issue.lineType || issue.lineType === row.type)) ||
+          issue.edgeIds?.includes(row.edgeId)
+      );
+    const rows = [
+      ...csvHead('RohrRunner · Berechnung Kälteträgerkreis'),
+      ['Auslegungsvorgaben'],
+      ['Parameter', 'Wert', 'Einheit'],
+      ['Medium', csvSafeLabel(result.fluid || ''), ''],
+      ['Rohrsystem', csvSafeLabel(s.pipeSeries || csvSeriesName(settings.secondaryPipeSeries)), ''],
+      ['Vorlauftemperatur', csvNumber(s.supplyC), '°C'],
+      ['Rücklauftemperatur', csvNumber(s.returnC), '°C'],
+      ['Konzentration', csvNumber(s.concentrationPercent), csvSafeLabel(s.concentrationBasis || '%')],
+      ['Gleichzeitigkeit', csvNumber(settings.simultaneity), '–'],
+      ['Max. Geschwindigkeit', csvNumber(settings.secondaryMaxVelocityMS), 'm/s'],
+      ['Druckverlust ungünstigster Kreis max.', csvNumber(s.pressureDropLimitKPa), 'kPa'],
+      [],
+      ['Ergebnisübersicht'],
+      ['Kennwert', 'Wert', 'Einheit'],
+      ['Status', result.valid === false || issues.length ? 'Hinweise prüfen' : 'Grenzwerte eingehalten', ''],
+      ['Leistung angeschlossen', csvNumber(result.totalCoolingKW), 'kW'],
+      ['Auslegungsleistung', csvNumber(s.designCoolingKW), 'kW'],
+      ['Volumenstrom gesamt', csvNumber(s.totalVolumeFlowM3H, 3), 'm³/h'],
+      ['Rohrinnenvolumen gesamt', csvNumber(s.totalPipeVolumeL, 1), 'l'],
+      ['Frostschutztemperatur', csvNumber(s.freezeTemperatureC, 1), '°C'],
+      ...(s.glycolMassInPipesKg > 0 ? [['Glykolmenge im Rohrnetz', csvNumber(s.glycolMassInPipesKg), 'kg']] : []),
+      ...(s.productMassInPipesKg > 0
+        ? [[csvSafeLabel(`${s.productName}-Konzentrat im Rohrnetz`), csvNumber(s.productMassInPipesKg), 'kg']]
+        : []),
+      ['Druckverlust ungünstigster Kreis', csvNumber(s.worstCircuitPressureDropKPa), 'kPa'],
+      ['Hinweise', String(issues.length), 'Stk.'],
+      [],
+      ['Kühlstellen'],
+      [
+        'Kühlstelle',
+        'Leistung [kW]',
+        'Volumenstrom [m³/h]',
+        'Massenstrom [kg/s]',
+        'Druckverlust Kreis [kPa]',
+        'Status'
+      ],
+      ...endpoints.map(end => [
+        csvSafeLabel(end.name || ''),
+        csvNumber(end.coolingKW),
+        csvNumber(end.flowM3H, 3),
+        csvNumber(end.flowKgS, 3),
+        csvNumber(end.pressureDropKPa),
+        csvIssueState(issues, issue => issue.targetId === end.id)
+      ]),
+      [],
+      ['Leitungen'],
+      [
+        'Nr.',
+        'Von',
+        'Nach',
+        'Fließrichtung',
+        'Rohrgröße',
+        'Länge [m]',
+        'Volumenstrom [m³/h]',
+        'Massenstrom [kg/s]',
+        'Geschwindigkeit [m/s]',
+        'Druckverlust [kPa]',
+        'Reynolds-Zahl',
+        'Status'
+      ]
+    ];
+    result.rows.forEach((row, index) => {
+      const edge = project.edges.find(item => item.id === row.edgeId),
+        from = nodesById.get(edge?.from),
+        to = nodesById.get(edge?.to);
+      rows.push([
+        String(index + 1),
+        csvSafeLabel(from?.name || edge?.from || ''),
+        csvSafeLabel(to?.name || edge?.to || ''),
+        row.type === 'suction' ? 'Vorlauf' : 'Rücklauf',
+        displaySizeLabel(row),
+        csvNumber(row.lengthM),
+        csvNumber(row.flowM3H, 3),
+        csvNumber(row.flowKgS, 3),
+        csvNumber(row.velocityMS),
+        csvNumber(row.pressureDropKPa),
+        csvNumber(row.reynolds, 0),
+        lineState(row)
+      ]);
+    });
+    rows.push([], ...csvIssues(issues));
+    return csvText(rows);
+  }
+  async function exportCsv() {
+    const csv = calculationCsv();
+    if (csv) await download(csv, `${safeName(project.name)}-berechnung.csv`, 'text/csv;charset=utf-8');
+  }
+  function materialCsv() {
+    if (!project.lastResult || project.resultStale) return null;
+    const items = [],
+      totals = new Map();
+    let position = 0;
+    for (const section of $('materials').querySelectorAll('.material-section')) {
+      const group = section.querySelector('.material-section-heading b')?.textContent || '',
+        unit = section.querySelector('.material-unit')?.textContent || '';
+      for (const item of section.querySelectorAll('.material-row')) {
+        const amount = item.querySelector('b')?.textContent || '',
+          value = amount.endsWith(` ${unit}`) ? amount.slice(0, -unit.length - 1) : amount;
+        position++;
+        items.push([
+          String(position),
+          csvSafeLabel(group),
+          csvSafeLabel(item.querySelector('span')?.textContent || ''),
+          value,
+          csvSafeLabel(unit)
+        ]);
+        const numeric = Number(String(value).replace(',', '.'));
+        if (Number.isFinite(numeric)) {
+          const key = `${group}\u0000${unit}`;
+          totals.set(key, (totals.get(key) || 0) + numeric);
+        }
+      }
+    }
+    if (!items.length) return null;
+    const result = project.lastResult,
+      secondary = result.mode === 'secondary',
+      settings = result.settings || {};
+    const seriesId = secondary
+        ? settings.secondaryPipeSeries
+        : result.fluid === 'R744'
+          ? 'k65-inch-120bar'
+          : 'cuprofrio-metric',
+      series = csvSeries(seriesId);
+    const rows = [
+      ...csvHead('RohrRunner · Materialliste'),
+      ['Kältemittel / Medium', csvSafeLabel(result.fluid || '')],
+      ['Rohrsystem', csvSafeLabel(series?.label || seriesId || '')],
+      ...(series?.material ? [['Werkstoff', csvSafeLabel(series.material)]] : []),
+      ...(series?.standard ? [['Norm', csvSafeLabel(series.standard)]] : []),
+      [
+        'Hinweis Mengen',
+        'Rohrlängen ohne Verschnitt; Dämmschlauch nach Rohr-Außendurchmesser, Dämmstärke nicht berücksichtigt.'
+      ],
+      [],
+      ['Pos.', 'Gruppe', 'Größe / Anschlussgrößen', 'Menge', 'Einheit'],
+      ...items,
+      [],
+      ['Summen je Gruppe'],
+      ['Gruppe', 'Menge', 'Einheit'],
+      ...[...totals].map(([key, total]) => {
+        const [group, unit] = key.split('\u0000');
+        return [
+          csvSafeLabel(group),
+          unit === 'Stk.' ? String(Math.round(total)) : csvNumber(total, 1),
+          csvSafeLabel(unit)
+        ];
+      })
+    ];
+    return csvText(rows);
+  }
+  async function exportMaterialCsv() {
+    const csv = materialCsv();
+    if (csv) await download(csv, `${safeName(project.name)}-materialliste.csv`, 'text/csv;charset=utf-8');
+  }
+  async function download(content, name, type) {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke === 'function') {
+      const bytes = content instanceof Uint8Array ? content : new TextEncoder().encode(String(content));
+      const extension = name.match(/\.([^.]+)$/)?.[1]?.toLowerCase() || 'bin',
+        filterName = extension.toUpperCase();
+      try {
+        const saved = await invoke('save_export_file', {
+          defaultName: name,
+          filterName,
+          extension,
+          data: Array.from(bytes)
+        });
+        return saved !== null;
+      } catch (error) {
+        toast('Datei konnte nicht gespeichert werden: ' + (error?.message || error));
+        return false;
+      }
+    }
+    const blob = new Blob([content], {type}),
+      url = URL.createObjectURL(blob),
+      a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.style.display = 'none';
+    document.body.append(a);
+    a.click();
+    setTimeout(() => {
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 60000);
+    return true;
+  }
+  const safeName = name => (name || 'RohrRunner').replace(/[\\/:*?"<>|]+/g, '-');
+  const toBase64 = bytes => {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  };
+  const MAX_PDF_BYTES = 25 * 1024 * 1024,
+    MAX_PROJECT_BYTES = 50 * 1024 * 1024;
+  function validateProjectImport(data) {
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      data.version !== 1 ||
+      !Array.isArray(data.nodes) ||
+      !Array.isArray(data.edges)
+    )
+      throw Error('Dateiformat nicht erkannt.');
+    if (data.nodes.length > 3000 || data.edges.length > 5000)
+      throw Error('Projekt enthält zu viele Knoten oder Rohrstrecken.');
+    const validPoint = point => point && Number.isFinite(point.x) && Number.isFinite(point.y);
+    const nodeIds = new Set(),
+      edgeIds = new Set();
+    for (const node of data.nodes) {
+      if (
+        !validPoint(node) ||
+        typeof node.id !== 'string' ||
+        !node.id ||
+        nodeIds.has(node.id) ||
+        !['start', 'junction', 'endpoint'].includes(node.type)
+      )
+        throw Error('Projekt enthält ungültige Knoten.');
+      if (node.type === 'endpoint' && (!Number.isFinite(Number(node.coolingKW)) || Number(node.coolingKW) < 0))
+        throw Error('Projekt enthält eine ungültige Kühlstellenleistung.');
       nodeIds.add(node.id);
     }
-    for(const edge of data.edges){
-      if(!edge||typeof edge.id!=='string'||!edge.id||edgeIds.has(edge.id)||!nodeIds.has(edge.from)||!nodeIds.has(edge.to)||edge.from===edge.to||!Array.isArray(edge.points)||edge.points.length<2||edge.points.some(point=>!validPoint(point)))throw Error('Projekt enthält ungültige Rohrstrecken.');
+    for (const edge of data.edges) {
+      if (
+        !edge ||
+        typeof edge.id !== 'string' ||
+        !edge.id ||
+        edgeIds.has(edge.id) ||
+        !nodeIds.has(edge.from) ||
+        !nodeIds.has(edge.to) ||
+        edge.from === edge.to ||
+        !Array.isArray(edge.points) ||
+        edge.points.length < 2 ||
+        edge.points.some(point => !validPoint(point))
+      )
+        throw Error('Projekt enthält ungültige Rohrstrecken.');
       edgeIds.add(edge.id);
     }
-    if(data.calibration!==undefined&&data.calibration!==null&&(!Number.isFinite(Number(data.calibration))||Number(data.calibration)<0))throw Error('Projekt enthält einen ungültigen Maßstab.');
-    if(data.settings!==undefined&&(!data.settings||typeof data.settings!=='object'||Array.isArray(data.settings)))throw Error('Projekt enthält ungültige Einstellungen.');
-    if(data.pdfBase64!=null&&(typeof data.pdfBase64!=='string'||data.pdfBase64.length>Math.ceil(MAX_PDF_BYTES/3)*4||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data.pdfBase64)))throw Error('Eingebettetes PDF ist zu groß oder ungültig.');
+    if (
+      data.calibration !== undefined &&
+      data.calibration !== null &&
+      (!Number.isFinite(Number(data.calibration)) || Number(data.calibration) < 0)
+    )
+      throw Error('Projekt enthält einen ungültigen Maßstab.');
+    if (
+      data.settings !== undefined &&
+      (!data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings))
+    )
+      throw Error('Projekt enthält ungültige Einstellungen.');
+    if (
+      data.pdfBase64 != null &&
+      (typeof data.pdfBase64 !== 'string' ||
+        data.pdfBase64.length > Math.ceil(MAX_PDF_BYTES / 3) * 4 ||
+        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data.pdfBase64))
+    )
+      throw Error('Eingebettetes PDF ist zu groß oder ungültig.');
   }
-  const fromBase64=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
-  async function projectPdfBytes(){if(!pdfBytes)return null;if(pdfBytes.byteLength)return pdfBytes;if(!pdf?.getData)throw new Error('Die geladene PDF ist nicht mehr verfügbar.');pdfBytes=(await pdf.getData()).slice().buffer;return pdfBytes}
-  async function projectFile(){project.name=$('projectName').value.trim()||'Neues Rohrnetz';project.settings=settingsFromUI();const bytes=await projectPdfBytes();return JSON.stringify({version:1,...project,pdfName,pdfBase64:bytes?toBase64(new Uint8Array(bytes)):null},null,2)}
-  function storedProjectFile(record){const {pdfBytes,updatedAt,...saved}=record;return JSON.stringify({version:1,...saved,pdfName:record.pdfName||'',pdfBase64:pdfBytes?toBase64(new Uint8Array(pdfBytes)):null},null,2)}
-  async function exportProject(){try{project.name=$('projectName').value.trim()||'Neues Rohrnetz';const base=safeName(project.name),files=[{name:`${base}.rohrrunner`,data:await projectFile()}],calculation=calculationCsv(),materials=materialCsv();if(calculation)files.push({name:`${base}-berechnung.csv`,data:calculation});if(materials)files.push({name:`${base}-materialliste.csv`,data:materials});files.push({name:`${base}-rohrnetz.pdf`,data:await planPdfBytes(false)});if(pdfBytes)files.push({name:`${base}-rohrnetz-mit-grundriss.pdf`,data:await planPdfBytes(true)});const archive=RohrRunnerZip.create(files);if(await download(archive,`${base}-projektpaket.zip`,'application/zip'))$('saveState').innerHTML='<i></i> Projektpaket erstellt'}catch(error){toast('Projektpaket konnte nicht erstellt werden: '+(error?.message||error))}}
-  async function resetProject(skipConfirm=false){
-    if(!skipConfirm&&(project.nodes.length||project.edges.length||pdfBytes||project.name!=='Neues Rohrnetz'||project.calibration||JSON.stringify(settingsFromUI())!==JSON.stringify(defaults))){
-      if(!await confirmInApp('Neues Projekt','Das aktuelle Rohrnetz und der geladene Grundriss werden aus der Ansicht entfernt. Ein gespeichertes Projekt bleibt erhalten.','Neues Projekt starten'))return;
+  const fromBase64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+  async function projectPdfBytes() {
+    if (!pdfBytes) return null;
+    if (pdfBytes.byteLength) return pdfBytes;
+    if (!pdf?.getData) throw new Error('Die geladene PDF ist nicht mehr verfügbar.');
+    pdfBytes = (await pdf.getData()).slice().buffer;
+    return pdfBytes;
+  }
+  async function projectFile() {
+    project.name = $('projectName').value.trim() || 'Neues Rohrnetz';
+    project.settings = settingsFromUI();
+    const bytes = await projectPdfBytes();
+    return JSON.stringify(
+      {version: 1, ...project, pdfName, pdfBase64: bytes ? toBase64(new Uint8Array(bytes)) : null},
+      null,
+      2
+    );
+  }
+  function storedProjectFile(record) {
+    const {pdfBytes, updatedAt, ...saved} = record;
+    return JSON.stringify(
+      {
+        version: 1,
+        ...saved,
+        pdfName: record.pdfName || '',
+        pdfBase64: pdfBytes ? toBase64(new Uint8Array(pdfBytes)) : null
+      },
+      null,
+      2
+    );
+  }
+  async function exportProject() {
+    try {
+      project.name = $('projectName').value.trim() || 'Neues Rohrnetz';
+      const base = safeName(project.name),
+        files = [{name: `${base}.rohrrunner`, data: await projectFile()}],
+        calculation = calculationCsv(),
+        materials = materialCsv();
+      if (calculation) files.push({name: `${base}-berechnung.csv`, data: calculation});
+      if (materials) files.push({name: `${base}-materialliste.csv`, data: materials});
+      files.push({name: `${base}-rohrnetz.pdf`, data: await planPdfBytes(false)});
+      if (pdfBytes) files.push({name: `${base}-rohrnetz-mit-grundriss.pdf`, data: await planPdfBytes(true)});
+      const archive = RohrRunnerZip.create(files);
+      if (await download(archive, `${base}-projektpaket.zip`, 'application/zip'))
+        $('saveState').innerHTML = '<i></i> Projektpaket erstellt';
+    } catch (error) {
+      toast('Projektpaket konnte nicht erstellt werden: ' + (error?.message || error));
     }
-    $('welcomeScreen').classList.add('welcome-hidden');if(!skipConfirm)try{await persistProject()}catch{}clearTimeout(scheduleSave.timer);pdfRenderTask?.cancel();pdfRenderVersion++;cancelAnimationFrame(zoomFrame);zoomFrame=0;const oldPdf=pdf;pdf=null;Promise.resolve(oldPdf?.destroy?.()).catch(()=>{});pdfPage=null;pdfBytes=null;pdfName='';renderViewport=null;zoom=zoomTarget=1;pan=panTarget={x:0,y:0};baseScale=1;
-    project=fresh();projectHasBeenSaved=false;selection=null;resetPipe();history=[];future=[];calibrationPoints=[];calibrationPending=false;stopPreviousCalculation();dirty=true;
-    for(const [key,value] of Object.entries(defaults)){const input=document.querySelector(`[data-setting="${key}"]`);if(input)input.value=value}
-    $('projectName').value=project.name;$('pageLabel').textContent='Netzwerk 01';$('emptyState').classList.add('hidden');$('calcBadge').className='badge draft';$('calcBadge').innerHTML='<i></i> ENTWURF';$('calcBadge').title='';$('calculate').disabled=false;$('calculate').innerHTML='<span>Netz berechnen</span>';$('issues').replaceChildren();$('issues').classList.add('hidden');$('results').dataset.hasResult='';$('results').innerHTML='<div class="result-placeholder"><span>◌</span><p>Berechnung starten, um Rohrgrößen und Druckverluste zu ermitteln.</p></div>';$('exportCsv').classList.add('hidden');$('exportMaterialsCsv').classList.add('hidden');$('materials').innerHTML='<div class="result-placeholder"><span>◌</span><p>Nach der Berechnung erscheinen hier die summierten Materialgrößen.</p></div>';$('pdfCanvas').width=1;$('pdfCanvas').height=1;
-    updateScale();setTool('start',false);renderAll();fitSurface();updateHistoryButtons();project.settings=settingsFromUI();$('saveState').innerHTML='<i></i> Noch nicht gespeichert';toast('Neues leeres Rohrnetz gestartet.');
-    $('calculationError').replaceChildren();$('calculationError').classList.add('hidden');setInspectorTab('panelTerminals');return true;
   }
-  $('importProject').onclick=()=>$('projectFile').click();$('projectFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;e.target.value='';let data;try{if(file.size>MAX_PROJECT_BYTES)throw Error('Projektdatei ist zu groß (maximal 50 MiB).');data=JSON.parse(await file.text());validateProjectImport(data)}catch(err){toast('Projektdatei ungültig: '+(err.message||'Datei konnte nicht gelesen werden.'));return}try{await persistProject()}catch(err){toast('Aktuelles Projekt konnte nicht gespeichert werden; Import abgebrochen. '+(err?.message||''));return}try{const next={...structuredClone(data),id:'rr-'+crypto.randomUUID()};delete next.pdfBase64;delete next.pdfName;delete next.version;await switchProject(next,{saved:false,bytes:data.pdfBase64?fromBase64(data.pdfBase64).buffer:null,pdfLabel:data.pdfName||'',name:data.name||'Importiertes Netz'})}catch(err){toast('Import fehlgeschlagen; das bisherige Projekt bleibt geöffnet. '+(err?.message||''))}};
-  $('projectsButton').onclick=()=>{$('projectsDialog').showModal();renderProjectList()};$('newProjectFromList').onclick=async()=>{await resetProject(true);if($('projectsDialog').open)$('projectsDialog').close()};$('projectList').addEventListener('click',async e=>{const button=e.target.closest('[data-project-action]');if(!button)return;const {projectAction:action,projectId:id}=button.dataset,row=button.closest('.project-row');if(action==='open'){await activateProject(id);return}if(action==='cancel-rename'){renderProjectList();return}if(action==='rename'){
-    const input=document.createElement('input');input.type='text';input.className='project-rename';input.value=row.querySelector('.project-row-info b').textContent;input.setAttribute('aria-label','Neuer Projektname');row.querySelector('.project-row-info b').replaceWith(input);const actions=row.querySelector('.project-row-actions');actions.replaceChildren();for(const [key,label] of [['save-rename','Speichern'],['cancel-rename','Abbrechen']]){const control=document.createElement('button');control.type='button';control.className=key==='save-rename'?'primary':'secondary';control.dataset.projectAction=key;control.dataset.projectId=id;control.textContent=label;actions.append(control)}input.focus();input.select();return;
+  async function resetProject(skipConfirm = false) {
+    if (
+      !skipConfirm &&
+      (project.nodes.length ||
+        project.edges.length ||
+        pdfBytes ||
+        project.name !== 'Neues Rohrnetz' ||
+        project.calibration ||
+        JSON.stringify(settingsFromUI()) !== JSON.stringify(defaults))
+    ) {
+      if (
+        !(await confirmInApp(
+          'Neues Projekt',
+          'Das aktuelle Rohrnetz und der geladene Grundriss werden aus der Ansicht entfernt. Ein gespeichertes Projekt bleibt erhalten.',
+          'Neues Projekt starten'
+        ))
+      )
+        return;
+    }
+    $('welcomeScreen').classList.add('welcome-hidden');
+    if (!skipConfirm)
+      try {
+        await persistProject();
+      } catch {}
+    clearTimeout(scheduleSave.timer);
+    pdfRenderTask?.cancel();
+    pdfRenderVersion++;
+    cancelAnimationFrame(zoomFrame);
+    zoomFrame = 0;
+    const oldPdf = pdf;
+    pdf = null;
+    Promise.resolve(oldPdf?.destroy?.()).catch(() => {});
+    pdfPage = null;
+    pdfBytes = null;
+    pdfName = '';
+    renderViewport = null;
+    zoom = zoomTarget = 1;
+    pan = panTarget = {x: 0, y: 0};
+    baseScale = 1;
+    project = fresh();
+    projectHasBeenSaved = false;
+    selection = null;
+    resetPipe();
+    history = [];
+    future = [];
+    calibrationPoints = [];
+    calibrationPending = false;
+    stopPreviousCalculation();
+    dirty = true;
+    for (const [key, value] of Object.entries(defaults)) {
+      const input = document.querySelector(`[data-setting="${key}"]`);
+      if (input) input.value = value;
+    }
+    $('projectName').value = project.name;
+    $('pageLabel').textContent = 'Netzwerk 01';
+    $('emptyState').classList.add('hidden');
+    $('calcBadge').className = 'badge draft';
+    $('calcBadge').innerHTML = '<i></i> ENTWURF';
+    $('calcBadge').title = '';
+    $('calculate').disabled = false;
+    $('calculate').innerHTML = '<span>Netz berechnen</span>';
+    $('issues').replaceChildren();
+    $('issues').classList.add('hidden');
+    $('results').dataset.hasResult = '';
+    $('results').innerHTML =
+      '<div class="result-placeholder"><span>◌</span><p>Berechnung starten, um Rohrgrößen und Druckverluste zu ermitteln.</p></div>';
+    $('exportCsv').classList.add('hidden');
+    $('exportMaterialsCsv').classList.add('hidden');
+    $('materials').innerHTML =
+      '<div class="result-placeholder"><span>◌</span><p>Nach der Berechnung erscheinen hier die summierten Materialgrößen.</p></div>';
+    $('pdfCanvas').width = 1;
+    $('pdfCanvas').height = 1;
+    updateScale();
+    setTool('start', false);
+    renderAll();
+    fitSurface();
+    updateHistoryButtons();
+    project.settings = settingsFromUI();
+    $('saveState').innerHTML = '<i></i> Noch nicht gespeichert';
+    toast('Neues leeres Rohrnetz gestartet.');
+    $('calculationError').replaceChildren();
+    $('calculationError').classList.add('hidden');
+    setInspectorTab('panelTerminals');
+    return true;
   }
-  try{const records=await storedProjects(),record=records.find(item=>item.id===id);if(!record)return;if(action==='snapshot'){if(id===project.id)await persistProject();const latest=(await storedProjects()).find(item=>item.id===id)||record;const copy={...latest,id:'rr-'+crypto.randomUUID(),name:(latest.name||'Projekt')+' · Stand '+new Date().toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}),snapshotOf:id,updatedAt:Date.now()};await putStoredProject(copy);renderProjectList();toast('Projektstand gesichert und in der Projektliste wiederherstellbar.');return}if(action==='download'){await download(storedProjectFile(record),`${safeName(record.name)}.rohrrunner`,'application/json');return}if(action==='save-rename'){
-    const name=row.querySelector('.project-rename').value.trim();if(!name){toast('Projektname darf nicht leer sein.');row.querySelector('.project-rename').focus();return}record.name=name;if(id===project.id){project.name=name;$('projectName').value=name}record.updatedAt=Date.now();await putStoredProject(record);renderProjectList();
-  }else if(action==='delete'&&await confirmInApp('Projekt löschen',`Projekt „${record.name}“ dauerhaft aus diesem Browser löschen? Dies kann nicht rückgängig gemacht werden.`,'Dauerhaft löschen')){await removeStoredProject(id);if(id===project.id)await resetProject(true);renderProjectList()}}catch(error){toast(error.message||'Projekt konnte nicht verwaltet werden.')}});
-  $('projectList').addEventListener('keydown',e=>{if(!e.target.matches('.project-rename'))return;if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();e.target.closest('.project-row').querySelector(`[data-project-action="${e.key==='Enter'?'save-rename':'cancel-rename'}"]`).click()}});
-  $('resetProject').onclick=()=>resetProject();$('resetSizing').onclick=resetSizing;$('exportProject').onclick=exportProject;$('exportCsv').onclick=exportCsv;$('exportMaterialsCsv').onclick=exportMaterialCsv;$('calculate').onclick=()=>calculate();$('deleteSelection').onclick=onDelete;$('duplicateSelection').onclick=duplicateSelection;$('undo').onclick=undo;$('redo').onclick=redo;
-  async function returnToWelcome(){clearTimeout(scheduleSave.timer);try{const records=await storedProjects();if(records.some(item=>item.id===project.id))await persistProject()}catch{}pdfRenderTask?.cancel();pdfRenderVersion++;const oldPdf=pdf;pdf=null;Promise.resolve(oldPdf?.destroy?.()).catch(()=>{});pdfPage=null;pdfBytes=null;pdfName='';renderViewport=null;canvas.width=1;canvas.height=1;$('pageLabel').textContent='Netzwerk 01';startEmpty();updateScale();setTool('select',false);fitSurface();$('welcomeScreen').classList.remove('welcome-hidden')}
-  $('welcomeNew').onclick=()=>{resetProject(true);fitSurface()};$('welcomePdf').onclick=()=>{const shell=document.querySelector('main.shell');shell.inert=false;$('pdfFile').click();syncWelcomeModal()};$('welcomeProjects').onclick=()=>$('projectsButton').click();$('projectList').addEventListener('click',e=>{if(e.target.closest('[data-project-action="open"]'))$('welcomeScreen').classList.add('welcome-hidden')},true);
-  try{if(sessionStorage.getItem('rohrrunner.narrow.ok')==='1')$('narrowNotice').hidden=true}catch{}$('dismissNarrowNotice').onclick=()=>{$('narrowNotice').hidden=true;try{sessionStorage.setItem('rohrrunner.narrow.ok','1')}catch{}};const welcome=$('welcomeScreen');function syncWelcomeModal(){const open=!welcome.classList.contains('welcome-hidden');for(const el of [document.querySelector('.topbar'),document.querySelector('main.shell')])if(el)el.inert=open;if(open&&!welcome.contains(document.activeElement)&&!document.querySelector('dialog[open]'))$('welcomeNew').focus()}new MutationObserver(syncWelcomeModal).observe(welcome,{attributes:true,attributeFilter:['class']});syncWelcomeModal();document.addEventListener('close',()=>setTimeout(syncWelcomeModal),true);welcome.addEventListener('dragenter',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();welcome.classList.add('is-file-over')}});welcome.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy';welcome.classList.add('is-file-over')}});welcome.addEventListener('dragleave',e=>{if(!welcome.contains(e.relatedTarget))welcome.classList.remove('is-file-over')});welcome.addEventListener('drop',async e=>{if(![...e.dataTransfer.types].includes('Files'))return;e.preventDefault();e.stopPropagation();welcome.classList.remove('is-file-over');const file=[...e.dataTransfer.files].find(item=>item.type==='application/pdf'||item.name.toLowerCase().endsWith('.pdf'));if(!file){toast('Bitte eine PDF-Datei ablegen.');return}try{await importPdfFile(file);welcome.classList.add('welcome-hidden');fitSurface()}catch(error){toast('PDF konnte nicht geöffnet werden: '+error.message)}});
-  document.querySelectorAll('.inspector-tab').forEach((button,index,buttons)=>{button.onclick=()=>setInspectorTab(button.dataset.panel);button.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:(index+(e.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length;buttons[next].focus();setInspectorTab(buttons[next].dataset.panel)}});
-  function cancelRiserJob(){const dialog=$('riserDialog'),request=pending.get(dialog._jobId);if(request){pending.delete(dialog._jobId);request.callback(null)}dialog._jobId=null}
-  for(const id of ['riserSize','riserLength'])$(id).addEventListener(id==='riserSize'?'change':'input',()=>{const dialog=$('riserDialog');dialog._runId=(dialog._runId||0)+1;cancelRiserJob();clearInterval(dialog._statusTimer);dialog._checked=null;$('riserCheck').disabled=false;$('riserApply').disabled=true;$('riserCalcBadge').className='badge riser-calc-badge draft hidden';const preview=$('riserPreview');preview.className='riser-preview pending';preview.textContent='Eingaben geändert – bitte erneut prüfen.'});
-  $('riserCheck').addEventListener('click',()=>checkRiserDialog());$('riserApply').addEventListener('click',applyRiserDialog);
-  $('riserDialog').addEventListener('close',()=>{const dialog=$('riserDialog');dialog._runId=(dialog._runId||0)+1;cancelRiserJob();clearInterval(dialog._statusTimer);dialog._checked=null});
+  $('importProject').onclick = () => $('projectFile').click();
+  $('projectFile').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    e.target.value = '';
+    let data;
+    try {
+      if (file.size > MAX_PROJECT_BYTES) throw Error('Projektdatei ist zu groß (maximal 50 MiB).');
+      data = JSON.parse(await file.text());
+      validateProjectImport(data);
+    } catch (err) {
+      toast('Projektdatei ungültig: ' + (err.message || 'Datei konnte nicht gelesen werden.'));
+      return;
+    }
+    try {
+      await persistProject();
+    } catch (err) {
+      toast('Aktuelles Projekt konnte nicht gespeichert werden; Import abgebrochen. ' + (err?.message || ''));
+      return;
+    }
+    try {
+      const next = {...structuredClone(data), id: 'rr-' + crypto.randomUUID()};
+      delete next.pdfBase64;
+      delete next.pdfName;
+      delete next.version;
+      await switchProject(next, {
+        saved: false,
+        bytes: data.pdfBase64 ? fromBase64(data.pdfBase64).buffer : null,
+        pdfLabel: data.pdfName || '',
+        name: data.name || 'Importiertes Netz'
+      });
+    } catch (err) {
+      toast('Import fehlgeschlagen; das bisherige Projekt bleibt geöffnet. ' + (err?.message || ''));
+    }
+  };
+  $('projectsButton').onclick = () => {
+    $('projectsDialog').showModal();
+    renderProjectList();
+  };
+  $('newProjectFromList').onclick = async () => {
+    await resetProject(true);
+    if ($('projectsDialog').open) $('projectsDialog').close();
+  };
+  $('projectList').addEventListener('click', async e => {
+    const button = e.target.closest('[data-project-action]');
+    if (!button) return;
+    const {projectAction: action, projectId: id} = button.dataset,
+      row = button.closest('.project-row');
+    if (action === 'open') {
+      await activateProject(id);
+      return;
+    }
+    if (action === 'cancel-rename') {
+      renderProjectList();
+      return;
+    }
+    if (action === 'rename') {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'project-rename';
+      input.value = row.querySelector('.project-row-info b').textContent;
+      input.setAttribute('aria-label', 'Neuer Projektname');
+      row.querySelector('.project-row-info b').replaceWith(input);
+      const actions = row.querySelector('.project-row-actions');
+      actions.replaceChildren();
+      for (const [key, label] of [
+        ['save-rename', 'Speichern'],
+        ['cancel-rename', 'Abbrechen']
+      ]) {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.className = key === 'save-rename' ? 'primary' : 'secondary';
+        control.dataset.projectAction = key;
+        control.dataset.projectId = id;
+        control.textContent = label;
+        actions.append(control);
+      }
+      input.focus();
+      input.select();
+      return;
+    }
+    try {
+      const records = await storedProjects(),
+        record = records.find(item => item.id === id);
+      if (!record) return;
+      if (action === 'snapshot') {
+        if (id === project.id) await persistProject();
+        const latest = (await storedProjects()).find(item => item.id === id) || record;
+        const copy = {
+          ...latest,
+          id: 'rr-' + crypto.randomUUID(),
+          name:
+            (latest.name || 'Projekt') +
+            ' · Stand ' +
+            new Date().toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'}),
+          snapshotOf: id,
+          updatedAt: Date.now()
+        };
+        await putStoredProject(copy);
+        renderProjectList();
+        toast('Projektstand gesichert und in der Projektliste wiederherstellbar.');
+        return;
+      }
+      if (action === 'download') {
+        await download(storedProjectFile(record), `${safeName(record.name)}.rohrrunner`, 'application/json');
+        return;
+      }
+      if (action === 'save-rename') {
+        const name = row.querySelector('.project-rename').value.trim();
+        if (!name) {
+          toast('Projektname darf nicht leer sein.');
+          row.querySelector('.project-rename').focus();
+          return;
+        }
+        record.name = name;
+        if (id === project.id) {
+          project.name = name;
+          $('projectName').value = name;
+        }
+        record.updatedAt = Date.now();
+        await putStoredProject(record);
+        renderProjectList();
+      } else if (
+        action === 'delete' &&
+        (await confirmInApp(
+          'Projekt löschen',
+          `Projekt „${record.name}“ dauerhaft aus diesem Browser löschen? Dies kann nicht rückgängig gemacht werden.`,
+          'Dauerhaft löschen'
+        ))
+      ) {
+        await removeStoredProject(id);
+        if (id === project.id) await resetProject(true);
+        renderProjectList();
+      }
+    } catch (error) {
+      toast(error.message || 'Projekt konnte nicht verwaltet werden.');
+    }
+  });
+  $('projectList').addEventListener('keydown', e => {
+    if (!e.target.matches('.project-rename')) return;
+    if (e.key === 'Enter' || e.key === 'Escape') {
+      e.preventDefault();
+      e.target
+        .closest('.project-row')
+        .querySelector(`[data-project-action="${e.key === 'Enter' ? 'save-rename' : 'cancel-rename'}"]`)
+        .click();
+    }
+  });
+  $('resetProject').onclick = () => resetProject();
+  $('resetSizing').onclick = resetSizing;
+  $('exportProject').onclick = exportProject;
+  $('exportCsv').onclick = exportCsv;
+  $('exportMaterialsCsv').onclick = exportMaterialCsv;
+  $('calculate').onclick = () => calculate();
+  $('deleteSelection').onclick = onDelete;
+  $('duplicateSelection').onclick = duplicateSelection;
+  $('undo').onclick = undo;
+  $('redo').onclick = redo;
+  async function returnToWelcome() {
+    clearTimeout(scheduleSave.timer);
+    try {
+      const records = await storedProjects();
+      if (records.some(item => item.id === project.id)) await persistProject();
+    } catch {}
+    pdfRenderTask?.cancel();
+    pdfRenderVersion++;
+    const oldPdf = pdf;
+    pdf = null;
+    Promise.resolve(oldPdf?.destroy?.()).catch(() => {});
+    pdfPage = null;
+    pdfBytes = null;
+    pdfName = '';
+    renderViewport = null;
+    canvas.width = 1;
+    canvas.height = 1;
+    $('pageLabel').textContent = 'Netzwerk 01';
+    startEmpty();
+    updateScale();
+    setTool('select', false);
+    fitSurface();
+    $('welcomeScreen').classList.remove('welcome-hidden');
+  }
+  $('welcomeNew').onclick = () => {
+    resetProject(true);
+    fitSurface();
+  };
+  $('welcomePdf').onclick = () => {
+    const shell = document.querySelector('main.shell');
+    shell.inert = false;
+    $('pdfFile').click();
+    syncWelcomeModal();
+  };
+  $('welcomeProjects').onclick = () => $('projectsButton').click();
+  $('projectList').addEventListener(
+    'click',
+    e => {
+      if (e.target.closest('[data-project-action="open"]')) $('welcomeScreen').classList.add('welcome-hidden');
+    },
+    true
+  );
+  try {
+    if (sessionStorage.getItem('rohrrunner.narrow.ok') === '1') $('narrowNotice').hidden = true;
+  } catch {}
+  $('dismissNarrowNotice').onclick = () => {
+    $('narrowNotice').hidden = true;
+    try {
+      sessionStorage.setItem('rohrrunner.narrow.ok', '1');
+    } catch {}
+  };
+  const welcome = $('welcomeScreen');
+  function syncWelcomeModal() {
+    const open = !welcome.classList.contains('welcome-hidden');
+    for (const el of [document.querySelector('.topbar'), document.querySelector('main.shell')]) if (el) el.inert = open;
+    if (open && !welcome.contains(document.activeElement) && !document.querySelector('dialog[open]'))
+      $('welcomeNew').focus();
+  }
+  new MutationObserver(syncWelcomeModal).observe(welcome, {attributes: true, attributeFilter: ['class']});
+  syncWelcomeModal();
+  document.addEventListener('close', () => setTimeout(syncWelcomeModal), true);
+  welcome.addEventListener('dragenter', e => {
+    if ([...e.dataTransfer.types].includes('Files')) {
+      e.preventDefault();
+      welcome.classList.add('is-file-over');
+    }
+  });
+  welcome.addEventListener('dragover', e => {
+    if ([...e.dataTransfer.types].includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      welcome.classList.add('is-file-over');
+    }
+  });
+  welcome.addEventListener('dragleave', e => {
+    if (!welcome.contains(e.relatedTarget)) welcome.classList.remove('is-file-over');
+  });
+  welcome.addEventListener('drop', async e => {
+    if (![...e.dataTransfer.types].includes('Files')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    welcome.classList.remove('is-file-over');
+    const file = [...e.dataTransfer.files].find(
+      item => item.type === 'application/pdf' || item.name.toLowerCase().endsWith('.pdf')
+    );
+    if (!file) {
+      toast('Bitte eine PDF-Datei ablegen.');
+      return;
+    }
+    try {
+      await importPdfFile(file);
+      welcome.classList.add('welcome-hidden');
+      fitSurface();
+    } catch (error) {
+      toast('PDF konnte nicht geöffnet werden: ' + error.message);
+    }
+  });
+  document.querySelectorAll('.inspector-tab').forEach((button, index, buttons) => {
+    button.onclick = () => setInspectorTab(button.dataset.panel);
+    button.onkeydown = e => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      const next =
+        e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? buttons.length - 1
+            : (index + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next].focus();
+      setInspectorTab(buttons[next].dataset.panel);
+    };
+  });
+  function cancelRiserJob() {
+    const dialog = $('riserDialog'),
+      request = pending.get(dialog._jobId);
+    if (request) {
+      pending.delete(dialog._jobId);
+      request.callback(null);
+    }
+    dialog._jobId = null;
+  }
+  for (const id of ['riserSize', 'riserLength'])
+    $(id).addEventListener(id === 'riserSize' ? 'change' : 'input', () => {
+      const dialog = $('riserDialog');
+      dialog._runId = (dialog._runId || 0) + 1;
+      cancelRiserJob();
+      clearInterval(dialog._statusTimer);
+      dialog._checked = null;
+      $('riserCheck').disabled = false;
+      $('riserApply').disabled = true;
+      $('riserCalcBadge').className = 'badge riser-calc-badge draft hidden';
+      const preview = $('riserPreview');
+      preview.className = 'riser-preview pending';
+      preview.textContent = 'Eingaben geändert – bitte erneut prüfen.';
+    });
+  $('riserCheck').addEventListener('click', () => checkRiserDialog());
+  $('riserApply').addEventListener('click', applyRiserDialog);
+  $('riserDialog').addEventListener('close', () => {
+    const dialog = $('riserDialog');
+    dialog._runId = (dialog._runId || 0) + 1;
+    cancelRiserJob();
+    clearInterval(dialog._statusTimer);
+    dialog._checked = null;
+  });
 
-  for(const button of document.querySelectorAll('[data-tool]'))button.onclick=()=>setTool(button.dataset.tool);
-  document.querySelectorAll('[data-setting]').forEach(el=>el.addEventListener('change',()=>{if(el.dataset.setting==='fluid'){const values=defaultsForFluid(el.value);for(const key of ['condensationC','superheatK','subcoolingK','liquidLimitK','designPressureBar'])document.querySelector(`[data-setting="${key}"]`).value=values[key]}if(el.dataset.setting==='secondaryPipeSeries'){const series=RohrKatalog.series.find(item=>item.id===el.value);if(series?.roughnessMicroM)document.querySelector('[data-setting="secondaryRoughnessMicroM"]').value=series.roughnessMicroM}if(['mode','fluid','secondaryFluid','secondaryPipeSeries'].includes(el.dataset.setting))syncCalculationMode();else if(['glycolConcentrationMassPercent','supplyTemperatureC','returnTemperatureC'].includes(el.dataset.setting))updateFreezeTemperature();invalidate();renderEdges()}));
-  document.querySelector('[data-setting="glycolConcentrationMassPercent"]').addEventListener('input',updateFreezeTemperature);$('freezeTemperatureDisplay').addEventListener('input',updateGlycolConcentrationFromFreeze);$('freezeTemperatureDisplay').addEventListener('change',invalidate);
-  $('projectName').addEventListener('input',scheduleSave);$('scaleInput').addEventListener('change',()=>{const value=Editor.parseDecimal($('scaleInput').value);if(value>0){project.calibration=value;updateScale();invalidate()}else{updateScale();toast('Maßstab muss größer als 0 sein.')}});$('fitView').onclick=()=>resetView();const applyPlanDim=on=>{stage.classList.toggle('plan-dimmed',on);$('dimPlan').setAttribute('aria-pressed',String(on));$('dimPlan').classList.toggle('active',on)};let planDimmed=false;try{planDimmed=localStorage.getItem('rohrrunner.planDim.v1')==='1'}catch{}applyPlanDim(planDimmed);$('dimPlan').onclick=()=>{planDimmed=!planDimmed;applyPlanDim(planDimmed);try{localStorage.setItem('rohrrunner.planDim.v1',planDimmed?'1':'0')}catch{}};$('zoomIn').onclick=()=>setZoom(zoomTarget*1.2,stage.getBoundingClientRect().left+stage.clientWidth/2,stage.getBoundingClientRect().top+stage.clientHeight/2);$('zoomOut').onclick=()=>setZoom(zoomTarget/1.2,stage.getBoundingClientRect().left+stage.clientWidth/2,stage.getBoundingClientRect().top+stage.clientHeight/2);$('zoomLabel').onclick=()=>resetView();$('resetSettings').onclick=()=>{const mode=document.querySelector('[data-setting="mode"]').value;for(const [k,v] of Object.entries({...defaultsForFluid(document.querySelector('[data-setting="fluid"]').value),mode})){const el=document.querySelector(`[data-setting="${k}"]`);if(el)el.value=v}const series=RohrKatalog.series.find(item=>item.id===document.querySelector('[data-setting="secondaryPipeSeries"]').value);if(series?.roughnessMicroM)document.querySelector('[data-setting="secondaryRoughnessMicroM"]').value=series.roughnessMicroM;syncCalculationMode();renderEdges();invalidate()};
-  function resetView(){cancelAnimationFrame(zoomFrame);zoomFrame=0;zoom=zoomTarget=1;pan=panTarget={x:0,y:0};applyView();drawNetwork();if(pdf)renderPdfSharp()}
-  function setZoom(value,clientX,clientY){const next=Math.max(.25,Math.min(8,value)),rect=stage.getBoundingClientRect(),cx=rect.width/2,cy=rect.height/2,sx=clientX===undefined?cx:clientX-rect.left,sy=clientY===undefined?cy:clientY-rect.top,wx=(sx-cx-panTarget.x)/zoomTarget,wy=(sy-cy-panTarget.y)/zoomTarget;zoomTarget=next;panTarget={x:sx-cx-wx*next,y:sy-cy-wy*next};if(!zoomFrame){zoomTime=0;zoomFrame=requestAnimationFrame(animateZoom)}}
-  function animateZoom(time){if(!zoomTime)zoomTime=time;const delta=Math.min(50,time-zoomTime);zoomTime=time;const blend=1-Math.exp(-delta/55);zoom+=(zoomTarget-zoom)*blend;pan.x+=(panTarget.x-pan.x)*blend;pan.y+=(panTarget.y-pan.y)*blend;if(Math.abs(zoomTarget-zoom)<.001&&Math.abs(panTarget.x-pan.x)<.1&&Math.abs(panTarget.y-pan.y)<.1){zoom=zoomTarget;pan={...panTarget};zoomFrame=0;applyView();drawNetwork();if(pdf)renderPdfSharp();return}applyView();updateLabelPositions();zoomFrame=requestAnimationFrame(animateZoom)}
-  function centerOnSelection(){const node=selection?.kind==='node'?project.nodes.find(item=>item.id===selection.id):null,edge=selection?.kind==='edge'?project.edges.find(item=>item.id===selection.id):null,points=edge?.points||[],position=node||points.length?node||{x:points.reduce((sum,p)=>sum+p.x,0)/points.length,y:points.reduce((sum,p)=>sum+p.y,0)/points.length}:null;if(!position)return;const dims=renderViewport||{width:1200,height:800};pan=panTarget={x:(dims.width/2-position.x)*baseScale*zoom,y:(dims.height/2-position.y)*baseScale*zoom};applyView()}
-  function applyView(){const dims=renderViewport||{width:1200,height:800},w=dims.width*baseScale,h=dims.height*baseScale;canvas.style.width=`${w}px`;canvas.style.height=`${h}px`;canvas.style.left='50%';canvas.style.top='50%';canvas.style.transform=`translate(-50%,-50%) translate(${pan.x}px,${pan.y}px) scale(${zoom})`;canvas.style.transformOrigin='center center';net.style.width=`${w*zoom}px`;net.style.height=`${h*zoom}px`;net.style.left=`calc(50% + ${pan.x}px)`;net.style.top=`calc(50% + ${pan.y}px)`;net.style.transform='translate(-50%,-50%)';net.style.transformOrigin='center center';updateNetworkAppearance();$('zoomLabel').textContent=`${Math.round(zoom*100)}%`}
-  function fitSurface(){const dims=renderViewport||{width:1200,height:800};baseScale=Math.min(stage.clientWidth/dims.width,stage.clientHeight/dims.height);applyView();drawNetwork();if(pdf)renderPdfSharp()}
-  stage.addEventListener('wheel',e=>{e.preventDefault();const unit=e.deltaMode===1?16:e.deltaMode===2?stage.clientHeight:1;setZoom(zoomTarget*Math.exp(-e.deltaY*unit*.0015),e.clientX,e.clientY)},{passive:false});
-  stage.addEventListener('pointerdown',e=>{const background=e.target===stage||e.target===net||e.target===canvas;if(e.button===1||spaceDown||(e.button===0&&tool==='select'&&background)){cancelAnimationFrame(zoomFrame);zoomFrame=0;zoom=zoomTarget;pan={...panTarget};dragPan={x:e.clientX-pan.x,y:e.clientY-pan.y,startX:e.clientX,startY:e.clientY};panTarget={...pan};panMoved=false;stage.setPointerCapture?.(e.pointerId);e.preventDefault()}});stage.addEventListener('pointermove',e=>{if(moveNetworkDrag(e))return;if(dragPan){if(Math.hypot(e.clientX-dragPan.startX,e.clientY-dragPan.startY)>3)panMoved=true;if(panMoved){pan={x:e.clientX-dragPan.x,y:e.clientY-dragPan.y};panTarget={...pan};applyView()}return}if(calibrationPending&&calibrationPoints.length===1){calibrationHover=svgPoint(e);drawNetwork();return}if(tool==='pipe'&&pipeStart){const pointer=svgPoint(e),target=project.nodes.find(n=>n.id===e.target.closest?.('[data-node]')?.dataset.node)||project.nodes.find(n=>near(n,pointer,2)),hit=target?null:edgeAt(pointer);pipeHover=target||hit?.point||pointer;$('selectionInfo').textContent=target?'Anschluss: '+(target.name||target.id):hit?'Klick verbindet mit dieser Leitung':'Freies Leitungsende · Kreuzungen ohne Verbindung';const cursor=net.querySelector('[data-pipe-cursor]'),preview=Editor.finishOrthogonal(pipePoints,pipeHover,pipeAxis);if(cursor)cursor.setAttribute('points',preview.map(ptScreen).join(' '))}});stage.addEventListener('pointerleave',()=>{pipeHover=null;if(calibrationHover){calibrationHover=null;drawNetwork()}const cursor=net.querySelector('[data-pipe-cursor]');if(cursor)cursor.setAttribute('points',pipePoints.map(ptScreen).join(' '))});stage.addEventListener('pointerup',e=>{if(networkDrag&&networkDrag.pointerId!==e.pointerId)return;if(finishNetworkDrag())return;const wasPanning=Boolean(dragPan)&&panMoved;dragPan=null;panMoved=false;if(wasPanning){ignoreCanvasClick=true;setTimeout(()=>ignoreCanvasClick=false,0)}});stage.addEventListener('pointercancel',()=>{if(!finishNetworkDrag(true))dragPan=null;panMoved=false});stage.addEventListener('lostpointercapture',()=>{finishNetworkDrag(true);dragPan=null;panMoved=false});window.addEventListener('blur',()=>{finishNetworkDrag(true);dragPan=null;panMoved=false});
-  window.addEventListener('keydown',e=>{if(e.code==='Space'&&e.target!==stage&&!e.target.closest?.('button,input,select,textarea,dialog,[role="button"],[contenteditable]')){spaceDown=true;stage.classList.add('panning');e.preventDefault()}});window.addEventListener('keyup',e=>{if(e.code==='Space'){spaceDown=false;stage.classList.remove('panning')}});window.addEventListener('blur',()=>{spaceDown=false;stage.classList.remove('panning')});
-  async function importPdfFile(file){if(file.size>MAX_PDF_BYTES)throw new Error('PDF ist zu groß (maximal 25 MiB).');await loadPdfBytes(await file.arrayBuffer(),file.name);const baseName=file.name.replace(/\.pdf$/i,'').trim();if(baseName){project.name=baseName;$('projectName').value=baseName}invalidate()}
-  stage.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('dropHint').classList.remove('hidden')}});stage.addEventListener('dragleave',e=>{if(!stage.contains(e.relatedTarget))$('dropHint').classList.add('hidden')});stage.addEventListener('drop',async e=>{e.preventDefault();$('dropHint').classList.add('hidden');const file=[...e.dataTransfer.files].find(f=>f.type==='application/pdf'||f.name.toLowerCase().endsWith('.pdf'));if(!file)return toast('Bitte eine PDF-Datei ablegen.');try{await importPdfFile(file)}catch(error){toast('PDF konnte nicht geöffnet werden: '+error.message)}});
-  let pdfPage=null,pdfRenderVersion=0;async function renderPdfSharp(){if(!pdfPage)return;const version=++pdfRenderVersion,previous=pdfRenderTask;previous?.cancel();if(previous)try{await previous.promise}catch{}if(version!==pdfRenderVersion)return;const scale=Math.max(.75,baseScale*(window.devicePixelRatio||1)*zoom),requested=pdfPage.getViewport({scale}),limit=Math.min(1,8192/requested.width,8192/requested.height,Math.sqrt(24e6/(requested.width*requested.height))),viewport=pdfPage.getViewport({scale:scale*limit}),buffer=document.createElement('canvas');buffer.width=Math.ceil(viewport.width);buffer.height=Math.ceil(viewport.height);const bufferContext=buffer.getContext('2d',{alpha:false});bufferContext.fillStyle='#fff';bufferContext.fillRect(0,0,buffer.width,buffer.height);const task=pdfPage.render({canvasContext:bufferContext,viewport});pdfRenderTask=task;try{await task.promise;if(version!==pdfRenderVersion)return;canvas.width=buffer.width;canvas.height=buffer.height;ctx.drawImage(buffer,0,0)}catch(error){if(error?.name!=='RenderingCancelledException')console.error(error)}finally{if(pdfRenderTask===task)pdfRenderTask=null}}
-  async function preparePdfDocument(bytes){
-    if(bytes.byteLength>MAX_PDF_BYTES)throw new Error('PDF ist zu groß (maximal 25 MiB).');
-    if(!window.pdfjsLib)throw new Error('PDF.js konnte nicht geladen werden.');
-    const nextBytes=bytes.slice(0),nextPdf=await pdfjsLib.getDocument({data:new Uint8Array(nextBytes.slice(0)),isEvalSupported:false,enableScripting:false}).promise;
-    try{const page=await nextPdf.getPage(1),viewport=page.getViewport({scale:1});if(!Number.isFinite(viewport.width)||!Number.isFinite(viewport.height)||viewport.width<=0||viewport.height<=0||viewport.width>10000||viewport.height>10000)throw new Error('PDF-Seite überschreitet die zulässigen Abmessungen.');return {bytes:nextBytes instanceof ArrayBuffer?nextBytes:nextBytes.buffer,pdf:nextPdf,page,viewport}}
-    catch(error){await nextPdf.destroy();throw error}
-  }
-  async function loadPdfBytes(bytes,name='Grundriss.pdf'){const prepared=await preparePdfDocument(bytes);pdfRenderTask?.cancel();const previous=pdf;pdfBytes=prepared.bytes;pdfName=name;pdf=prepared.pdf;pdfPage=prepared.page;renderViewport=prepared.viewport;Promise.resolve(previous?.destroy?.()).catch(()=>{});cancelAnimationFrame(zoomFrame);zoomFrame=0;zoom=zoomTarget=1;pan=panTarget={x:0,y:0};$('emptyState').classList.add('hidden');$('pageLabel').textContent=`${name} · Seite 1`;drawNetwork();fitSurface()}
-  $('openPdf').onclick=()=>$('pdfFile').click();$('pdfFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{await importPdfFile(file);if(!$('welcomeScreen').classList.contains('welcome-hidden')){$('welcomeScreen').classList.add('welcome-hidden');fitSurface()}}catch(error){toast('PDF konnte nicht geöffnet werden: '+error.message)}e.target.value=''};new ResizeObserver(fitSurface).observe(stage);
-  async function planPdfBytes(withPdf=true){
-    if(!window.PDFLib)throw new Error('PDF-Erstellung ist nicht verfügbar.');
-    const {PDFDocument,rgb,StandardFonts}=PDFLib,vw=renderViewport?.width||1200,vh=renderViewport?.height||800;
-    const rotation=((pdfPage?.rotate||0)%360+360)%360,hasBackground=Boolean(withPdf&&pdfBytes&&pdfPage);
-    // Ausschnitt: Begrenzungsrahmen des Netzes mit Rand, sonst ganze Zeichenfläche
-    const points=[...project.nodes.map(node=>({x:node.x,y:node.y})),...project.edges.flatMap(edge=>edgePoints(edge))].filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y));
-    let box=points.length?{x0:Math.min(...points.map(p=>p.x)),y0:Math.min(...points.map(p=>p.y)),x1:Math.max(...points.map(p=>p.x)),y1:Math.max(...points.map(p=>p.y))}:{x0:0,y0:0,x1:vw,y1:vh};
-    const span=Math.max(box.x1-box.x0,box.y1-box.y0,1),pad=Math.max(span*.1,Math.min(vw,vh)*.03);
-    box={x0:box.x0-pad,y0:box.y0-pad,x1:box.x1+pad,y1:box.y1+pad};
-    if(hasBackground)box={x0:Math.max(0,box.x0),y0:Math.max(0,box.y0),x1:Math.min(vw,box.x1),y1:Math.min(vh,box.y1)};
-    const bw=Math.max(1,box.x1-box.x0),bh=Math.max(1,box.y1-box.y0),landscape=bw>=bh,pageW=landscape?1190.55:841.89,pageH=landscape?841.89:1190.55;
-    const margin=28,footer=62,area={x:margin,y:margin+footer,w:pageW-2*margin,h:pageH-2*margin-footer},s=Math.min(area.w/bw,area.h/bh);
-    const ox=area.x+(area.w-bw*s)/2,oy=area.y+(area.h-bh*s)/2,conv=p=>({x:ox+(p.x-box.x0)*s,y:oy+(box.y1-p.y)*s});
-    const doc=await PDFDocument.create(),page=doc.addPage([pageW,pageH]),font=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);
-    doc.setTitle(`${project.name||'Rohrnetz'} · Rohrnetz`);doc.setCreator('RohrRunner');doc.setProducer('RohrRunner');
-    // Helvetica kennt nur WinAnsi: Pfeile und Sonderzeichen ersetzen
-    const safeCache=new Map(),safe=text=>String(text??'').replace(/[↔]/g,'–').replace(/[→]/g,'->').replace(/[↑]/g,'^').replace(/Δ/g,'d').replace(/≈/g,'~').split('').map(ch=>{if(!safeCache.has(ch)){let ok=true;try{font.widthOfTextAtSize(ch,1)}catch{ok=false}safeCache.set(ch,ok)}return safeCache.get(ch)?ch:'?'}).join('');
-    const ink=rgb(.10,.19,.22),muted=rgb(.36,.44,.47),pipe=rgb(.02,.55,.42),white=rgb(1,1,1);
-    const label=(text,x,y,size,{anchor='middle',face=font,color=ink}={})=>{const t=safe(text),w=face.widthOfTextAtSize(t,size),left=anchor==='start'?x:anchor==='end'?x-w:x-w/2;page.drawRectangle({x:left-1.5,y:y-size*.32,width:w+3,height:size*1.08,color:white,opacity:hasBackground?.85:.9});page.drawText(t,{x:left,y:y-size*.32+size*.2,size,font:face,color})};
-    if(hasBackground){
-      const source=await PDFDocument.load(await projectPdfBytes()),sourcePage=source.getPage(0);
-      if(rotation===0){const view=pdfPage.view||[0,0,vw,vh],embedded=await doc.embedPage(sourcePage,{left:view[0]+box.x0,right:view[0]+box.x1,bottom:view[3]-box.y1,top:view[3]-box.y0});page.drawPage(embedded,{x:ox,y:oy,width:bw*s,height:bh*s})}
-      else page.drawText(safe('Hinweis: Gedrehte PDF-Seiten werden ohne Grundriss ausgegeben.'),{x:margin,y:pageH-margin+6,size:7,font,color:muted});
-      if(rotation===0)page.drawRectangle({x:ox,y:oy,width:bw*s,height:bh*s,color:white,opacity:.58})
+  for (const button of document.querySelectorAll('[data-tool]')) button.onclick = () => setTool(button.dataset.tool);
+  document.querySelectorAll('[data-setting]').forEach(el =>
+    el.addEventListener('change', () => {
+      if (el.dataset.setting === 'fluid') {
+        const values = defaultsForFluid(el.value);
+        for (const key of ['condensationC', 'superheatK', 'subcoolingK', 'liquidLimitK', 'designPressureBar'])
+          document.querySelector(`[data-setting="${key}"]`).value = values[key];
+      }
+      if (el.dataset.setting === 'secondaryPipeSeries') {
+        const series = RohrKatalog.series.find(item => item.id === el.value);
+        if (series?.roughnessMicroM)
+          document.querySelector('[data-setting="secondaryRoughnessMicroM"]').value = series.roughnessMicroM;
+      }
+      if (['mode', 'fluid', 'secondaryFluid', 'secondaryPipeSeries'].includes(el.dataset.setting))
+        syncCalculationMode();
+      else if (
+        ['glycolConcentrationMassPercent', 'supplyTemperatureC', 'returnTemperatureC'].includes(el.dataset.setting)
+      )
+        updateFreezeTemperature();
+      invalidate();
+      renderEdges();
+    })
+  );
+  document
+    .querySelector('[data-setting="glycolConcentrationMassPercent"]')
+    .addEventListener('input', updateFreezeTemperature);
+  $('freezeTemperatureDisplay').addEventListener('input', updateGlycolConcentrationFromFreeze);
+  $('freezeTemperatureDisplay').addEventListener('change', invalidate);
+  $('projectName').addEventListener('input', scheduleSave);
+  $('scaleInput').addEventListener('change', () => {
+    const value = Editor.parseDecimal($('scaleInput').value);
+    if (value > 0) {
+      project.calibration = value;
+      updateScale();
+      invalidate();
+    } else {
+      updateScale();
+      toast('Maßstab muss größer als 0 sein.');
     }
-    page.drawRectangle({x:ox,y:oy,width:bw*s,height:bh*s,borderColor:rgb(.78,.83,.85),borderWidth:.6});
-    for(const edge of project.edges){const pts=edgePoints(edge).map(conv);for(let i=1;i<pts.length;i++){if(hasBackground)page.drawLine({start:pts[i-1],end:pts[i],thickness:4.6,color:rgb(.05,.10,.13),opacity:.85});page.drawLine({start:pts[i-1],end:pts[i],thickness:2.4,color:hasBackground?rgb(.26,.80,.69):pipe})}}
-    // Beschriftungen mit dem Layout der Oberfläche, gerechnet im Maßstab des Blatts
-    const savedScale=baseScale,savedZoom=zoom;let layout;try{baseScale=s;zoom=1;layout=layoutNetworkLabels()}finally{baseScale=savedScale;zoom=savedZoom}
-    for(const item of layout.annotations)if(item.text){const p=conv(item);label(item.text,p.x,p.y,(item.key==='dimension'?7:7.5)+(hasBackground?1:0),{color:item.key==='dimension'?pipe:ink})}
-    for(const node of project.nodes){const p=conv(node),radius=node.type==='start'?5:node.type==='junction'?2.6:3.8,color=node.type==='endpoint'?rgb(.13,.58,.72):node.type==='junction'?rgb(.78,.55,.18):pipe;page.drawCircle({x:p.x,y:p.y,size:radius+1.2,color:white});page.drawCircle({x:p.x,y:p.y,size:radius,color});const offset=layout.nodeLabels.get(node.id);if(offset){const q=conv({x:node.x+offset.dx*offset.distance,y:node.y+offset.dy*offset.distance});label(node.name||'',q.x,q.y,hasBackground?9:8,{anchor:offset.anchor==='end'?'end':'start',face:node.type==='junction'?font:bold})}}
-    // Schriftfeld
-    const result=!project.resultStale&&!dirty?project.lastResult:null,secondary=result?.mode==='secondary'||project.settings?.mode==='secondary',now=new Date(),pad2=n=>String(n).padStart(2,'0'),stamp=`${pad2(now.getDate())}.${pad2(now.getMonth()+1)}.${now.getFullYear()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-    const version=document.querySelector('.welcome-version')?.textContent.replace(/^\s*Version\s*/i,'').trim()||'',top=margin+footer-12;
-    page.drawLine({start:{x:margin,y:top+4},end:{x:pageW-margin,y:top+4},thickness:.6,color:rgb(.78,.83,.85)});
-    page.drawText(safe(project.name||'Rohrnetz'),{x:margin,y:top-12,size:12,font:bold,color:ink});
-    const medium=secondary?`Kälteträgerkreis · ${result?.fluid||''}`:`Kältemittel ${result?.fluid||project.settings?.fluid||''}`,load=result?` · Gesamtleistung ${format(result.totalCoolingKW,1)} kW`:'';
-    page.drawText(safe(`Rohrnetz${hasBackground?' mit Grundriss':''} · ${medium}${load}`),{x:margin,y:top-26,size:8.5,font,color:ink});
-    page.drawText(safe(result?(result.valid?'Berechnung: Grenzen eingehalten':'Berechnung: Hinweise prüfen'):'Ohne aktuelle Berechnung – Rohrgrößen nicht ausgewiesen'),{x:margin,y:top-38,size:8,font,color:muted});
-    const legendX=pageW/2-90;[['Start',pipe,5],['Kühlstelle',rgb(.13,.58,.72),3.8],['T-Stück',rgb(.78,.55,.18),2.6]].forEach(([name,color,size],i)=>{const y=top-12-i*11;page.drawCircle({x:legendX,y:y+3,size,color});page.drawText(name,{x:legendX+9,y,size:8,font,color:ink})});page.drawLine({start:{x:legendX+70,y:top-9},end:{x:legendX+92,y:top-9},thickness:2.4,color:pipe});page.drawText(safe('Leitung · Beschriftung SL / FL'),{x:legendX+97,y:top-12,size:8,font,color:ink});page.drawText(safe('Länge in m · Rohrmaße in mm'),{x:legendX+97,y:top-23,size:8,font,color:muted});
-    const paperPerUnitMm=s*25.4/72,ratio=project.calibration>0?project.calibration*1000/paperPerUnitMm:null,ratioText=ratio?`Maßstab ca. 1:${ratio>=1000?Math.round(ratio/10)*10:Math.round(ratio)} (A3)`:'Maßstab: nicht kalibriert';
-    [[`Stand ${stamp}`,font,ink],[ratioText,font,ink],[`RohrRunner ${version}`.trim(),font,muted],['Technische Vorbemessung – keine Ausführungsfreigabe',font,muted]].forEach(([text,face,color],i)=>{const t=safe(text);page.drawText(t,{x:pageW-margin-face.widthOfTextAtSize(t,8),y:top-12-i*11,size:8,font:face,color})});
-    return await doc.save()
+  });
+  $('fitView').onclick = () => resetView();
+  const applyPlanDim = on => {
+    stage.classList.toggle('plan-dimmed', on);
+    $('dimPlan').setAttribute('aria-pressed', String(on));
+    $('dimPlan').classList.toggle('active', on);
+  };
+  let planDimmed = false;
+  try {
+    planDimmed = localStorage.getItem('rohrrunner.planDim.v1') === '1';
+  } catch {}
+  applyPlanDim(planDimmed);
+  $('dimPlan').onclick = () => {
+    planDimmed = !planDimmed;
+    applyPlanDim(planDimmed);
+    try {
+      localStorage.setItem('rohrrunner.planDim.v1', planDimmed ? '1' : '0');
+    } catch {}
+  };
+  $('zoomIn').onclick = () =>
+    setZoom(
+      zoomTarget * 1.2,
+      stage.getBoundingClientRect().left + stage.clientWidth / 2,
+      stage.getBoundingClientRect().top + stage.clientHeight / 2
+    );
+  $('zoomOut').onclick = () =>
+    setZoom(
+      zoomTarget / 1.2,
+      stage.getBoundingClientRect().left + stage.clientWidth / 2,
+      stage.getBoundingClientRect().top + stage.clientHeight / 2
+    );
+  $('zoomLabel').onclick = () => resetView();
+  $('resetSettings').onclick = () => {
+    const mode = document.querySelector('[data-setting="mode"]').value;
+    for (const [k, v] of Object.entries({
+      ...defaultsForFluid(document.querySelector('[data-setting="fluid"]').value),
+      mode
+    })) {
+      const el = document.querySelector(`[data-setting="${k}"]`);
+      if (el) el.value = v;
+    }
+    const series = RohrKatalog.series.find(
+      item => item.id === document.querySelector('[data-setting="secondaryPipeSeries"]').value
+    );
+    if (series?.roughnessMicroM)
+      document.querySelector('[data-setting="secondaryRoughnessMicroM"]').value = series.roughnessMicroM;
+    syncCalculationMode();
+    renderEdges();
+    invalidate();
+  };
+  function resetView() {
+    cancelAnimationFrame(zoomFrame);
+    zoomFrame = 0;
+    zoom = zoomTarget = 1;
+    pan = panTarget = {x: 0, y: 0};
+    applyView();
+    drawNetwork();
+    if (pdf) renderPdfSharp();
   }
-  $('exportPlanPdf').onclick=async()=>{try{await download(await planPdfBytes(),`${safeName(project.name)}-rohrnetz${pdfBytes?'-mit-grundriss':''}.pdf`,'application/pdf')}catch(error){toast(error.message||'Plan-PDF konnte nicht erstellt werden.')}};
-  $('calibrate').onclick=()=>{if($('calDialog').open)$('calDialog').close('cancel');$('calDialog').returnValue='';calibrationPending=true;calibrationPoints=[];$('calPrompt').textContent='Zwei Punkte mit bekannter Entfernung auf dem Plan anklicken.';$('calError').textContent='';setTool('calibrate')};$('calForm').addEventListener('submit',e=>{e.preventDefault();if(calibrationPoints.length!==2)return;const dist=Math.hypot(calibrationPoints[1].x-calibrationPoints[0].x,calibrationPoints[1].y-calibrationPoints[0].y),meters=Editor.parseDecimal($('knownDistance').value);if(!(meters>0)){ $('calError').textContent='Bitte eine positive Länge eingeben, z. B. 5,00.';$('knownDistance').focus();return}remember();project.calibration=meters/dist;delete project.calibrationGuide;updateScale();invalidate();calibrationPoints=[];$('calDialog').close('saved');setTool('select')});$('calDialog').addEventListener('close',()=>{calibrationPending=false;calibrationPoints=[];drawNetwork();if(tool==='calibrate')setTool('select')});$('nodeDialog').addEventListener('close',()=>{if($('nodeDialog').returnValue!=='saved'&&['start','endpoint','junction'].includes(tool))setTool('select')});
-  window.addEventListener('keydown',e=>{if(e.target.closest?.('button,input,select,textarea,dialog,[contenteditable]'))return;if(e.key==='Delete'||e.key==='Backspace')onDelete();if(e.ctrlKey&&e.key.toLowerCase()==='d'){e.preventDefault();duplicateSelection();return}if(e.ctrlKey&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}if(e.key.toLowerCase()==='s')setTool('select');if(e.key.toLowerCase()==='l')setTool('pipe');if(e.key==='+')setZoom(zoom*1.15);if(e.key==='Escape'){calibrationPending=false;calibrationPoints=[];setTool('select')}});
-  for(const id of ['projectName','pageLabel'])$(id).addEventListener('mouseenter',event=>{event.currentTarget.title=event.currentTarget.value??event.currentTarget.textContent});
-  startEmpty();updateScale();setTool('select',false);renderAll();fitSurface();updateHistoryButtons();restoreProjects();RohrStoffdaten.load().then(updateFreezeTemperature).catch(()=>{});
+  function setZoom(value, clientX, clientY) {
+    const next = Math.max(0.25, Math.min(8, value)),
+      rect = stage.getBoundingClientRect(),
+      cx = rect.width / 2,
+      cy = rect.height / 2,
+      sx = clientX === undefined ? cx : clientX - rect.left,
+      sy = clientY === undefined ? cy : clientY - rect.top,
+      wx = (sx - cx - panTarget.x) / zoomTarget,
+      wy = (sy - cy - panTarget.y) / zoomTarget;
+    zoomTarget = next;
+    panTarget = {x: sx - cx - wx * next, y: sy - cy - wy * next};
+    if (!zoomFrame) {
+      zoomTime = 0;
+      zoomFrame = requestAnimationFrame(animateZoom);
+    }
+  }
+  function animateZoom(time) {
+    if (!zoomTime) zoomTime = time;
+    const delta = Math.min(50, time - zoomTime);
+    zoomTime = time;
+    const blend = 1 - Math.exp(-delta / 55);
+    zoom += (zoomTarget - zoom) * blend;
+    pan.x += (panTarget.x - pan.x) * blend;
+    pan.y += (panTarget.y - pan.y) * blend;
+    if (
+      Math.abs(zoomTarget - zoom) < 0.001 &&
+      Math.abs(panTarget.x - pan.x) < 0.1 &&
+      Math.abs(panTarget.y - pan.y) < 0.1
+    ) {
+      zoom = zoomTarget;
+      pan = {...panTarget};
+      zoomFrame = 0;
+      applyView();
+      drawNetwork();
+      if (pdf) renderPdfSharp();
+      return;
+    }
+    applyView();
+    updateLabelPositions();
+    zoomFrame = requestAnimationFrame(animateZoom);
+  }
+  function centerOnSelection() {
+    const node = selection?.kind === 'node' ? project.nodes.find(item => item.id === selection.id) : null,
+      edge = selection?.kind === 'edge' ? project.edges.find(item => item.id === selection.id) : null,
+      points = edge?.points || [],
+      position =
+        node || points.length
+          ? node || {
+              x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
+              y: points.reduce((sum, p) => sum + p.y, 0) / points.length
+            }
+          : null;
+    if (!position) return;
+    const dims = renderViewport || {width: 1200, height: 800};
+    pan = panTarget = {
+      x: (dims.width / 2 - position.x) * baseScale * zoom,
+      y: (dims.height / 2 - position.y) * baseScale * zoom
+    };
+    applyView();
+  }
+  function applyView() {
+    const dims = renderViewport || {width: 1200, height: 800},
+      w = dims.width * baseScale,
+      h = dims.height * baseScale;
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    canvas.style.left = '50%';
+    canvas.style.top = '50%';
+    canvas.style.transform = `translate(-50%,-50%) translate(${pan.x}px,${pan.y}px) scale(${zoom})`;
+    canvas.style.transformOrigin = 'center center';
+    net.style.width = `${w * zoom}px`;
+    net.style.height = `${h * zoom}px`;
+    net.style.left = `calc(50% + ${pan.x}px)`;
+    net.style.top = `calc(50% + ${pan.y}px)`;
+    net.style.transform = 'translate(-50%,-50%)';
+    net.style.transformOrigin = 'center center';
+    updateNetworkAppearance();
+    $('zoomLabel').textContent = `${Math.round(zoom * 100)}%`;
+  }
+  function fitSurface() {
+    const dims = renderViewport || {width: 1200, height: 800};
+    baseScale = Math.min(stage.clientWidth / dims.width, stage.clientHeight / dims.height);
+    applyView();
+    drawNetwork();
+    if (pdf) renderPdfSharp();
+  }
+  stage.addEventListener(
+    'wheel',
+    e => {
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? stage.clientHeight : 1;
+      setZoom(zoomTarget * Math.exp(-e.deltaY * unit * 0.0015), e.clientX, e.clientY);
+    },
+    {passive: false}
+  );
+  stage.addEventListener('pointerdown', e => {
+    const background = e.target === stage || e.target === net || e.target === canvas;
+    if (e.button === 1 || spaceDown || (e.button === 0 && tool === 'select' && background)) {
+      cancelAnimationFrame(zoomFrame);
+      zoomFrame = 0;
+      zoom = zoomTarget;
+      pan = {...panTarget};
+      dragPan = {x: e.clientX - pan.x, y: e.clientY - pan.y, startX: e.clientX, startY: e.clientY};
+      panTarget = {...pan};
+      panMoved = false;
+      stage.setPointerCapture?.(e.pointerId);
+      e.preventDefault();
+    }
+  });
+  stage.addEventListener('pointermove', e => {
+    if (moveNetworkDrag(e)) return;
+    if (dragPan) {
+      if (Math.hypot(e.clientX - dragPan.startX, e.clientY - dragPan.startY) > 3) panMoved = true;
+      if (panMoved) {
+        pan = {x: e.clientX - dragPan.x, y: e.clientY - dragPan.y};
+        panTarget = {...pan};
+        applyView();
+      }
+      return;
+    }
+    if (calibrationPending && calibrationPoints.length === 1) {
+      calibrationHover = svgPoint(e);
+      drawNetwork();
+      return;
+    }
+    if (tool === 'pipe' && pipeStart) {
+      const pointer = svgPoint(e),
+        target =
+          project.nodes.find(n => n.id === e.target.closest?.('[data-node]')?.dataset.node) ||
+          project.nodes.find(n => near(n, pointer, 2)),
+        hit = target ? null : edgeAt(pointer);
+      pipeHover = target || hit?.point || pointer;
+      $('selectionInfo').textContent = target
+        ? 'Anschluss: ' + (target.name || target.id)
+        : hit
+          ? 'Klick verbindet mit dieser Leitung'
+          : 'Freies Leitungsende · Kreuzungen ohne Verbindung';
+      const cursor = net.querySelector('[data-pipe-cursor]'),
+        preview = Editor.finishOrthogonal(pipePoints, pipeHover, pipeAxis);
+      if (cursor) cursor.setAttribute('points', preview.map(ptScreen).join(' '));
+    }
+  });
+  stage.addEventListener('pointerleave', () => {
+    pipeHover = null;
+    if (calibrationHover) {
+      calibrationHover = null;
+      drawNetwork();
+    }
+    const cursor = net.querySelector('[data-pipe-cursor]');
+    if (cursor) cursor.setAttribute('points', pipePoints.map(ptScreen).join(' '));
+  });
+  stage.addEventListener('pointerup', e => {
+    if (networkDrag && networkDrag.pointerId !== e.pointerId) return;
+    if (finishNetworkDrag()) return;
+    const wasPanning = Boolean(dragPan) && panMoved;
+    dragPan = null;
+    panMoved = false;
+    if (wasPanning) {
+      ignoreCanvasClick = true;
+      setTimeout(() => (ignoreCanvasClick = false), 0);
+    }
+  });
+  stage.addEventListener('pointercancel', () => {
+    if (!finishNetworkDrag(true)) dragPan = null;
+    panMoved = false;
+  });
+  stage.addEventListener('lostpointercapture', () => {
+    finishNetworkDrag(true);
+    dragPan = null;
+    panMoved = false;
+  });
+  window.addEventListener('blur', () => {
+    finishNetworkDrag(true);
+    dragPan = null;
+    panMoved = false;
+  });
+  window.addEventListener('keydown', e => {
+    if (
+      e.code === 'Space' &&
+      e.target !== stage &&
+      !e.target.closest?.('button,input,select,textarea,dialog,[role="button"],[contenteditable]')
+    ) {
+      spaceDown = true;
+      stage.classList.add('panning');
+      e.preventDefault();
+    }
+  });
+  window.addEventListener('keyup', e => {
+    if (e.code === 'Space') {
+      spaceDown = false;
+      stage.classList.remove('panning');
+    }
+  });
+  window.addEventListener('blur', () => {
+    spaceDown = false;
+    stage.classList.remove('panning');
+  });
+  async function importPdfFile(file) {
+    if (file.size > MAX_PDF_BYTES) throw new Error('PDF ist zu groß (maximal 25 MiB).');
+    await loadPdfBytes(await file.arrayBuffer(), file.name);
+    const baseName = file.name.replace(/\.pdf$/i, '').trim();
+    if (baseName) {
+      project.name = baseName;
+      $('projectName').value = baseName;
+    }
+    invalidate();
+  }
+  stage.addEventListener('dragover', e => {
+    if ([...e.dataTransfer.types].includes('Files')) {
+      e.preventDefault();
+      $('dropHint').classList.remove('hidden');
+    }
+  });
+  stage.addEventListener('dragleave', e => {
+    if (!stage.contains(e.relatedTarget)) $('dropHint').classList.add('hidden');
+  });
+  stage.addEventListener('drop', async e => {
+    e.preventDefault();
+    $('dropHint').classList.add('hidden');
+    const file = [...e.dataTransfer.files].find(
+      f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+    );
+    if (!file) return toast('Bitte eine PDF-Datei ablegen.');
+    try {
+      await importPdfFile(file);
+    } catch (error) {
+      toast('PDF konnte nicht geöffnet werden: ' + error.message);
+    }
+  });
+  let pdfPage = null,
+    pdfRenderVersion = 0;
+  async function renderPdfSharp() {
+    if (!pdfPage) return;
+    const version = ++pdfRenderVersion,
+      previous = pdfRenderTask;
+    previous?.cancel();
+    if (previous)
+      try {
+        await previous.promise;
+      } catch {}
+    if (version !== pdfRenderVersion) return;
+    const scale = Math.max(0.75, baseScale * (window.devicePixelRatio || 1) * zoom),
+      requested = pdfPage.getViewport({scale}),
+      limit = Math.min(
+        1,
+        8192 / requested.width,
+        8192 / requested.height,
+        Math.sqrt(24e6 / (requested.width * requested.height))
+      ),
+      viewport = pdfPage.getViewport({scale: scale * limit}),
+      buffer = document.createElement('canvas');
+    buffer.width = Math.ceil(viewport.width);
+    buffer.height = Math.ceil(viewport.height);
+    const bufferContext = buffer.getContext('2d', {alpha: false});
+    bufferContext.fillStyle = '#fff';
+    bufferContext.fillRect(0, 0, buffer.width, buffer.height);
+    const task = pdfPage.render({canvasContext: bufferContext, viewport});
+    pdfRenderTask = task;
+    try {
+      await task.promise;
+      if (version !== pdfRenderVersion) return;
+      canvas.width = buffer.width;
+      canvas.height = buffer.height;
+      ctx.drawImage(buffer, 0, 0);
+    } catch (error) {
+      if (error?.name !== 'RenderingCancelledException') console.error(error);
+    } finally {
+      if (pdfRenderTask === task) pdfRenderTask = null;
+    }
+  }
+  async function preparePdfDocument(bytes) {
+    if (bytes.byteLength > MAX_PDF_BYTES) throw new Error('PDF ist zu groß (maximal 25 MiB).');
+    if (!window.pdfjsLib) throw new Error('PDF.js konnte nicht geladen werden.');
+    const nextBytes = bytes.slice(0),
+      nextPdf = await pdfjsLib.getDocument({
+        data: new Uint8Array(nextBytes.slice(0)),
+        isEvalSupported: false,
+        enableScripting: false
+      }).promise;
+    try {
+      const page = await nextPdf.getPage(1),
+        viewport = page.getViewport({scale: 1});
+      if (
+        !Number.isFinite(viewport.width) ||
+        !Number.isFinite(viewport.height) ||
+        viewport.width <= 0 ||
+        viewport.height <= 0 ||
+        viewport.width > 10000 ||
+        viewport.height > 10000
+      )
+        throw new Error('PDF-Seite überschreitet die zulässigen Abmessungen.');
+      return {bytes: nextBytes instanceof ArrayBuffer ? nextBytes : nextBytes.buffer, pdf: nextPdf, page, viewport};
+    } catch (error) {
+      await nextPdf.destroy();
+      throw error;
+    }
+  }
+  async function loadPdfBytes(bytes, name = 'Grundriss.pdf') {
+    const prepared = await preparePdfDocument(bytes);
+    pdfRenderTask?.cancel();
+    const previous = pdf;
+    pdfBytes = prepared.bytes;
+    pdfName = name;
+    pdf = prepared.pdf;
+    pdfPage = prepared.page;
+    renderViewport = prepared.viewport;
+    Promise.resolve(previous?.destroy?.()).catch(() => {});
+    cancelAnimationFrame(zoomFrame);
+    zoomFrame = 0;
+    zoom = zoomTarget = 1;
+    pan = panTarget = {x: 0, y: 0};
+    $('emptyState').classList.add('hidden');
+    $('pageLabel').textContent = `${name} · Seite 1`;
+    drawNetwork();
+    fitSurface();
+  }
+  $('openPdf').onclick = () => $('pdfFile').click();
+  $('pdfFile').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      await importPdfFile(file);
+      if (!$('welcomeScreen').classList.contains('welcome-hidden')) {
+        $('welcomeScreen').classList.add('welcome-hidden');
+        fitSurface();
+      }
+    } catch (error) {
+      toast('PDF konnte nicht geöffnet werden: ' + error.message);
+    }
+    e.target.value = '';
+  };
+  new ResizeObserver(fitSurface).observe(stage);
+  async function planPdfBytes(withPdf = true) {
+    if (!window.PDFLib) throw new Error('PDF-Erstellung ist nicht verfügbar.');
+    const {PDFDocument, rgb, StandardFonts} = PDFLib,
+      vw = renderViewport?.width || 1200,
+      vh = renderViewport?.height || 800;
+    const rotation = (((pdfPage?.rotate || 0) % 360) + 360) % 360,
+      hasBackground = Boolean(withPdf && pdfBytes && pdfPage);
+    // Ausschnitt: Begrenzungsrahmen des Netzes mit Rand, sonst ganze Zeichenfläche
+    const points = [
+      ...project.nodes.map(node => ({x: node.x, y: node.y})),
+      ...project.edges.flatMap(edge => edgePoints(edge))
+    ].filter(p => Number.isFinite(p.x) && Number.isFinite(p.y));
+    let box = points.length
+      ? {
+          x0: Math.min(...points.map(p => p.x)),
+          y0: Math.min(...points.map(p => p.y)),
+          x1: Math.max(...points.map(p => p.x)),
+          y1: Math.max(...points.map(p => p.y))
+        }
+      : {x0: 0, y0: 0, x1: vw, y1: vh};
+    const span = Math.max(box.x1 - box.x0, box.y1 - box.y0, 1),
+      pad = Math.max(span * 0.1, Math.min(vw, vh) * 0.03);
+    box = {x0: box.x0 - pad, y0: box.y0 - pad, x1: box.x1 + pad, y1: box.y1 + pad};
+    if (hasBackground)
+      box = {x0: Math.max(0, box.x0), y0: Math.max(0, box.y0), x1: Math.min(vw, box.x1), y1: Math.min(vh, box.y1)};
+    const bw = Math.max(1, box.x1 - box.x0),
+      bh = Math.max(1, box.y1 - box.y0),
+      landscape = bw >= bh,
+      pageW = landscape ? 1190.55 : 841.89,
+      pageH = landscape ? 841.89 : 1190.55;
+    const margin = 28,
+      footer = 62,
+      area = {x: margin, y: margin + footer, w: pageW - 2 * margin, h: pageH - 2 * margin - footer},
+      s = Math.min(area.w / bw, area.h / bh);
+    const ox = area.x + (area.w - bw * s) / 2,
+      oy = area.y + (area.h - bh * s) / 2,
+      conv = p => ({x: ox + (p.x - box.x0) * s, y: oy + (box.y1 - p.y) * s});
+    const doc = await PDFDocument.create(),
+      page = doc.addPage([pageW, pageH]),
+      font = await doc.embedFont(StandardFonts.Helvetica),
+      bold = await doc.embedFont(StandardFonts.HelveticaBold);
+    doc.setTitle(`${project.name || 'Rohrnetz'} · Rohrnetz`);
+    doc.setCreator('RohrRunner');
+    doc.setProducer('RohrRunner');
+    // Helvetica kennt nur WinAnsi: Pfeile und Sonderzeichen ersetzen
+    const safeCache = new Map(),
+      safe = text =>
+        String(text ?? '')
+          .replace(/[↔]/g, '–')
+          .replace(/[→]/g, '->')
+          .replace(/[↑]/g, '^')
+          .replace(/Δ/g, 'd')
+          .replace(/≈/g, '~')
+          .split('')
+          .map(ch => {
+            if (!safeCache.has(ch)) {
+              let ok = true;
+              try {
+                font.widthOfTextAtSize(ch, 1);
+              } catch {
+                ok = false;
+              }
+              safeCache.set(ch, ok);
+            }
+            return safeCache.get(ch) ? ch : '?';
+          })
+          .join('');
+    const ink = rgb(0.1, 0.19, 0.22),
+      muted = rgb(0.36, 0.44, 0.47),
+      pipe = rgb(0.02, 0.55, 0.42),
+      white = rgb(1, 1, 1);
+    const label = (text, x, y, size, {anchor = 'middle', face = font, color = ink} = {}) => {
+      const t = safe(text),
+        w = face.widthOfTextAtSize(t, size),
+        left = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2;
+      page.drawRectangle({
+        x: left - 1.5,
+        y: y - size * 0.32,
+        width: w + 3,
+        height: size * 1.08,
+        color: white,
+        opacity: hasBackground ? 0.85 : 0.9
+      });
+      page.drawText(t, {x: left, y: y - size * 0.32 + size * 0.2, size, font: face, color});
+    };
+    if (hasBackground) {
+      const source = await PDFDocument.load(await projectPdfBytes()),
+        sourcePage = source.getPage(0);
+      if (rotation === 0) {
+        const view = pdfPage.view || [0, 0, vw, vh],
+          embedded = await doc.embedPage(sourcePage, {
+            left: view[0] + box.x0,
+            right: view[0] + box.x1,
+            bottom: view[3] - box.y1,
+            top: view[3] - box.y0
+          });
+        page.drawPage(embedded, {x: ox, y: oy, width: bw * s, height: bh * s});
+      } else
+        page.drawText(safe('Hinweis: Gedrehte PDF-Seiten werden ohne Grundriss ausgegeben.'), {
+          x: margin,
+          y: pageH - margin + 6,
+          size: 7,
+          font,
+          color: muted
+        });
+      if (rotation === 0)
+        page.drawRectangle({x: ox, y: oy, width: bw * s, height: bh * s, color: white, opacity: 0.58});
+    }
+    page.drawRectangle({
+      x: ox,
+      y: oy,
+      width: bw * s,
+      height: bh * s,
+      borderColor: rgb(0.78, 0.83, 0.85),
+      borderWidth: 0.6
+    });
+    for (const edge of project.edges) {
+      const pts = edgePoints(edge).map(conv);
+      for (let i = 1; i < pts.length; i++) {
+        if (hasBackground)
+          page.drawLine({start: pts[i - 1], end: pts[i], thickness: 4.6, color: rgb(0.05, 0.1, 0.13), opacity: 0.85});
+        page.drawLine({
+          start: pts[i - 1],
+          end: pts[i],
+          thickness: 2.4,
+          color: hasBackground ? rgb(0.26, 0.8, 0.69) : pipe
+        });
+      }
+    }
+    // Beschriftungen mit dem Layout der Oberfläche, gerechnet im Maßstab des Blatts
+    const savedScale = baseScale,
+      savedZoom = zoom;
+    let layout;
+    try {
+      baseScale = s;
+      zoom = 1;
+      layout = layoutNetworkLabels();
+    } finally {
+      baseScale = savedScale;
+      zoom = savedZoom;
+    }
+    for (const item of layout.annotations)
+      if (item.text) {
+        const p = conv(item);
+        label(item.text, p.x, p.y, (item.key === 'dimension' ? 7 : 7.5) + (hasBackground ? 1 : 0), {
+          color: item.key === 'dimension' ? pipe : ink
+        });
+      }
+    for (const node of project.nodes) {
+      const p = conv(node),
+        radius = node.type === 'start' ? 5 : node.type === 'junction' ? 2.6 : 3.8,
+        color =
+          node.type === 'endpoint' ? rgb(0.13, 0.58, 0.72) : node.type === 'junction' ? rgb(0.78, 0.55, 0.18) : pipe;
+      page.drawCircle({x: p.x, y: p.y, size: radius + 1.2, color: white});
+      page.drawCircle({x: p.x, y: p.y, size: radius, color});
+      const offset = layout.nodeLabels.get(node.id);
+      if (offset) {
+        const q = conv({x: node.x + offset.dx * offset.distance, y: node.y + offset.dy * offset.distance});
+        label(node.name || '', q.x, q.y, hasBackground ? 9 : 8, {
+          anchor: offset.anchor === 'end' ? 'end' : 'start',
+          face: node.type === 'junction' ? font : bold
+        });
+      }
+    }
+    // Schriftfeld
+    const result = !project.resultStale && !dirty ? project.lastResult : null,
+      secondary = result?.mode === 'secondary' || project.settings?.mode === 'secondary',
+      now = new Date(),
+      pad2 = n => String(n).padStart(2, '0'),
+      stamp = `${pad2(now.getDate())}.${pad2(now.getMonth() + 1)}.${now.getFullYear()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+    const version =
+        document
+          .querySelector('.welcome-version')
+          ?.textContent.replace(/^\s*Version\s*/i, '')
+          .trim() || '',
+      top = margin + footer - 12;
+    page.drawLine({
+      start: {x: margin, y: top + 4},
+      end: {x: pageW - margin, y: top + 4},
+      thickness: 0.6,
+      color: rgb(0.78, 0.83, 0.85)
+    });
+    page.drawText(safe(project.name || 'Rohrnetz'), {x: margin, y: top - 12, size: 12, font: bold, color: ink});
+    const medium = secondary
+        ? `Kälteträgerkreis · ${result?.fluid || ''}`
+        : `Kältemittel ${result?.fluid || project.settings?.fluid || ''}`,
+      load = result ? ` · Gesamtleistung ${format(result.totalCoolingKW, 1)} kW` : '';
+    page.drawText(safe(`Rohrnetz${hasBackground ? ' mit Grundriss' : ''} · ${medium}${load}`), {
+      x: margin,
+      y: top - 26,
+      size: 8.5,
+      font,
+      color: ink
+    });
+    page.drawText(
+      safe(
+        result
+          ? result.valid
+            ? 'Berechnung: Grenzen eingehalten'
+            : 'Berechnung: Hinweise prüfen'
+          : 'Ohne aktuelle Berechnung – Rohrgrößen nicht ausgewiesen'
+      ),
+      {x: margin, y: top - 38, size: 8, font, color: muted}
+    );
+    const legendX = pageW / 2 - 90;
+    [
+      ['Start', pipe, 5],
+      ['Kühlstelle', rgb(0.13, 0.58, 0.72), 3.8],
+      ['T-Stück', rgb(0.78, 0.55, 0.18), 2.6]
+    ].forEach(([name, color, size], i) => {
+      const y = top - 12 - i * 11;
+      page.drawCircle({x: legendX, y: y + 3, size, color});
+      page.drawText(name, {x: legendX + 9, y, size: 8, font, color: ink});
+    });
+    page.drawLine({
+      start: {x: legendX + 70, y: top - 9},
+      end: {x: legendX + 92, y: top - 9},
+      thickness: 2.4,
+      color: pipe
+    });
+    page.drawText(safe('Leitung · Beschriftung SL / FL'), {x: legendX + 97, y: top - 12, size: 8, font, color: ink});
+    page.drawText(safe('Länge in m · Rohrmaße in mm'), {x: legendX + 97, y: top - 23, size: 8, font, color: muted});
+    const paperPerUnitMm = (s * 25.4) / 72,
+      ratio = project.calibration > 0 ? (project.calibration * 1000) / paperPerUnitMm : null,
+      ratioText = ratio
+        ? `Maßstab ca. 1:${ratio >= 1000 ? Math.round(ratio / 10) * 10 : Math.round(ratio)} (A3)`
+        : 'Maßstab: nicht kalibriert';
+    [
+      [`Stand ${stamp}`, font, ink],
+      [ratioText, font, ink],
+      [`RohrRunner ${version}`.trim(), font, muted],
+      ['Technische Vorbemessung – keine Ausführungsfreigabe', font, muted]
+    ].forEach(([text, face, color], i) => {
+      const t = safe(text);
+      page.drawText(t, {
+        x: pageW - margin - face.widthOfTextAtSize(t, 8),
+        y: top - 12 - i * 11,
+        size: 8,
+        font: face,
+        color
+      });
+    });
+    return await doc.save();
+  }
+  $('exportPlanPdf').onclick = async () => {
+    try {
+      await download(
+        await planPdfBytes(),
+        `${safeName(project.name)}-rohrnetz${pdfBytes ? '-mit-grundriss' : ''}.pdf`,
+        'application/pdf'
+      );
+    } catch (error) {
+      toast(error.message || 'Plan-PDF konnte nicht erstellt werden.');
+    }
+  };
+  $('calibrate').onclick = () => {
+    if ($('calDialog').open) $('calDialog').close('cancel');
+    $('calDialog').returnValue = '';
+    calibrationPending = true;
+    calibrationPoints = [];
+    $('calPrompt').textContent = 'Zwei Punkte mit bekannter Entfernung auf dem Plan anklicken.';
+    $('calError').textContent = '';
+    setTool('calibrate');
+  };
+  $('calForm').addEventListener('submit', e => {
+    e.preventDefault();
+    if (calibrationPoints.length !== 2) return;
+    const dist = Math.hypot(
+        calibrationPoints[1].x - calibrationPoints[0].x,
+        calibrationPoints[1].y - calibrationPoints[0].y
+      ),
+      meters = Editor.parseDecimal($('knownDistance').value);
+    if (!(meters > 0)) {
+      $('calError').textContent = 'Bitte eine positive Länge eingeben, z. B. 5,00.';
+      $('knownDistance').focus();
+      return;
+    }
+    remember();
+    project.calibration = meters / dist;
+    delete project.calibrationGuide;
+    updateScale();
+    invalidate();
+    calibrationPoints = [];
+    $('calDialog').close('saved');
+    setTool('select');
+  });
+  $('calDialog').addEventListener('close', () => {
+    calibrationPending = false;
+    calibrationPoints = [];
+    drawNetwork();
+    if (tool === 'calibrate') setTool('select');
+  });
+  $('nodeDialog').addEventListener('close', () => {
+    if ($('nodeDialog').returnValue !== 'saved' && ['start', 'endpoint', 'junction'].includes(tool)) setTool('select');
+  });
+  window.addEventListener('keydown', e => {
+    if (e.target.closest?.('button,input,select,textarea,dialog,[contenteditable]')) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') onDelete();
+    if (e.ctrlKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      duplicateSelection();
+      return;
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      e.shiftKey ? redo() : undo();
+    }
+    if (e.key.toLowerCase() === 's') setTool('select');
+    if (e.key.toLowerCase() === 'l') setTool('pipe');
+    if (e.key === '+') setZoom(zoom * 1.15);
+    if (e.key === 'Escape') {
+      calibrationPending = false;
+      calibrationPoints = [];
+      setTool('select');
+    }
+  });
+  for (const id of ['projectName', 'pageLabel'])
+    $(id).addEventListener('mouseenter', event => {
+      event.currentTarget.title = event.currentTarget.value ?? event.currentTarget.textContent;
+    });
+  startEmpty();
+  updateScale();
+  setTool('select', false);
+  renderAll();
+  fitSurface();
+  updateHistoryButtons();
+  restoreProjects();
+  RohrStoffdaten.load()
+    .then(updateFreezeTemperature)
+    .catch(() => {});
 })();
