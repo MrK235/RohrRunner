@@ -138,9 +138,10 @@ if (process.argv.includes('--stress')) {
   });
 } else {
   await check('SEC-01', 'PDF.js besitzt den Fix oder die Mitigation für CVE-2024-4367', () => {
-    const pdf = createContext({ console, TextDecoder, TextEncoder, URL, setTimeout, clearTimeout });
-    runInContext(read('vendor/pdfjs/pdf.min.js'), pdf);
-    const version = pdf.pdfjsLib.version, [major, minor, patch] = version.split('.').map(Number);
+    // Ab Version 6 braucht die Bibliothek ein vollständiges DOM; die Version steht im Dateikopf und im Quelltext.
+    const source = read('vendor/pdfjs/pdf.min.js'), version = source.match(/^\/\* PDF\.js (\d+\.\d+\.\d+),/)?.[1];
+    assert.ok(version && source.split(version).length > 2, 'Version im Dateikopf passt nicht zum Quelltext');
+    const [major, minor, patch] = version.split('.').map(Number);
     const patched = major > 4 || major === 4 && (minor > 2 || minor === 2 && patch >= 67);
     assert.ok(patched || /isEvalSupported\s*:\s*false/.test(sourceFunction('preparePdfDocument')),
       `PDF.js ${version}; preparePdfDocument setzt isEvalSupported nicht auf false (GHSA-wgrm-67xf-hhpq).`);

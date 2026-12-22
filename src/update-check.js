@@ -10,6 +10,24 @@
   const current = parseVersion(currentText);
   if (!current || !notice) return;
 
+  // Die Prüfung fragt bei GitHub nach der neuesten Version und lässt sich dauerhaft abschalten.
+  const STORAGE = 'rohrrunner.updateCheck.v1',
+    toggle = document.getElementById('updateCheck');
+  let enabled = true;
+  try {
+    enabled = localStorage.getItem(STORAGE) !== '0';
+  } catch {}
+  if (toggle) {
+    toggle.checked = enabled;
+    toggle.onchange = () => {
+      try {
+        localStorage.setItem(STORAGE, toggle.checked ? '1' : '0');
+      } catch {}
+      if (toggle.checked) checkForUpdate();
+      else notice.hidden = true;
+    };
+  }
+
   async function checkForUpdate() {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
@@ -65,5 +83,5 @@
       notice.hidden = true;
     };
   }
-  checkForUpdate();
+  if (enabled) checkForUpdate();
 })();

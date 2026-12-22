@@ -45,6 +45,8 @@ export async function openApp(session, { width = 1440, height = 900 } = {}) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.setDefaultTimeout(15000);
+  // Testläufe sollen nicht bei GitHub nach Updates fragen.
+  await page.evaluateOnNewDocument(() => { try { localStorage.setItem('rohrrunner.updateCheck.v1', '0'); } catch {} });
   await page.setViewport({ width, height });
   await page.goto(session.url, { waitUntil: 'load' });
   const app = {

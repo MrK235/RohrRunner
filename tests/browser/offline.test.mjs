@@ -21,7 +21,7 @@ test('Offline und Auslieferung', { concurrency: 2 }, async t => {
       await app.sample();
       await app.calculate();
       assert.equal(await app.count('.result-section'), 3);
-      app.errors.length = 0; // Die Update-Prüfung darf ohne Netz scheitern.
+      app.errors.length = 0; // Ohne Server scheitert nur die Suche nach einem neuen Service Worker.
     }),
     flow(other, t, 'lädt weder das eingebettete WASM noch das Direktstart-Bundle', async app => {
       const requests = [];
