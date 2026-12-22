@@ -12,7 +12,7 @@ Die Anwendung ist in ihren Hauptabläufen benutzbar. Alle 113 Tests und der Revi
 
 In der Bedienung fallen vor allem das lückenhafte Rückgängig, die zu schmale Ergebnistabelle und ungewollte T-Stücke beim Zeichnen auf (N04–N07).
 
-Dieser Review ändert keinen Programmcode. **Alle Befunde sind offen.** Er ist keine technische Freigabe und kein Nachweis der Normerfüllung.
+Dieser Review ändert keinen Programmcode. Der Text beschreibt den Stand vor der Abarbeitung; was seitdem umgesetzt wurde, steht im [Folgebericht](FOLLOWUP.md). Er ist keine technische Freigabe und kein Nachweis der Normerfüllung.
 
 ### Einordnung
 

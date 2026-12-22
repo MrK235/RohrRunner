@@ -3,9 +3,9 @@
 ## Lokaler Ablauf
 
 1. Repository auschecken und `index.html` direkt im Browser öffnen oder mit `npm run serve` über localhost starten.
-2. Änderungen an Oberfläche, Editor und Solver in den dafür vorgesehenen Dateien halten. Es gibt keinen Build-Schritt und kein separates Lint-Skript.
+2. Änderungen an Oberfläche, Editor und Solver in den dafür vorgesehenen Dateien halten. Es gibt keinen Build-Schritt. `npm run format` formatiert `src/`; die Prüfung läuft vor jeder Veröffentlichung. Nach Änderungen an Solver oder Stoffdaten `npm run build:worker` ausführen, nach Änderungen unter `vendor/` `node scripts/vendor-hash.mjs --write`.
 3. Bei Änderungen an Geometrie, Validierung oder Berechnung passende synthetische Tests in `tests/` ergänzen bzw. anpassen.
-4. Tests mit `npm test` ausführen; der Runner wählt anhand der geänderten Dateien nur die relevanten Tests. Die vollständige Suite ist mit `npm run test:all` verfügbar und sollte nur bei Solver-/Katalogänderungen oder gezieltem Bedarf laufen.
+4. Tests mit `npm test` ausführen; der Runner wählt anhand der geänderten Dateien nur die relevanten Tests. Die vollständige Suite ist mit `npm run test:all` verfügbar und sollte nur bei Solver-/Katalogänderungen oder gezieltem Bedarf laufen. Änderungen an Bedienabläufen zusätzlich mit `npm run test:browser` prüfen.
 
 ## Fach- und Datenänderungen
 
