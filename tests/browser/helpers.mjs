@@ -84,7 +84,11 @@ export async function openApp(session, { width = 1440, height = 900 } = {}) {
     },
     value: selector => page.$eval(selector, element => element.value),
     network: () => app.text('#networkCount'),
-    async newProject() { await app.click('#welcomeNew'); await page.waitForSelector('#welcomeScreen.welcome-hidden'); },
+    // Der Fokus wechselt kurz verzögert auf die Zeichenfläche; vorher getippter Text ginge dorthin.
+    async newProject() {
+      await app.click('#welcomeNew');
+      await page.waitForFunction(() => document.querySelector('#welcomeScreen.welcome-hidden') && document.activeElement.id === 'stage');
+    },
     async field(selector, value) {
       await page.$eval(selector, element => { element.focus(); element.select(); });
       await page.keyboard.type(String(value));

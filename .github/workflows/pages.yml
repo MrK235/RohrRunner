@@ -18,6 +18,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      # Alle Prüfungen zu Ende führen, damit jeder Fehler sichtbar wird.
+      fail-fast: false
       matrix:
         check:
           - npm run format:check
