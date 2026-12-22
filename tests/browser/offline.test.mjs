@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { start, flow } from './helpers.mjs';
+import { start, flow, parallel } from './helpers.mjs';
 
-test('Offline und Auslieferung', { concurrency: 2 }, async t => {
+test('Offline und Auslieferung', { concurrency: parallel(2) }, async t => {
   const session = await start(), other = await start();
   t.after(() => { session.stop(); other.stop(); });
   await Promise.all([

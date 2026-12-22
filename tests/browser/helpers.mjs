@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { availableParallelism } from 'node:os';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 
@@ -15,6 +16,9 @@ const find = name => candidates[name].find(path => path && existsSync(path));
 const browserName = process.env.ROHRRUNNER_BROWSER || (find('chrome') ? 'chrome' : 'firefox');
 const executablePath = find(browserName);
 if (!executablePath) throw new Error('Kein Chrome oder Firefox gefunden. Pfad über CHROME_PATH oder FIREFOX_PATH angeben.');
+
+// Gleichzeitige Browser je Testdatei. Kleine Rechner wie die von GitHub Actions rechnen sonst zu lange.
+export const parallel = most => Math.max(1, Math.min(most, Math.floor(availableParallelism() / 4)));
 
 const freePort = () => new Promise(resolve => {
   const probe = createServer();
