@@ -381,3 +381,13 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 #network .pipe-corner:hover,#network .pipe-corner:focus-visible{fill:#fff;outline:none}
 .update-notice [data-update-error]{overflow-wrap:anywhere;color:var(--warn-text);max-width:38ch}
 .update-notice [data-update-copy]{margin-top:5px;border:1px solid var(--field-line);border-radius:5px;background:var(--field);color:var(--text);padding:4px 7px}
+/* Hinweise ohne Einfluss auf die Bewertung, Annahmen und Prüfliste */
+.issue[role="button"]{cursor:pointer}
+.issue[role="button"]:hover{text-decoration:underline}
+.result-notices{margin:9px 0;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel-2)}
+.result-notices .issue,.assumptions{color:var(--text);font-size:var(--fs-xs)}
+.result-notices>:first-child{border-top:0;margin-top:0;padding-top:0}
+.assumptions{margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}
+.assumptions summary{cursor:pointer;color:var(--muted)}
+.assumptions ul{margin:6px 0 0;padding-left:18px;line-height:1.5}
+.problem-title{margin:0;color:var(--warn-text);font-size:var(--fs-xs);font-weight:700}

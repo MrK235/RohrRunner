@@ -157,7 +157,7 @@ const switchHarness=(app,overrides={})=>{
   const open=app.slice(app.indexOf('function storedResultUsable('),app.indexOf('  async function restoreProjects(')).trim();
   const block=()=>({innerHTML:'',dataset:{},classList:{add(){},toggle(){}},replaceChildren(){}});
   const nodes={calculate:{disabled:true,innerHTML:''},projectName:{value:'Alt'},pageLabel:{textContent:''},projectsDialog:{close(){}},emptyState:block(),
-    results:block(),materials:block(),issues:block(),calculationError:block(),exportCsv:block(),exportMaterialsCsv:block()};
+    results:block(),materials:block(),issues:block(),resultNotices:block(),calculationError:block(),exportCsv:block(),exportMaterialsCsv:block()};
   const ctx={clearInterval:()=>{},clearTimeout:()=>{},cancelAnimationFrame:()=>{},scheduleSave:{timer:0},pending:new Map([[3,{}]]),$:id=>nodes[id],
     storedProjects:async()=>[{id:'new',settings:{},nodes:[],edges:[]}],persistProject:async()=>{},
     canvas:{},zoomFrame:0,migrateTerminalRisers:()=>{},defaults:{},document:{querySelector:()=>null},renderAll:()=>{},updateScale:()=>{},fitSurface:()=>{},
@@ -280,7 +280,7 @@ test('Rohrstrecken zeigen Gesamtlänge und nur normale Geschwindigkeiten samt SL
   const result=app.slice(app.indexOf('function showResult('),app.indexOf('const endpoints=document.createElement',app.indexOf('function showResult(')));
   assert.match(result,/unitNode\(format\(sl\?\.lengthM\?\?fl\?\.lengthM,1\),'m'\)/);
   assert.match(result,/<span>Länge<\/span>/);
-  assert.match(result,/velocity\.innerHTML=`<span>SL \$\{format\(sl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span><span>FL \$\{format\(fl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span>`/);
+  assert.match(result,/velocity\.innerHTML=`<span class=\"\$\{velocityState\}\">SL \$\{format\(sl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span><span>FL \$\{format\(fl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span>`/);
   assert.doesNotMatch(result,/riserVelocityMinMS|\+ ↑/);
   assert.match(result,/riserButton\.textContent='SL prüfen'/);
   assert.match(read('src/style.css'),/\.riser-open\{[^}]*margin:6px 2px 0 0/);

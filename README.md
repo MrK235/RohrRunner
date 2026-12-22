@@ -66,6 +66,7 @@ Unterstützt werden **R513A**, **R448A**, **R744 / CO₂**, **R134a**, **R404A**
 | Gleichzeitigkeit | 1,00 |
 | Verdampfung / Verflüssigung | −10 °C / 45 °C |
 | Überhitzung / Unterkühlung | 25 K / 2 K |
+| davon Nutzüberhitzung | leer (gesamte Überhitzung zählt als Nutzkälte) |
 | Druckverlust SL / FL max. | 2 K / 1 K |
 | Steigleitung min. / Sauggasgeschwindigkeit max. | 7 m/s / 30 m/s |
 | Auslegungsdruck | 28 bar Überdruck |
