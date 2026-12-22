@@ -34,6 +34,9 @@
       bubble: states.map(value => value.bubblePressurePa)
     };
   }
+  const enthalpySuperheats = settings => [
+    ...new Set([settings.superheatK, Number(settings.usefulSuperheatK) || settings.superheatK])
+  ];
   function build(data, settings) {
     const fluid = settings.fluid,
       evaporationK = settings.evaporationC + 273.15;
@@ -74,9 +77,11 @@
       {length: 5},
       (_, i) => gasPressures[0] + ((upperP - gasPressures[0]) * i) / 4
     );
-    const gasEnthalpies = gasEnthalpyPressures.map(p =>
-      data.state(fluid, 'H', 'P', p, 'T', dewAt(p) + settings.superheatK)
-    );
+    // Eine Tabelle je verwendeter Überhitzung: gesamt und, falls eingetragen, Nutzüberhitzung.
+    const gasEnthalpies = enthalpySuperheats(settings).map(sh => ({
+      sh,
+      values: gasEnthalpyPressures.map(p => data.state(fluid, 'H', 'P', p, 'T', dewAt(p) + sh))
+    }));
     const liquidStartP = data.saturationAtTemperature(fluid, condensationK).bubblePressurePa;
     const liquidMinP = data.saturationAtTemperature(fluid, liquidK).bubblePressurePa * 1.001;
     const liquidEnthalpyPressures = Array.from(
@@ -145,8 +150,9 @@
       if (code === fluid && output === 'H' && key1 === 'P' && key2 === 'T') {
         if (Math.abs(t - liquidK) < 1e-8 && inside(liquidEnthalpyPressures, p))
           return linear(liquidEnthalpyPressures, liquidEnthalpies, p);
-        if (inside(gasEnthalpyPressures, p) && Math.abs(t - dewAt(p) - settings.superheatK) < 0.02)
-          return linear(gasEnthalpyPressures, gasEnthalpies, p);
+        const table =
+          inside(gasEnthalpyPressures, p) && gasEnthalpies.find(item => Math.abs(t - dewAt(p) - item.sh) < 0.02);
+        if (table) return linear(gasEnthalpyPressures, table.values, p);
       }
       return data.state(code, output, key1, p, key2, t);
     };
@@ -171,7 +177,7 @@
       settings.fluid,
       settings.evaporationC,
       settings.condensationC,
-      settings.superheatK,
+      ...enthalpySuperheats(settings),
       settings.subcoolingK,
       settings.suctionLimitK
     ].join('|');

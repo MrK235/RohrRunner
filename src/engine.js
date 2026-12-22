@@ -11,9 +11,51 @@
         ? size.inch.trim().replace(/\s+/g, '-') + '"'
         : String(size.odMm).replace('.', ',') + ' × ' + String(size.wallMm).replace('.', ',') + ' mm';
   const diOf = size => (size.odMm - 2 * size.wallMm) / 1000;
-  const fail = message => {
-    throw new Error(message);
+  const fail = (message, details) => {
+    throw Object.assign(new Error(message), details);
   };
+  // Eingabefelder mit Beschriftung und zulässigem Bereich. Fehlende Werte sind Fehler, keine Nullen.
+  const FIELDS = {
+    simultaneity: ['Gleichzeitigkeit', 0, 1],
+    evaporationC: ['Verdampfung', -60, 30],
+    condensationC: ['Verflüssigung', -60, 70],
+    superheatK: ['Sauggasüberhitzung', 0.1, 40],
+    subcoolingK: ['Unterkühlung', 0.1, 40],
+    suctionLimitK: ['Druckverlustgrenze SL', 0.01, 30],
+    liquidLimitK: ['Druckverlustgrenze FL', 0.01, 30],
+    maxVelocityMS: ['Sauggasgeschwindigkeit max.', 0.1, 40],
+    minVelocityMS: ['Mindestgeschwindigkeit Steigleitung', 0, 30],
+    designPressureBar: ['Auslegungsdruck', 1, 200],
+    roughnessMicroM: ['Rohrrauheit', 0, 100],
+    fittingsFactor: ['Reibungszuschlag', 1, 10],
+    viscosityMarginPercent: ['Viskositätszuschlag', 0, 99],
+    supplyTemperatureC: ['Vorlauftemperatur', -60, 100],
+    returnTemperatureC: ['Rücklauftemperatur', -60, 100],
+    secondaryMaxVelocityMS: ['Max. Geschwindigkeit Kälteträger', 0.1, 10],
+    secondaryPressureLimitKPa: ['Druckverlustgrenze Kältekreis', 0.1, 10000],
+    secondaryRoughnessMicroM: ['Rohrrauheit Kälteträger', 0, 100],
+    glycolConcentrationMassPercent: ['Konzentration', 0, 100]
+  };
+  const isBlank = value => value === undefined || value === null || String(value).trim() === '';
+  const usesUsefulSuperheat = settings => !isBlank(settings.usefulSuperheatK);
+  const formatNumber = value => String(value).replace('.', ',');
+  const fixed = (value, digits) => value.toFixed(digits).replace('.', ',');
+  // Knappe Überschreitungen erhalten zusätzliche Stellen, damit nicht zweimal derselbe Wert dasteht.
+  function exceeded(value, limit, digits) {
+    let places = digits;
+    while (places < 6 && Number(value.toFixed(places)) <= limit) places++;
+    return fixed(value, places);
+  }
+  function setting(settings, key, [label, min, max] = FIELDS[key]) {
+    if (isBlank(settings[key])) fail(`${label}: Bitte einen Wert eingeben.`, {field: key});
+    const value = Number(settings[key]);
+    if (!Number.isFinite(value)) fail(`${label}: Der Wert ist keine Zahl.`, {field: key});
+    if (value < min || value > max)
+      fail(`${label} ist außerhalb des zulässigen Bereichs (${formatNumber(min)} bis ${formatNumber(max)}).`, {
+        field: key
+      });
+    return value;
+  }
   function frictionFactor(re, roughness, d) {
     if (!(re > 0)) return 0;
     if (re < 2300) return 64 / re;
@@ -22,7 +64,11 @@
   }
   function analyze(project, calibration) {
     const nodes = project.nodes || [],
-      edges = project.edges || [];
+      source = project.edges || [],
+      // Berechnete Längen gehören nicht in die Projektdaten; der Solver arbeitet auf Kopien.
+      edges = Array.isArray(source)
+        ? source.map(edge => (edge && typeof edge === 'object' ? {...edge} : edge))
+        : source;
     if (
       !Array.isArray(nodes) ||
       !Array.isArray(edges) ||
@@ -117,7 +163,13 @@
         order.push(next);
       }
     if (seen.size !== nodes.length || order.length !== edges.length + 1)
-      fail('Das Netz muss zusammenhängend und kreisfrei sein.');
+      fail(
+        `Nicht mit dem Start verbunden: ${nodes
+          .filter(node => !seen.has(node.id))
+          .map(node => node.name || 'Knoten ohne Namen')
+          .join(', ')}. Das Netz muss zusammenhängend und kreisfrei sein.`,
+        {nodeId: nodes.find(node => !seen.has(node.id))?.id}
+      );
     for (const n of terminals)
       if (!Number.isFinite(Number(n.coolingKW)) || !(Number(n.coolingKW) > 0))
         fail(`${n.name || 'Kühlstelle'}: Leistung muss größer als 0 kW sein.`);
@@ -133,25 +185,20 @@
   }
   function calculateSecondary(project, calibration, settings, data, catalog) {
     const graph = analyze(project, calibration),
-      n = (key, label, min, max = Infinity) => {
-        const value = Number(settings[key]);
-        if (!Number.isFinite(value) || value < min || value > max)
-          fail(`${label} ist außerhalb des zulässigen Bereichs.`);
-        return value;
-      };
+      n = (key, field) => setting(settings, key, field);
     const fluid = String(settings.secondaryFluid || 'WATER').toUpperCase(),
       fluidInfo = data.secondaryInfo(fluid);
     const concentration =
         fluid === 'WATER'
           ? 0
-          : n('glycolConcentrationMassPercent', `Konzentration (${fluidInfo.basis})`, fluidInfo.min, fluidInfo.max),
-      supplyC = n('supplyTemperatureC', 'Vorlauftemperatur', -60, 100),
-      returnC = n('returnTemperatureC', 'Rücklauftemperatur', -60, 100);
+          : n('glycolConcentrationMassPercent', [`Konzentration (${fluidInfo.basis})`, fluidInfo.min, fluidInfo.max]),
+      supplyC = n('supplyTemperatureC'),
+      returnC = n('returnTemperatureC');
     if (!(returnC > supplyC)) fail('Die Rücklauftemperatur muss bei Kühlbetrieb über der Vorlauftemperatur liegen.');
     const deltaT = returnC - supplyC,
-      simultaneity = n('simultaneity', 'Gleichzeitigkeit', 0, 1),
-      maxVelocity = n('secondaryMaxVelocityMS', 'Maximalgeschwindigkeit', 0.1, 10),
-      pressureLimit = n('secondaryPressureLimitKPa', 'Druckverlustgrenze Kältekreis', 0.1, 10000) * 1000;
+      simultaneity = n('simultaneity'),
+      maxVelocity = n('secondaryMaxVelocityMS'),
+      pressureLimit = n('secondaryPressureLimitKPa') * 1000;
     const series = catalog.series.find(item => item.id === settings.secondaryPipeSeries);
     if (!series || !series.sizes?.length) fail('Für dieses Rohrsystem fehlt ein gültiger Rohrkatalog.');
     const sizes = series.sizes.filter(size => diOf(size) > 0).sort((a, b) => diOf(a) - diOf(b));
@@ -161,7 +208,7 @@
       returnProps = data.secondaryPt(fluid, returnC, concentrationForData),
       freezeC = Math.max(supplyProps.freezeTemperatureC, returnProps.freezeTemperatureC);
     if (supplyC <= freezeC || returnC <= freezeC)
-      fail(`Betriebstemperatur erreicht den Stoffdaten-Gefrierpunkt (${freezeC.toFixed(1)} °C).`);
+      fail(`Betriebstemperatur erreicht den Stoffdaten-Gefrierpunkt (${fixed(freezeC, 1)} °C).`);
     const meanCp = (supplyProps.specificHeatJKgK + returnProps.specificHeatJKgK) / 2,
       parentEdge = new Map(),
       children = new Map(graph.nodes.map(node => [node.id, []]));
@@ -206,10 +253,10 @@
     const roughnessMicroM =
         settings.secondaryRoughnessMicroM === undefined
           ? Number(series.roughnessMicroM) || 1.5
-          : n('secondaryRoughnessMicroM', 'Rohrrauheit Kälteträger', 0, 100),
+          : n('secondaryRoughnessMicroM'),
       roughness = roughnessMicroM * 1e-6,
-      fittings = n('fittingsFactor', 'Einbautenzuschlag', 1, 10),
-      viscosityMargin = 1 + n('viscosityMarginPercent', 'Viskositätszuschlag', 0, 99) / 100;
+      fittings = n('fittingsFactor'),
+      viscosityMargin = 1 + n('viscosityMarginPercent') / 100;
     const pipeState = (edge, type) => {
       const size = sizes[selected.get(`${edge.id}:${type}`)],
         flow = flowByEdge.get(edge.id),
@@ -346,7 +393,10 @@
           edgeId: row.edgeId,
           lineType: row.type,
           targetId: childByEdge.get(row.edgeId),
-          message: `${row.type === 'suction' ? 'Vorlauf' : 'Rücklauf'}: Geschwindigkeit ${row.velocityMS.toFixed(2)} m/s überschreitet ${maxVelocity.toFixed(2)} m/s.`
+          value: row.velocityMS,
+          limit: maxVelocity,
+          unit: 'm/s',
+          message: `${row.type === 'suction' ? 'Vorlauf' : 'Rücklauf'}: Geschwindigkeit ${exceeded(row.velocityMS, maxVelocity, 2)} m/s überschreitet ${formatNumber(maxVelocity)} m/s.`
         });
     const worst = endpoints.reduce((a, b) => (b.pressureDropKPa > a.pressureDropKPa ? b : a), endpoints[0]);
     for (const end of [...endpoints]
@@ -357,7 +407,10 @@
         severity: 'critical',
         targetId: end.id,
         edgeIds: end.edgeIds,
-        message: `${end === worst ? 'Ungünstigster Kreis' : 'Kreis'} ${end.name}: ${end.pressureDropKPa.toFixed(1)} kPa überschreiten die Druckverlustgrenze von ${(pressureLimit / 1000).toFixed(1)} kPa.`
+        value: end.pressureDropKPa,
+        limit: pressureLimit / 1000,
+        unit: 'kPa',
+        message: `${end === worst ? 'Ungünstigster Kreis' : 'Kreis'} ${end.name}: ${exceeded(end.pressureDropKPa, pressureLimit / 1000, 1)} kPa überschreiten die Druckverlustgrenze von ${formatNumber(pressureLimit / 1000)} kPa.`
       });
     const totalPipeVolumeM3 = rows.reduce((sum, row) => {
       const size = sizes.find(item => idOf(item) === row.sizeId),
@@ -407,24 +460,24 @@
     const graph = analyze(project, calibration),
       f = settings.fluid;
     if (!fluids.has(f)) fail('Kältemittel nicht unterstützt.');
-    const n = (key, label, min, max = Infinity) => {
-      const v = Number(settings[key]);
-      if (!Number.isFinite(v) || v < min || v > max) fail(`${label} ist außerhalb des zulässigen Bereichs.`);
-      return v;
-    };
-    const simultaneity = n('simultaneity', 'Gleichzeitigkeit', 0, 1),
-      te = n('evaporationC', 'Verdampfung', -60, 30),
-      tc = n('condensationC', 'Verflüssigung', -60, 70),
-      sh = n('superheatK', 'Überhitzung', 0.1, 40),
-      sc = n('subcoolingK', 'Unterkühlung', 0.1, 40);
-    const limS = n('suctionLimitK', 'Druckverlustgrenze SL', 0.01, 30),
-      limL = n('liquidLimitK', 'Druckverlustgrenze FL', 0.01, 30),
-      vmax = n('maxVelocityMS', 'Sauggasgeschwindigkeit max.', 0.1, 40),
-      vmin = n('minVelocityMS', 'Mindestgeschwindigkeit', 0, 30),
-      ps = n('designPressureBar', 'Auslegungsdruck', 1, 200),
-      rough = n('roughnessMicroM', 'Rauheit', 0, 100) * 1e-6,
-      fittings = n('fittingsFactor', 'Einbautenzuschlag', 1, 10),
-      margin = 1 + n('viscosityMarginPercent', 'Viskositätszuschlag', 0, 99) / 100;
+    const n = key => setting(settings, key);
+    const simultaneity = n('simultaneity'),
+      te = n('evaporationC'),
+      tc = n('condensationC'),
+      sh = n('superheatK'),
+      sc = n('subcoolingK');
+    const limS = n('suctionLimitK'),
+      limL = n('liquidLimitK'),
+      vmax = n('maxVelocityMS'),
+      vmin = n('minVelocityMS'),
+      ps = n('designPressureBar'),
+      rough = n('roughnessMicroM') * 1e-6,
+      fittings = n('fittingsFactor'),
+      margin = 1 + n('viscosityMarginPercent') / 100;
+    // Nur die im Verdampfer aufgenommene Überhitzung ist Nutzkälte. Ohne Angabe gilt wie bisher die gesamte.
+    const useful = usesUsefulSuperheat(settings)
+      ? setting(settings, 'usefulSuperheatK', ['Nutzüberhitzung am Verdampfer', 0.1, sh])
+      : sh;
     if (f === 'R744' && tc + 273.15 >= 304.1282) fail('Transkritisches R744 wird in dieser Version nicht ausgelegt.');
     data = root.RohrnetzFastData?.create(data, settings) || data;
     const rootP = data.saturationAtTemperature(f, te + 273.15).dewPressurePa,
@@ -469,7 +522,7 @@
                 fail(`${e.label || 'Leitung'}: manuelle Rohrgröße ist für den Auslegungsdruck nicht verfügbar.`)
             : sizes[0]
         );
-    const h0v = data.state(f, 'H', 'P', rootP, 'T', data.saturationAtPressure(f, rootP).dewK + sh),
+    const h0v = data.state(f, 'H', 'P', rootP, 'T', data.saturationAtPressure(f, rootP).dewK + useful),
       h0l = data.state(f, 'H', 'P', liquidP, 'T', liquidT),
       baseLift = h0v - h0l;
     if (!(baseLift > 0)) fail('Verdampfer-Enthalpiedifferenz ist nicht positiv.');
@@ -525,7 +578,7 @@
         throw new Error(`${error.message} (${type}, ${Number(p).toPrecision(5)} Pa)`);
       }
     }
-    function segment(edge, type, flow, p, size) {
+    function segment(edge, type, flow, p, size, withHeight = true) {
       if (flow <= 0) return {drop: 0, v: 0, vMin: 0, pOut: p, props: fluidProps(type, p)};
       const riserLength = type === 'suction' && edge.suctionRiser ? Number(edge.riserLengthM) || 0 : 0,
         len = edge._lengthM + riserLength,
@@ -565,7 +618,7 @@
             re = (rho * velocity * d) / mu,
             ff = frictionFactor(re, rough, d),
             dynamic = 0.5 * rho * velocity * velocity;
-          const dz = ((Number(edge.thermal?.[type]?.deltaZ) || 0) * share) / steps;
+          const dz = withHeight ? ((Number(edge.thermal?.[type]?.deltaZ) || 0) * share) / steps : 0;
           const dp = (((ff * part.length) / steps / d) * fittings + (zeta * share) / steps) * dynamic + rho * G * dz;
           drop += dp;
           vmaxSeen = Math.max(vmaxSeen, velocity);
@@ -662,7 +715,7 @@
             pL = liquidPByNode.get(end.id);
           let hs, hl;
           try {
-            hs = data.state(f, 'H', 'P', pS, 'T', data.saturationAtPressure(f, pS).dewK + sh);
+            hs = data.state(f, 'H', 'P', pS, 'T', data.saturationAtPressure(f, pS).dewK + useful);
             hl = data.state(f, 'H', 'P', pL, 'T', liquidT);
           } catch (error) {
             fail(`${end.name}: Stoffwerte am Endpunkt konnten nicht bestimmt werden: ${error.message}`);
@@ -747,6 +800,39 @@
     const edgeById = new Map(edges.map(e => [e.id, e])),
       edgeOfKey = key => key.slice(0, key.lastIndexOf(':'));
     const lineKeys = edges.flatMap(e => ['suction', 'liquid'].map(t => `${e.id}:${t}`));
+    // Flüssigkeitsweg einer Kühlstelle mit frei wählbaren Größen, mit oder ohne Höhenanteil.
+    function liquidPath(s, sizeFor, withHeight) {
+      const drops = new Map();
+      let pressure = liquidP,
+        phase = false,
+        lossPa = 0;
+      for (const nodeId of nodesTo(s.targetId)) {
+        const edge = parentEdge.get(nodeId),
+          key = `${edge.id}:liquid`,
+          r = segment(edge, 'liquid', s.massByNode.get(nodeId), pressure, sizeFor(key), withHeight);
+        drops.set(key, r.drop);
+        lossPa += r.drop;
+        pressure = r.pOut;
+        phase = phase || r.phaseRisk;
+      }
+      const limited = Math.max(liquidPhaseGuard, liquidP - lossPa);
+      return {
+        drops,
+        phase,
+        lossK: data.saturationAtPressure(f, liquidP).bubbleK - data.saturationAtPressure(f, limited).bubbleK
+      };
+    }
+    // Der Höhenanteil hängt nicht vom Durchmesser ab. Reicht selbst die größte Rohrreihe nicht aus,
+    // wird die Leitung nur noch nach ihrem Reibungsanteil ausgelegt und der Verstoß gemeldet.
+    const heightLimited = new Map();
+    function isHeightLimited(s) {
+      if (!heightLimited.has(s.targetId)) {
+        const rises = pathTo(s.targetId).some(id => Number(edgeById.get(id).thermal?.liquid?.deltaZ) > 0);
+        const best = rises && liquidPath(s, key => (manual.has(key) ? selected.get(key) : sizes.at(-1)), true);
+        heightLimited.set(s.targetId, Boolean(best && (best.phase || best.lossK > limL)));
+      }
+      return heightLimited.get(s.targetId);
+    }
     function scenarioIssues(s, index) {
       const out = [],
         path = new Set(pathTo(s.targetId));
@@ -761,17 +847,23 @@
           index,
           local: 0
         });
-      if (s.liquidK > limL || s.remainingSubcoolingK <= 0)
-        out.push({
-          type: 'liquid',
-          target: s.targetId,
-          excess: Math.max(s.liquidK / limL - 1, s.remainingSubcoolingK <= 0 ? 1 : 0),
-          path,
-          scenario: s,
-          group: 0,
-          index,
-          local: 1
-        });
+      if (s.liquidK > limL || s.remainingSubcoolingK <= 0) {
+        const friction = isHeightLimited(s) ? liquidPath(s, key => selected.get(key), false) : null;
+        if (!friction || friction.phase || friction.lossK > limL)
+          out.push({
+            type: 'liquid',
+            target: s.targetId,
+            excess: friction
+              ? Math.max(friction.lossK / limL - 1, friction.phase ? 1 : 0)
+              : Math.max(s.liquidK / limL - 1, s.remainingSubcoolingK <= 0 ? 1 : 0),
+            drops: friction?.drops,
+            path,
+            scenario: s,
+            group: 0,
+            index,
+            local: 1
+          });
+      }
       for (const issue of out) {
         if (issue.type !== 'suction') continue;
         let worst = 0;
@@ -854,7 +946,7 @@
         const current = selected.get(key),
           ix = sizes.indexOf(current);
         if (ix < 0 || ix >= sizes.length - 1) continue;
-        const drop = worstIssue.scenario.lineResults.get(key)?.drop || 0;
+        const drop = worstIssue.drops?.get(key) ?? worstIssue.scenario.lineResults.get(key)?.drop ?? 0;
         const length = edgeById.get(edgeOfKey(key))._lengthM || 1;
         const score = drop / Math.max(length, 0.1) / (diOf(sizes[ix + 1]) ** 2 / diOf(current) ** 2 - 1);
         if (!best || score > best.score) best = {key, score, ix};
@@ -889,22 +981,37 @@
         issues.push({
           targetId: s.targetId,
           type: 'suction',
+          severity: 'critical',
           edgeIds: directEdgeIds(s, 'suction', limS),
-          message: `${s.name}: Druckverlust SL ${s.suctionK.toFixed(2)} K überschreitet ${limS} K.`
+          value: s.suctionK,
+          limit: limS,
+          unit: 'K',
+          message: `${s.name}: Druckverlust SL ${exceeded(s.suctionK, limS, 2)} K überschreitet ${formatNumber(limS)} K.`
         });
+      const byHeight = (s.liquidK > limL + 1e-6 || s.remainingSubcoolingK <= 0) && isHeightLimited(s),
+        heightHint = byHeight
+          ? ' Ursache ist der Höhenunterschied; größere Rohre helfen nicht. Höhe, Unterkühlung und Grenzwert prüfen.'
+          : '';
       if (s.liquidK > limL + 1e-6)
         issues.push({
           targetId: s.targetId,
           type: 'liquid',
+          severity: 'critical',
+          cause: byHeight ? 'height' : undefined,
           edgeIds: directEdgeIds(s, 'liquid', limL),
-          message: `${s.name}: Druckverlust FL ${s.liquidK.toFixed(2)} K überschreitet ${limL} K.`
+          value: s.liquidK,
+          limit: limL,
+          unit: 'K',
+          message: `${s.name}: Druckverlust FL ${exceeded(s.liquidK, limL, 2)} K überschreitet ${formatNumber(limL)} K.${heightHint}`
         });
       if (s.remainingSubcoolingK <= 0)
         issues.push({
           targetId: s.targetId,
           type: 'phase',
+          severity: 'critical',
+          cause: byHeight ? 'height' : undefined,
           edgeIds: pathTo(s.targetId).filter(id => s.lineResults.get(`${id}:liquid`)?.phaseRisk),
-          message: `${s.name}: Flüssigkeit erreicht die Phasengrenze.`
+          message: `${s.name}: Flüssigkeit erreicht die Phasengrenze.${heightHint}`
         });
       for (const [key, r] of s.lineResults) {
         if (key.endsWith(':suction') && r.v > vmax + 1e-6) {
@@ -929,7 +1036,7 @@
             edgeId: edge.id,
             type: 'oil-return',
             severity: critical ? 'critical' : 'check',
-            message: `${s.name} · ${edge.label || 'Rohrstrecke ' + (graph.byId.get(edge.from)?.name || edge.from) + ' ↔ ' + (graph.byId.get(edge.to)?.name || edge.to)}: Steigleitung ${riserVelocity.toFixed(1)} m/s – ${critical ? 'kritisch (unter 5 m/s)' : 'prüfen (unter ' + vmin + ' m/s)'}.`
+            message: `${s.name} · ${edge.label || 'Rohrstrecke ' + (graph.byId.get(edge.from)?.name || edge.from) + ' ↔ ' + (graph.byId.get(edge.to)?.name || edge.to)}: Steigleitung ${fixed(riserVelocity, 1)} m/s – ${critical ? 'kritisch (unter 5 m/s)' : 'prüfen (unter ' + formatNumber(vmin) + ' m/s)'}.`
           });
         }
       }
@@ -943,7 +1050,11 @@
         edgeId,
         targetIds: [...targetIds],
         type: 'velocity',
-        message: `${label}: Sauggasgeschwindigkeit ${velocity.toFixed(1)} m/s überschreitet ${vmax} m/s.`
+        severity: 'critical',
+        value: velocity,
+        limit: vmax,
+        unit: 'm/s',
+        message: `${label}: Sauggasgeschwindigkeit ${exceeded(velocity, vmax, 1)} m/s überschreitet ${formatNumber(vmax)} m/s.`
       });
     }
     const rows = [];
@@ -988,10 +1099,37 @@
           branchCount: runs.length
         });
       }
+    // Kleinster Einzelbetrieb je Steigleitung: nur die kleinste angeschlossene Kühlstelle läuft.
+    // Das ist ein Hinweis außerhalb der eingestellten Lastfälle und ändert die Bewertung nicht.
+    const notices = [];
+    for (const edge of edges) {
+      const targets = terminalsByEdge.get(edge.id);
+      if (!edge.suctionRiser || !(Number(edge.riserLengthM) > 0) || targets.length < 2) continue;
+      const smallest = targets
+          .map(id => finalScenarios.find(s => s.targetId === id))
+          .reduce((a, b) => (b.coolingKW < a.coolingKW ? b : a)),
+        key = `${edge.id}:suction`,
+        line = smallest.lineResults.get(key),
+        r = segment(edge, 'suction', smallest.massByNode.get(smallest.targetId), line.pIn, selected.get(key)),
+        row = rows.find(item => item.edgeId === edge.id && item.type === 'suction');
+      row.partLoadVelocityMS = r.riserVMin;
+      if (r.riserVMin < vmin - 1e-6 && row.riserVelocityMinMS >= vmin - 1e-6)
+        notices.push({
+          type: 'part-load',
+          severity: 'info',
+          edgeId: edge.id,
+          targetId: smallest.targetId,
+          value: r.riserVMin,
+          limit: vmin,
+          unit: 'm/s',
+          message: `Teillast an ${edge.label || `Steigleitung ${graph.byId.get(edge.from)?.name || edge.from} ↔ ${graph.byId.get(edge.to)?.name || edge.to}`}: Läuft nur ${smallest.name}, sinkt die Geschwindigkeit auf ${fixed(r.riserVMin, 1)} m/s (Mindestwert ${formatNumber(vmin)} m/s). Ölrückführung prüfen.`
+        });
+    }
     const valid = issues.length === 0;
     return {
       valid,
       issues,
+      notices,
       rows,
       endpoints: finalScenarios.map(s => ({
         id: s.targetId,
@@ -1015,6 +1153,10 @@
           ...(['R134A', 'R404A', 'R407C', 'R449A', 'R452A'].includes(f)
             ? ['CoolProp 8.0.0 Modellwerte ohne produktbezogene Viskositätsvalidierung']
             : []),
+          usesUsefulSuperheat(settings)
+            ? `Nutzkälte mit ${formatNumber(useful)} K Überhitzung am Verdampfer, Stoffwerte der Saugleitung mit ${formatNumber(sh)} K`
+            : `Die gesamte Sauggasüberhitzung von ${formatNumber(sh)} K zählt als Nutzkälte`,
+          'Teillast nur für die eingestellte Gleichzeitigkeit; kleinster Einzelbetrieb von Steigleitungen als Hinweis',
           'Nicht eingetragene Höhendifferenzen werden als 0 m angenommen',
           'Flüssigkeitstemperatur bleibt entlang des Strangs konstant',
           'Unterkritisches R744; keine Druckgasleitung',
@@ -1033,6 +1175,95 @@
       }
       return out;
     }
+    // Knoten vom Start zur Kühlstelle, ohne den Start selbst.
+    function nodesTo(id) {
+      const out = [];
+      while (id !== graph.start.id) {
+        out.push(id);
+        id = graph.parent.get(id).id;
+      }
+      return out.reverse();
+    }
   }
-  root.RohrRunnerEngine = {calculate, analyze, frictionFactor, diameter: diOf, sizeLabel: sizeLabelOf};
+  // Sammelt alle erkennbaren Eingabefehler, statt beim ersten abzubrechen.
+  function precheck(project, calibration, settings) {
+    const problems = [],
+      nodes = project.nodes || [],
+      edges = project.edges || [],
+      add = (message, target = {}) => problems.push({message, ...target}),
+      starts = nodes.filter(node => node.type === 'start'),
+      degree = new Map(nodes.map(node => [node.id, 0]));
+    for (const edge of edges)
+      for (const id of [edge.from, edge.to]) if (degree.has(id)) degree.set(id, degree.get(id) + 1);
+    if (!starts.length) add('Der Anlagenstart fehlt.', {tool: 'start'});
+    if (starts.length > 1) add('Das Netz hat mehr als einen Anlagenstart.', {nodeId: starts[1].id});
+    if (!nodes.some(node => node.type === 'endpoint')) add('Es gibt noch keine Kühlstelle.', {tool: 'endpoint'});
+    if (!(calibration > 0)) add('Der Plan hat noch keinen Maßstab.', {tool: 'calibrate'});
+    const reached = new Set();
+    if (starts.length === 1) {
+      const neighbours = new Map(nodes.map(node => [node.id, []]));
+      for (const edge of edges) {
+        neighbours.get(edge.from)?.push(edge.to);
+        neighbours.get(edge.to)?.push(edge.from);
+      }
+      const queue = [starts[0].id];
+      while (queue.length) {
+        const id = queue.pop();
+        if (reached.has(id)) continue;
+        reached.add(id);
+        queue.push(...neighbours.get(id));
+      }
+      const connectedEdges = edges.filter(edge => reached.has(edge.from)).length;
+      if (connectedEdges > reached.size - 1)
+        add('Das Netz enthält einen geschlossenen Kreis oder eine doppelte Verbindung.');
+    }
+    for (const node of nodes) {
+      const name = node.name || 'Knoten ohne Namen',
+        connections = degree.get(node.id);
+      if (node.type === 'endpoint' && !(Number(node.coolingKW) > 0))
+        add(`${name}: Leistung fehlt oder ist nicht größer als 0 kW.`, {nodeId: node.id});
+      if (node.type === 'endpoint' && connections > 1)
+        add(`${name}: Eine Kühlstelle hat genau einen Leitungsanschluss.`, {nodeId: node.id});
+      if (!connections) add(`${name} ist nicht angeschlossen.`, {nodeId: node.id});
+      else if (reached.size && !reached.has(node.id))
+        add(`${name} ist nicht mit dem Start verbunden.`, {nodeId: node.id});
+      else if (node.type === 'junction' && connections < 2)
+        add(`${name}: Die Leitung endet ohne Anschluss.`, {nodeId: node.id});
+    }
+    const secondary = settings.mode === 'secondary',
+      common = ['simultaneity', 'fittingsFactor', 'viscosityMarginPercent'],
+      keys = secondary
+        ? [
+            ...(settings.secondaryFluid === 'WATER' ? [] : ['glycolConcentrationMassPercent']),
+            'supplyTemperatureC',
+            'returnTemperatureC',
+            'secondaryMaxVelocityMS',
+            'secondaryPressureLimitKPa',
+            'secondaryRoughnessMicroM'
+          ]
+        : [
+            'evaporationC',
+            'condensationC',
+            'superheatK',
+            'subcoolingK',
+            'suctionLimitK',
+            'liquidLimitK',
+            'maxVelocityMS',
+            'minVelocityMS',
+            'designPressureBar',
+            'roughnessMicroM'
+          ],
+      check = (key, field) => {
+        try {
+          setting(settings, key, field);
+        } catch (error) {
+          add(error.message, {field: error.field});
+        }
+      };
+    for (const key of [...keys, ...common]) check(key);
+    if (!secondary && usesUsefulSuperheat(settings) && Number(settings.superheatK) >= 0.1)
+      check('usefulSuperheatK', ['Nutzüberhitzung am Verdampfer', 0.1, Number(settings.superheatK)]);
+    return problems;
+  }
+  root.RohrRunnerEngine = {calculate, analyze, precheck, frictionFactor, diameter: diOf, sizeLabel: sizeLabelOf};
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -70,6 +70,8 @@ Zuerst wird eine Grund-Enthalpiedifferenz bestimmt:
 Δh₀ = h(Saugzustand am Anlagenstart) − h(Flüssigkeitszustand am Anlagenstart)
 ```
 
+`h(Saugzustand)` wird mit der **Nutzüberhitzung am Verdampfer** gebildet. Nur dieser Anteil der Überhitzung kühlt die Kühlstelle. Ist das optionale Feld leer, zählt wie bisher die gesamte Sauggasüberhitzung als Nutzkälte; das ist nicht konservativ. Entstehen von 25 K nur 6 K im Verdampfer, liegt der Massenstrom je nach Kältemittel etwa 12 bis 17 % höher. Dichte und Viskosität der Saugleitung verwenden weiterhin die gesamte Überhitzung. Das Ergebnis nennt die verwendete Annahme.
+
 Der erste Massenstromansatz je Kühlstelle lautet `Q / Δh₀`. Für die Pfade und Rohrgrößen betrachtet der Solver getrennte Endpunkt-Lastfälle: Eine Ziel-Kühlstelle wird mit 100 % ihrer Leistung angesetzt; alle anderen Kühlstellen laufen mit der eingestellten Gleichzeitigkeit `s`.
 
 Für einen Zweig ergibt sich daraus sinngemäß:
@@ -99,7 +101,7 @@ Eine manuell festgelegte Größe muss in der gewählten Rohrserie enthalten und 
 
 ## 6. Druckverluste
 
-Der Rechenkern verwendet Darcy-Weisbach und einen Swamee-Jain-Näherungswert für turbulente Strömung. Für den laminaren Bereich gilt:
+Der Rechenkern verwendet Darcy-Weisbach und die explizite Näherung nach Haaland für turbulente Strömung. Für den laminaren Bereich gilt:
 
 ```text
 f = 64 / Re                         bei Re < 2300
@@ -139,6 +141,12 @@ Die automatische Wahl beginnt mit der kleinsten druckzulässigen Größe. Für S
 Wird eine Rohrgröße direkt im aktuellen Ergebnis geändert, ist der folgende Lauf eine Nachrechnung: Alle übrigen Rohrgrößen werden für diesen Lauf auf die zuletzt berechneten Größen festgehalten, auch wenn sie in der Oberfläche weiterhin als „Automatisch“ geführt werden. Nur die geänderte Größe darf neu gewählt werden, falls sie ausdrücklich auf „Automatisch“ gestellt wird. Massenströme, Druckverluste, Endpunktwerte und Grenzwertmeldungen werden trotzdem neu gerechnet; neue Grenzwertverletzungen können deshalb sichtbar werden. Ein ausdrücklich gestarteter vollständiger Berechnungslauf dimensioniert automatische Größen wieder neu. Bei veralteten Ergebnissen erfolgt stattdessen ein vollständiger Lauf.
 
 Wenn Grenzverletzungen auftreten, wertet eine Upgrade-Heuristik die betroffenen Pfade aus. Sie vergrößert eine automatische Rohrgröße anhand des Druckverlustanteils und des erwarteten Querschnittsgewinns. Der Schritt hängt von der Überschreitung ab und wird nahe dem Grenzwert kleiner. Manuelle Größen werden nicht geändert. Der Durchlauf ist durch alle möglichen Katalogübergänge des Netzes begrenzt; anschließend wird das Netz erneut ausgewertet und mögliche Grenzverletzungen werden angezeigt.
+
+**Höhenunterschied in der Flüssigkeitsleitung:** Der statische Anteil hängt nicht vom Durchmesser ab. Bei steigender Leitung prüft der Solver deshalb zuerst, ob die Grenze mit der größten Kataloggröße aller automatischen Abschnitte erreichbar wäre. Ist sie das nicht, wird die Leitung nur noch nach ihrem Reibungsanteil gegen dieselbe Grenze ausgelegt. Der Verstoß bleibt sichtbar und nennt den Höhenunterschied als Ursache. Ist die Grenze erreichbar, bleibt es bei der bisherigen Auswahl; knapp unter der Grenze kann das weiterhin große Rohre ergeben. Für die Saugleitung gilt diese Prüfung nicht, weil die Gassäule dort nur einen kleinen Anteil hat.
+
+**Kleinster Einzelbetrieb:** Für jede Saug-Steigleitung mit mehreren Kühlstellen wird zusätzlich die Geschwindigkeit berechnet, wenn nur die kleinste angeschlossene Kühlstelle läuft. Unterschreitet sie den Mindestwert, erscheint ein Hinweis. Er ändert die Bewertung „Grenzen eingehalten“ nicht und ersetzt keinen Nachweis der Ölrückführung. Kühlstellen mit eigener Leistungsregelung können noch weiter darunter liegen.
+
+**Fehlende Eingaben:** Leere Pflichtfelder brechen die Berechnung mit Feldname ab. Sie werden nicht als 0 gerechnet. `precheck` sammelt vor dem Start alle erkennbaren Mängel des Netzes und der Eingaben.
 
 Geprüft werden:
 

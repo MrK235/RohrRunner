@@ -56,6 +56,7 @@
     evaporationC: -10,
     condensationC: 45,
     superheatK: 25,
+    usefulSuperheatK: null,
     subcoolingK: 2,
     suctionLimitK: 2,
     liquidLimitK: 1,
@@ -193,7 +194,9 @@
   function settingsFromUI() {
     const s = {};
     for (const input of document.querySelectorAll('[data-setting]'))
-      s[input.dataset.setting] = input.tagName === 'SELECT' ? input.value : Number(input.value);
+      // Ein leeres Feld ist eine fehlende Angabe, keine Null.
+      s[input.dataset.setting] =
+        input.tagName === 'SELECT' ? input.value : input.value.trim() === '' ? null : Number(input.value);
     return s;
   }
   function hasManualPipeSizes() {
@@ -424,6 +427,8 @@
       '<div class="result-placeholder"><span>◌</span><p>Nach der Berechnung erscheinen hier die summierten Materialgrößen.</p></div>';
     $('issues').replaceChildren();
     $('issues').classList.add('hidden');
+    $('resultNotices').replaceChildren();
+    $('resultNotices').classList.add('hidden');
     $('calculationError').replaceChildren();
     $('calculationError').classList.add('hidden');
     $('exportCsv').classList.add('hidden');
@@ -677,6 +682,7 @@
       'evaporationC',
       'condensationC',
       'superheatK',
+      'usefulSuperheatK',
       'subcoolingK',
       'suctionLimitK',
       'liquidLimitK',
@@ -710,6 +716,7 @@
       secondary ||
         !['R134A', 'R404A', 'R407C', 'R449A', 'R452A'].includes(document.querySelector('[data-setting="fluid"]')?.value)
     );
+    $('usefulSuperheatNote').classList.toggle('hidden', secondary);
     $('secondaryFreezeNote').classList.toggle('hidden', !secondary);
     $('freezeTemperatureField').classList.toggle('hidden', !secondary);
     const concentrationInput = document.querySelector('[data-setting="glycolConcentrationMassPercent"]'),
@@ -723,7 +730,8 @@
       concentrationInput.max = info.max;
       concentrationInput.step = info.manufacturer ? '0.1' : '0.01';
       concentrationLabel.childNodes[0].textContent = `Konzentration (${info.basis})`;
-      concentrationInput.value = Math.max(info.min, Math.min(info.max, Number(concentrationInput.value) || info.min));
+      if (concentrationInput.value.trim() !== '')
+        concentrationInput.value = Math.max(info.min, Math.min(info.max, Number(concentrationInput.value) || info.min));
       $('secondaryFreezeNote').textContent = info.manufacturer
         ? `${info.name}: Konzentration in Vol.-%. Herstellerdaten: ${info.source}${info.recommendedMin ? ` Empfohlene Mindestkonzentration: ${info.recommendedMin} Vol.-%.` : ''}`
         : 'Stoffwerte stammen aus dem CoolProp-Modell; Handelsinhibitoren sind nicht enthalten.';
@@ -3417,6 +3425,95 @@
     endpoints.append(endpointTable);
     box.append(endpoints, pipeGroup);
   }
+  // Meldung anklickbar machen: markiert die betroffene Leitung oder Kühlstelle im Plan.
+  function linkToPlan(element, issue) {
+    const targetEdge = issue.edgeId || issue.edgeIds?.find(id => project.edges.some(edge => edge.id === id)),
+      targetNode = issue.targetId || issue.targetIds?.find(id => project.nodes.some(node => node.id === id));
+    if (!targetEdge && !targetNode) return;
+    makeActionable(element, 'Betroffenes Element im Plan markieren', () =>
+      showInPlan(targetEdge ? {kind: 'edge', id: targetEdge} : {kind: 'node', id: targetNode})
+    );
+  }
+  function makeActionable(element, title, action) {
+    element.tabIndex = 0;
+    element.setAttribute('role', 'button');
+    element.title = title;
+    element.addEventListener('click', action);
+    element.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      action();
+    });
+  }
+  function showInPlan(target) {
+    selection = target;
+    drawNetwork();
+    updateSelection();
+    centerOnSelection();
+    stage.focus({preventScroll: true});
+  }
+  // Hinweise außerhalb der eingestellten Lastfälle und die Annahmen der Rechnung.
+  function renderNotices(result) {
+    const box = $('resultNotices');
+    box.replaceChildren();
+    for (const notice of result.notices || []) {
+      const item = document.createElement('div');
+      item.className = 'issue notice';
+      item.textContent = notice.message;
+      linkToPlan(item, notice);
+      box.append(item);
+    }
+    const assumptions = result.model?.assumptions || [];
+    if (assumptions.length) {
+      const details = document.createElement('details'),
+        summary = document.createElement('summary'),
+        list = document.createElement('ul');
+      details.className = 'assumptions';
+      summary.textContent = 'Annahmen dieser Berechnung';
+      for (const text of assumptions) {
+        const entry = document.createElement('li');
+        entry.textContent = text;
+        list.append(entry);
+      }
+      details.append(summary, list);
+      box.append(details);
+    }
+    box.classList.toggle('hidden', !box.childElementCount);
+  }
+  // Alle fehlenden Angaben auf einmal, jeweils mit Sprung zur betroffenen Stelle.
+  function showProblems(problems) {
+    const box = $('calculationError'),
+      title = document.createElement('p');
+    title.className = 'problem-title';
+    title.textContent =
+      problems.length === 1
+        ? 'Vor der Berechnung fehlt noch:'
+        : `Vor der Berechnung fehlen noch ${problems.length} Angaben:`;
+    box.replaceChildren(title);
+    for (const problem of problems) {
+      const item = document.createElement('div');
+      item.className = 'issue';
+      item.textContent = problem.message;
+      const input = problem.field && document.querySelector(`[data-setting="${problem.field}"]`);
+      if (input) {
+        showFieldError(input, problem.message);
+        makeActionable(item, 'Zum Eingabefeld', () => {
+          setInspectorTab('panelCalculation');
+          const group = input.closest('details');
+          if (group) group.open = true;
+          input.focus();
+        });
+      } else if (problem.nodeId)
+        makeActionable(item, 'Im Plan zeigen', () => showInPlan({kind: 'node', id: problem.nodeId}));
+      else if (problem.tool === 'calibrate') makeActionable(item, 'Maßstab festlegen', () => $('calibrate').click());
+      else if (problem.tool) makeActionable(item, 'Werkzeug wählen', () => setTool(problem.tool));
+      box.append(item);
+    }
+    box.classList.remove('hidden');
+    $('calcBadge').className = 'badge warning';
+    $('calcBadge').innerHTML = '<i></i><span>EINGABEN PRÜFEN</span>';
+    setInspectorTab('panelCalculation');
+  }
   function showResult(result, elapsed) {
     dirty = false;
     project.resultStale = false;
@@ -3427,32 +3524,13 @@
         const div = document.createElement('div');
         div.className = 'issue ' + (issue.severity || '');
         div.textContent = issue.message;
-        const targetEdge = issue.edgeId || issue.edgeIds?.find(id => project.edges.some(edge => edge.id === id)),
-          targetNode = issue.targetId || issue.targetIds?.find(id => project.nodes.some(node => node.id === id));
-        if (targetEdge || targetNode) {
-          div.tabIndex = 0;
-          div.setAttribute('role', 'button');
-          div.title = 'Betroffenes Element im Plan markieren';
-          const focus = () => {
-            selection = targetEdge ? {kind: 'edge', id: targetEdge} : {kind: 'node', id: targetNode};
-            drawNetwork();
-            updateSelection();
-            centerOnSelection();
-            stage.focus({preventScroll: true});
-          };
-          div.addEventListener('click', focus);
-          div.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              focus();
-            }
-          });
-        }
+        linkToPlan(div, issue);
         $('issues').append(div);
       }
     } else {
       $('issues').classList.add('hidden');
     }
+    renderNotices(result);
     $('calcBadge').className = `badge ${result.valid ? 'valid' : 'warning'}`;
     $('calcBadge').title = elapsed > 0 ? `Rechenzeit ${format(elapsed / 1000, 1)} s` : '';
     $('calcBadge').innerHTML = `<i></i><span>${result.valid ? 'GRENZEN EINGEHALTEN' : 'PRÜFEN'}</span>`;
@@ -3552,15 +3630,25 @@
       const sizeCell = (type, row) => cell('size-cell', selectFor(type, row));
       const velocity = document.createElement('div');
       velocity.className = 'result-cell velocity-cell';
-      velocity.innerHTML = `<span>SL ${format(sl?.velocityMS, 1)}<i class="unit"> m/s</i></span><span>FL ${format(fl?.velocityMS, 1)}<i class="unit"> m/s</i></span>`;
+      const dropState = type =>
+          result.issues.some(
+            issue =>
+              (issue.type === type || (issue.type === 'phase' && type === 'liquid')) && issue.edgeIds?.includes(edge.id)
+          )
+            ? 'limit'
+            : '',
+        velocityState = result.issues.some(issue => issue.type === 'velocity' && issue.edgeId === edge.id)
+          ? 'limit'
+          : '';
+      velocity.innerHTML = `<span class="${velocityState}">SL ${format(sl?.velocityMS, 1)}<i class="unit"> m/s</i></span><span>FL ${format(fl?.velocityMS, 1)}<i class="unit"> m/s</i></span>`;
       const body = document.createElement('div');
       body.className = 'result-section-row';
       body.append(
         cell('metric-cell length-cell', unitNode(format(sl?.lengthM ?? fl?.lengthM, 1), 'm')),
         sizeCell('suction', sl),
         sizeCell('liquid', fl),
-        cell('metric-cell', unitNode(format(sl?.temperatureDropK, 2), 'K')),
-        cell('metric-cell', unitNode(format(fl?.temperatureDropK, 2), 'K')),
+        cell(`metric-cell ${dropState('suction')}`, unitNode(format(sl?.temperatureDropK, 2), 'K')),
+        cell(`metric-cell ${dropState('liquid')}`, unitNode(format(fl?.temperatureDropK, 2), 'K')),
         velocity
       );
       group.addEventListener('click', event => {
@@ -3656,6 +3744,11 @@
       return;
     }
     project.settings = settingsFromUI();
+    const problems = RohrRunnerEngine.precheck(project, project.calibration, project.settings);
+    if (problems.length) {
+      showProblems(problems);
+      return;
+    }
     const start = performance.now(),
       id = ++runId;
     clearInterval(calculationStatusTimer);
@@ -3792,6 +3885,8 @@
     $('calculate').innerHTML = '<span>Netz berechnen</span>';
     $('issues').replaceChildren();
     $('issues').classList.add('hidden');
+    $('resultNotices').replaceChildren();
+    $('resultNotices').classList.add('hidden');
     $('results').dataset.hasResult = '';
     $('results').innerHTML =
       '<div class="result-placeholder"><span>◌</span><p>Berechnung zurückgesetzt. Netz bei Bedarf neu berechnen.</p></div>';
@@ -3855,15 +3950,16 @@
         ? 'Prüfen'
         : 'OK';
   };
-  const csvIssues = issues => [
+  const csvIssues = (issues, notices = []) => [
     ['Hinweise'],
-    ...(issues.length
+    ...(issues.length || notices.length
       ? [
           ['Bewertung', 'Meldung'],
           ...issues.map(issue => [
             issue.severity === 'critical' ? 'Kritisch' : 'Prüfen',
             csvSafeLabel(issue.message || '')
-          ])
+          ]),
+          ...notices.map(notice => ['Hinweis', csvSafeLabel(notice.message || '')])
         ]
       : [['Keine Hinweise – alle Grenzwerte eingehalten.']])
   ];
@@ -3956,6 +4052,7 @@
       ['Verdampfungstemperatur', csvNumber(settings.evaporationC), '°C'],
       ['Verflüssigungstemperatur', csvNumber(settings.condensationC), '°C'],
       ['Sauggasüberhitzung', csvNumber(settings.superheatK), 'K'],
+      ['davon Nutzüberhitzung am Verdampfer', csvNumber(settings.usefulSuperheatK ?? settings.superheatK), 'K'],
       ['Unterkühlung', csvNumber(settings.subcoolingK), 'K'],
       ['Druckverlust Saugleitung max.', csvNumber(settings.suctionLimitK), 'K'],
       ['Druckverlust Flüssigkeitsleitung max.', csvNumber(settings.liquidLimitK), 'K'],
@@ -4033,7 +4130,10 @@
       ],
       ...pipeLines,
       [],
-      ...csvIssues(issues)
+      ...csvIssues(issues, result.notices),
+      ...(result.model?.assumptions?.length
+        ? [[], ['Annahmen'], ...result.model.assumptions.map(text => [csvSafeLabel(text)])]
+        : [])
     ];
     return csvText(rows);
   }
@@ -4420,6 +4520,8 @@
     $('calculate').innerHTML = '<span>Netz berechnen</span>';
     $('issues').replaceChildren();
     $('issues').classList.add('hidden');
+    $('resultNotices').replaceChildren();
+    $('resultNotices').classList.add('hidden');
     $('results').dataset.hasResult = '';
     $('results').innerHTML =
       '<div class="result-placeholder"><span>◌</span><p>Berechnung starten, um Rohrgrößen und Druckverluste zu ermitteln.</p></div>';
