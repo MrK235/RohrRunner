@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { start, flow } from './helpers.mjs';
+import { start, flow, parallel } from './helpers.mjs';
 
 const session = await start();
 test.after(() => session.stop());
@@ -32,7 +32,7 @@ const rendered = app => app.page.waitForFunction(() => {
   return count(0.35, 0.55, 0.3, 0.2, (r, g, b) => r > 150 && g < 80 && b < 80) > 0.95 && count(0.07, 0.08, 0.6, 0.1, r => r < 90) > 0.02;
 }, { timeout: 15000 });
 
-test('PDF und Direktstart', { concurrency: 3 }, async t => {
+test('PDF und Direktstart', { concurrency: parallel(3) }, async t => {
   await Promise.all([
     flow(session, t, 'Plan mit Text und JPEG-2000-Bild wird dargestellt, exportiert und wieder geladen', async app => {
       await app.newProject();
@@ -56,7 +56,8 @@ test('PDF und Direktstart', { concurrency: 3 }, async t => {
       await app.page.reload({ waitUntil: 'load' });
       await app.click('#welcomeProjects');
       await app.page.waitForSelector('[data-project-action="open"]');
-      await app.click('[data-project-action="open"]');
+      // Die Liste kann beim Öffnen des Dialogs noch einmal neu gezeichnet werden.
+      await app.page.$eval('[data-project-action="open"]', button => button.click());
       await rendered(app);
     }),
     flow(session, t, 'beschädigte PDF wird abgewiesen, das Projekt bleibt', async app => {

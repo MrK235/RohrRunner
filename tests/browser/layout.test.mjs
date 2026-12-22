@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { start, flow } from './helpers.mjs';
+import { start, flow, parallel } from './helpers.mjs';
 
 const session = await start();
 test.after(() => session.stop());
@@ -15,7 +15,7 @@ const overflowing = app => app.page.evaluate(() => {
 });
 const setWidth = (app, width) => app.page.evaluate(value => document.documentElement.style.setProperty('--inspector-width', `${value}px`), width);
 
-test('Oberfläche im Browser', { concurrency: 4 }, async t => {
+test('Oberfläche im Browser', { concurrency: parallel(4) }, async t => {
   const sub = (...args) => flow(session, t, ...args);
   await Promise.all([
     ...['refrigerant', 'secondary'].map(mode => sub(`Ergebnistabelle passt in jede Leistenbreite: ${mode}`, async app => {
@@ -32,7 +32,7 @@ test('Oberfläche im Browser', { concurrency: 4 }, async t => {
       await app.sample();
       const calculate = async () => {
         await app.page.keyboard.down('Control'); await app.page.keyboard.press('Enter'); await app.page.keyboard.up('Control');
-        await app.page.waitForFunction(() => document.querySelector('#calcBadge.valid, #calcBadge.warning'));
+        await app.page.waitForFunction(() => document.querySelector('#calcBadge.valid, #calcBadge.warning'), { timeout: 60000 });
       };
       await calculate();
       await app.setting('evaporationC', '-12');

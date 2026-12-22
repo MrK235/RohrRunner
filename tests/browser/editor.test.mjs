@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { start, flow } from './helpers.mjs';
+import { start, flow, parallel } from './helpers.mjs';
 
 const session = await start();
 test.after(() => session.stop());
 
-test('Editor im Browser', { concurrency: 4 }, async t => {
+test('Editor im Browser', { concurrency: parallel(4) }, async t => {
   const sub = (...args) => flow(session, t, ...args);
   await Promise.all([
     sub('zeichnen, rechnen und rückgängig machen', async app => {
@@ -41,7 +41,9 @@ test('Editor im Browser', { concurrency: 4 }, async t => {
       await app.click('#undo');
       assert.equal(await app.value('#scaleInput'), '0,05');
       await app.click('#tabTerminals');
-      assert.match(await app.text('.edge-card .terminal-card-length strong'), /^(25|15),0 m$/);
+      // Chromium rundet Mausklicks auf ganze Bildschirmpixel; 0,1 m sind zwei Planpunkte.
+      const length = Number((await app.text('.edge-card .terminal-card-length strong')).replace(' m', '').replace(',', '.'));
+      assert.ok([25, 15].some(expected => Math.abs(length - expected) < 0.11), `${length} m`);
       await app.field('#projectName', 'Anderer Name');
       await app.click('#undo');
       assert.equal(await app.value('#projectName'), 'Neues Rohrnetz');

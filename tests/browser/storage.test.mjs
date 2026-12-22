@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { start, flow } from './helpers.mjs';
+import { start, flow, parallel } from './helpers.mjs';
 
 const session = await start();
 test.after(() => session.stop());
@@ -31,10 +31,12 @@ const reopen = async (app, name) => {
     return Boolean(row);
   }, name);
   assert.ok(found, `Projekt ${name} fehlt in der Liste`);
-  await app.page.waitForFunction(() => !document.getElementById('projectsDialog').open);
+  await app.page.waitForFunction(() => !document.getElementById('projectsDialog').open).catch(async error => {
+    throw new Error(`${name} wurde nicht geöffnet: ${await app.text('#toastText')} ${app.errors.join(' | ')}`, { cause: error });
+  });
 };
 
-test('Speichern im Browser', { concurrency: 4 }, async t => {
+test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
   const sub = (...args) => flow(session, t, ...args);
   await Promise.all([
     sub('Plan ohne Netz bleibt nach dem Neuladen erhalten und behält den Projektnamen', async app => {
