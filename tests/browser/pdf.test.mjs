@@ -54,10 +54,7 @@ test('PDF und Direktstart', { concurrency: parallel(3) }, async t => {
       assert.ok(exported.size > 2000);
       await app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert');
       await app.page.reload({ waitUntil: 'load' });
-      await app.click('#welcomeProjects');
-      await app.page.waitForSelector('[data-project-action="open"]');
-      // Die Liste kann beim Öffnen des Dialogs noch einmal neu gezeichnet werden.
-      await app.page.$eval('[data-project-action="open"]', button => button.click());
+      await app.openProject();
       await rendered(app);
     }),
     flow(session, t, 'beschädigte PDF wird abgewiesen, das Projekt bleibt', async app => {
