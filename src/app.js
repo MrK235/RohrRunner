@@ -128,13 +128,14 @@
     shell = document.querySelector('.shell');
   const setInspectorWidth = value => {
     const width = Math.max(300, Math.min(600, Math.min(window.innerWidth - 420, value)));
-    shell.style.setProperty('--inspector-width', width + 'px');
+    document.documentElement.style.setProperty('--inspector-width', width + 'px');
     resizeHandle.setAttribute('aria-valuenow', String(Math.round(width)));
   };
+  const defaultInspectorWidth = window.innerWidth >= 1400 ? 490 : 390;
   try {
-    setInspectorWidth(Number(localStorage.getItem('rohrrunner.inspectorWidth.v1')) || 390);
+    setInspectorWidth(Number(localStorage.getItem('rohrrunner.inspectorWidth.v1')) || defaultInspectorWidth);
   } catch {
-    setInspectorWidth(390);
+    setInspectorWidth(defaultInspectorWidth);
   }
   resizeHandle.addEventListener('pointerdown', event => {
     resizeHandle.setPointerCapture(event.pointerId);
@@ -306,8 +307,7 @@
       clearInterval(calculationStatusTimer);
       calculationStatusTimer = null;
       abortWorkerJobs();
-      $('calculate').disabled = false;
-      $('calculate').innerHTML = '<span>Netz berechnen</span>';
+      setCalculating(false);
     }
     if (project.lastResult) {
       project.resultStale = true;
@@ -323,7 +323,7 @@
     $('calcBadge').className = 'badge draft';
     $('calcBadge').innerHTML = '<i></i> ENTWURF';
     $('calcBadge').title = '';
-    $('calculate').classList.remove('ready');
+    syncCalculateTop();
     $('exportCsv').classList.add('hidden');
     $('exportMaterialsCsv').classList.add('hidden');
     if ($('results').dataset.hasResult === '1') markResultsStale();
@@ -470,13 +470,29 @@
       worker = null;
     }
   }
+  function setCalculating(busy) {
+    $('calculate').disabled = busy;
+    $('calculate').innerHTML = busy
+      ? '<span>Berechnung läuft …</span><b class="spinner">◌</b>'
+      : '<span>Netz berechnen</span>';
+    syncCalculateTop();
+  }
+  // Die Schaltfläche in der Kopfzeile zeigt, ob das Ergebnis noch zum Netz passt.
+  function syncCalculateTop() {
+    const button = $('calculateTop'),
+      busy = $('calculate').disabled,
+      fresh = Boolean(project.lastResult && !project.resultStale);
+    button.disabled = busy;
+    button.classList.toggle('fresh', fresh && !busy);
+    button.textContent = busy ? 'Rechnet …' : fresh ? 'Aktuell' : project.lastResult ? 'Neu berechnen' : 'Berechnen';
+    button.title = fresh ? 'Ergebnis ist aktuell · erneut berechnen (Strg+Enter)' : 'Netz berechnen (Strg+Enter)';
+  }
   function stopPreviousCalculation() {
     runId++;
     clearInterval(calculationStatusTimer);
     calculationStatusTimer = null;
     abortWorkerJobs();
-    $('calculate').disabled = false;
-    $('calculate').innerHTML = '<span>Netz berechnen</span>';
+    setCalculating(false);
   }
   function clearResultsView() {
     $('results').dataset.hasResult = '';
@@ -506,8 +522,8 @@
   }
   function renderProjectList() {
     const list = $('projectList');
-    if (!list) return;
-    store
+    if (!list) return null;
+    return store
       .list()
       .then(records => {
         records.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -840,6 +856,7 @@
     drawNetwork();
     renderTerminals();
     renderEdges();
+    applyListFilter();
     $('networkCount').textContent = `${project.nodes.length} Knoten · ${project.edges.length} Leitungen`;
     syncCalculationMode();
     updateSelection();
@@ -1141,16 +1158,12 @@
     if (!pdf) {
       const guide = document.createElementNS(svgNS, 'g');
       guide.classList.add('grid');
-      for (let x = 0; x < 1200; x += 40) {
-        const l = document.createElementNS(svgNS, 'path');
-        l.setAttribute('d', `M${x} 0V800`);
-        guide.append(l);
-      }
-      for (let y = 0; y < 800; y += 40) {
-        const l = document.createElementNS(svgNS, 'path');
-        l.setAttribute('d', `M0 ${y}H1200`);
-        guide.append(l);
-      }
+      const lines = document.createElementNS(svgNS, 'path');
+      let d = '';
+      for (let x = 0; x <= 1200; x += 40) d += `M${x} 0V800`;
+      for (let y = 0; y <= 800; y += 40) d += `M0 ${y}H1200`;
+      lines.setAttribute('d', d);
+      guide.append(lines);
       net.append(guide);
     }
     const visibleCalibration =
@@ -1452,6 +1465,8 @@
     pipeCornerHistory = [];
     pipeStartSplit = false;
   }
+  // Erst nach dem Schließen von Startbildschirm oder Dialog ist die Zeichenfläche wieder fokussierbar.
+  const focusStage = () => setTimeout(() => stage.focus({preventScroll: true}));
   function setTool(value) {
     if (value !== 'calibrate') {
       calibrationPending = false;
@@ -2474,7 +2489,16 @@
       : edge
         ? `Leitung ${nodeName(edge.from)} ↔ ${nodeName(edge.to)}`
         : 'Keine Auswahl';
+    const empty = !node && !edge && !multiSelection.size;
+    for (const [id, label] of [
+      ['duplicateSelection', 'Auswahl duplizieren (Strg+D)'],
+      ['deleteSelection', 'Auswahl löschen (Entf)']
+    ]) {
+      $(id).disabled = empty;
+      $(id).title = empty ? `${label} · zuerst etwas im Plan auswählen` : label;
+    }
     syncResultSelection();
+    revealSelection();
   }
   function riserLengthFor(edge) {
     return edge.pipeRiser ? Math.max(0, Number(edge.pipeRiserLengthM) || 0) : 0;
@@ -2517,6 +2541,36 @@
     for (const row of document.querySelectorAll('.edge-card[data-edge-card]'))
       row.classList.toggle('selected', selection?.kind === 'edge' && row.dataset.edgeCard === selection.id);
   }
+  // Holt den Eintrag zur Auswahl in der sichtbaren Liste in den Blick, aber nur bei neuer Auswahl.
+  function revealSelection() {
+    if (revealSelection.last === selection?.id) return;
+    revealSelection.last = selection?.id;
+    const card =
+      selection &&
+      document.querySelector(
+        '.inspector-panel:not([hidden]) :is(.terminal-card,.result-section,.endpoint-result).selected'
+      );
+    if (!card) return;
+    const group = card.closest('details:not([open])');
+    if (group) group.open = true;
+    card.classList.remove('filtered');
+    card.scrollIntoView({block: 'nearest'});
+  }
+  // Suche über Kühlstellen und Rohrstrecken; erst bei längeren Listen sichtbar.
+  function applyListFilter() {
+    const cards = [...document.querySelectorAll('#panelTerminals .terminal-card')],
+      query = $('listFilter').value.trim().toLocaleLowerCase('de');
+    $('listFilter').closest('label').hidden = cards.length < 9;
+    for (const card of cards) {
+      const text =
+        card.querySelector('.terminal-name input')?.value || card.querySelector('.edge-card-head b')?.textContent || '';
+      card.classList.toggle(
+        'filtered',
+        cards.length >= 9 && !card.classList.contains('selected') && !text.toLocaleLowerCase('de').includes(query)
+      );
+    }
+  }
+  $('listFilter').addEventListener('input', applyListFilter);
   function updateHistoryButtons() {
     $('undo').disabled = !history.length;
     $('redo').disabled = !future.length;
@@ -2970,7 +3024,7 @@
   }
   function appendSizeOptions(select, options, autoSizeId) {
     const autoSize = options.find(size => size.id === autoSizeId);
-    select.append(new Option(autoSize ? `${autoSize.label} (auto)` : 'Automatisch', 'auto'));
+    select.append(new Option(autoSize ? `${autoSize.label.replace(/ mm$/, '')} auto` : 'Automatisch', 'auto'));
     for (const size of options) select.append(new Option(size.label, size.id));
   }
   function autoSizeIdFor(edge, type, row) {
@@ -3583,7 +3637,7 @@
       renderSecondaryResult(result, box);
       $('exportCsv').classList.remove('hidden');
       $('exportMaterialsCsv').classList.remove('hidden');
-      $('calculate').classList.add('ready');
+      syncCalculateTop();
       if (!RohrStoffdaten.secondaryInfo(result.secondary.fluid).manufacturer)
         $('secondaryFreezeNote').textContent =
           `Gefrierpunkt des Stoffdatenmodells: ${format(result.secondary.freezeTemperatureC, 1)} °C. Handelsinhibitoren, Rohrdruckgrenzen und konkrete Werkstofffreigaben sind nicht geprüft.`;
@@ -3744,7 +3798,7 @@
     box.append(endpoints, pipeGroup);
     $('exportCsv').classList.remove('hidden');
     $('exportMaterialsCsv').classList.remove('hidden');
-    $('calculate').classList.add('ready');
+    syncCalculateTop();
     drawNetwork();
     scheduleSave();
     setInspectorTab('panelResults');
@@ -3796,16 +3850,15 @@
     };
     updateRunningStatus();
     calculationStatusTimer = setInterval(updateRunningStatus, 250);
-    $('calculate').disabled = true;
-    $('calculate').innerHTML = '<span>Berechnung läuft …</span><b class="spinner">◌</b>';
+    setCalculating(true);
     $('issues').classList.add('hidden');
     $('calculationError').classList.add('hidden');
+    hideToast();
     const done = (result, error) => {
       if (id !== runId) return;
       clearInterval(calculationStatusTimer);
       calculationStatusTimer = null;
-      $('calculate').disabled = false;
-      $('calculate').innerHTML = '<span>Netz berechnen</span>';
+      setCalculating(false);
       if (error) {
         $('calculationError').classList.remove('hidden');
         $('calculationError').innerHTML = `<div class="issue">${escapeHtml(error)}</div>`;
@@ -3917,9 +3970,7 @@
     $('calcBadge').className = 'badge draft';
     $('calcBadge').innerHTML = '<i></i> ENTWURF';
     $('calcBadge').title = '';
-    $('calculate').disabled = false;
-    $('calculate').classList.remove('ready');
-    $('calculate').innerHTML = '<span>Netz berechnen</span>';
+    setCalculating(false);
     $('issues').replaceChildren();
     $('issues').classList.add('hidden');
     $('resultNotices').replaceChildren();
@@ -4552,8 +4603,7 @@
     $('calcBadge').className = 'badge draft';
     $('calcBadge').innerHTML = '<i></i> ENTWURF';
     $('calcBadge').title = '';
-    $('calculate').disabled = false;
-    $('calculate').innerHTML = '<span>Netz berechnen</span>';
+    setCalculating(false);
     $('issues').replaceChildren();
     $('issues').classList.add('hidden');
     $('resultNotices').replaceChildren();
@@ -4578,6 +4628,7 @@
     $('calculationError').replaceChildren();
     $('calculationError').classList.add('hidden');
     setInspectorTab('panelTerminals');
+    focusStage();
     return true;
   }
   $('importProject').onclick = () => $('projectFile').click();
@@ -4648,11 +4699,12 @@
   };
   $('projectsButton').onclick = () => {
     $('projectsDialog').showModal();
-    renderProjectList();
+    renderProjectList()?.then(() => $('projectList').querySelector('[data-project-action="open"]')?.focus());
   };
   $('newProjectFromList').onclick = async () => {
     await resetProject(true);
     if ($('projectsDialog').open) $('projectsDialog').close();
+    focusStage();
   };
   $('projectList').addEventListener('click', async e => {
     const button = e.target.closest('[data-project-action]');
@@ -4753,6 +4805,7 @@
   $('exportCsv').onclick = exportCsv;
   $('exportMaterialsCsv').onclick = exportMaterialCsv;
   $('calculate').onclick = () => calculate();
+  $('calculateTop').onclick = () => runCalculation();
   $('deleteSelection').onclick = onDelete;
   $('duplicateSelection').onclick = duplicateSelection;
   $('undo').onclick = undo;
@@ -4965,6 +5018,23 @@
     applyPlanDim(planDimmed);
     try {
       localStorage.setItem('rohrrunner.planDim.v1', planDimmed ? '1' : '0');
+    } catch {}
+  };
+  let gridHidden = false;
+  try {
+    gridHidden = localStorage.getItem('rohrrunner.gridHidden.v1') === '1';
+  } catch {}
+  const applyGrid = () => {
+    stage.classList.toggle('grid-hidden', gridHidden);
+    $('toggleGrid').setAttribute('aria-pressed', String(!gridHidden));
+    $('toggleGrid').classList.toggle('active', !gridHidden);
+  };
+  applyGrid();
+  $('toggleGrid').onclick = () => {
+    gridHidden = !gridHidden;
+    applyGrid();
+    try {
+      localStorage.setItem('rohrrunner.gridHidden.v1', gridHidden ? '1' : '0');
     } catch {}
   };
   $('zoomIn').onclick = () =>
