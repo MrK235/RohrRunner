@@ -6,23 +6,21 @@ Diese Datei hält reproduzierbare Defekte und für Nutzende sichtbare Einschrän
 
 Der [Code Review vom 26. November 2026](docs/reviews/2026-11-26/REVIEW.md) untersucht Version **1.2.5** (`2d36441`). Der [Folgebericht](docs/reviews/2026-11-26/FOLLOWUP.md) hält die Korrekturen und verbleibenden Prüflücken fest. Die Version blieb unverändert.
 
-Der [Code Review vom 22. Dezember 2026](docs/reviews/2026-12-22/REVIEW.md) untersucht Version **1.2.9** (`20aba2d`) einschließlich UI/UX und nennt alle Befunde N01–N20 sowie mögliche Erweiterungen.
+Der [Code Review vom 22. Dezember 2026](docs/reviews/2026-12-22/REVIEW.md) untersucht Version **1.2.9** (`20aba2d`) einschließlich UI/UX und nennt die Befunde N01–N20 sowie mögliche Erweiterungen. Der [Folgebericht](docs/reviews/2026-12-22/FOLLOWUP.md) hält die Umsetzung fest; N01 und N03–N20 sind bearbeitet.
 
 | ID | Priorität | Befund | Vorläufige Umgehung |
 | --- | --- | --- | --- |
-| N01 | P1 | Leere Zahlenfelder der Berechnung zählen als 0 und können ein scheinbar gültiges Ergebnis liefern. | Vor dem Berechnen alle Eingabefelder auf Vollständigkeit prüfen. |
-| N02 | P1, fachlich zu klären | Die gesamte Sauggasüberhitzung zählt als Nutzkälte; bei kleinerer Nutzüberhitzung ist der Massenstrom zu niedrig. | Eingestellte Überhitzung fachlich prüfen. |
-| N03 | P1 | Die Automatik vergrößert die Flüssigkeitsleitung auch dann, wenn allein der Höhenunterschied die Grenze überschreitet. | Bei Kühlstellen oberhalb des Starts Größe manuell wählen und Unterkühlung prüfen. |
-| N04–N12 | P2 | Unter anderem Rückgängig, Ergebnisbreite (R09 erneut), Fangbereich, verwaiste T-Stücke, CSV-Einstufung (R08, Kältemittel), Teillast und Speichern. | Siehe Review vom 22. Dezember; Seitenleiste für Ergebnisse auf mindestens 490 px ziehen. |
+| N21 | P2 | Eine im Kältemittelmodus eingetragene Steigleitungslänge zählt im Kälteträgermodus in der Längenanzeige, aber nicht in der Berechnung. | Länge im Kälteträgermodus als zusätzliche Rohrleitung eintragen und die Steigleitung abwählen. |
+| N02 | P1, fachlich zu klären | Ohne Angabe der Nutzüberhitzung zählt die gesamte Sauggasüberhitzung als Nutzkälte; der Massenstrom kann zu niedrig sein. | Feld „davon Nutzüberhitzung“ ausfüllen. |
 
-R04 ist laut [zweitem Folgebericht](docs/reviews/2026-11-26/FOLLOWUP-2.md) umgesetzt und durch Tests abgesichert. R01–R03, R05–R07 und R11 sind mit den dokumentierten Regressionsfällen behoben beziehungsweise mitigiert. R10 ist für den reproduzierten Mischdatensatz durch eine Momentaufnahme korrigiert; eine Speicherwarteschlange ist vorhanden, der Betrieb in mehreren Fenstern ist nicht abgesichert. Zu R10 wurde kein Datenverlust im Browser nachgewiesen; ein importierter Plan ohne Netz wird dagegen nicht gespeichert (N10).
+R04 ist laut [zweitem Folgebericht](docs/reviews/2026-11-26/FOLLOWUP-2.md) umgesetzt und durch Tests abgesichert. R01–R03, R05–R07 und R11 sind mit den dokumentierten Regressionsfällen behoben beziehungsweise mitigiert. R10 ist für den reproduzierten Mischdatensatz durch eine Momentaufnahme korrigiert; eine Speicherwarteschlange ist vorhanden, und Änderungen aus einem anderen Fenster werden erkannt (N10).
 
 ## Bekannte Einschränkungen
 
 | Bereich | Verhalten | Auswirkung / Umgehung |
 | --- | --- | --- |
 | PWA-Cache | Die PWA wird beim ersten Aufruf über HTTPS oder localhost installiert und cached anschließend die lokalen Laufzeitdateien. | Vor der ersten erfolgreichen Cache-Installation ist der Offline-Betrieb noch nicht verfügbar. |
-| Direktstart mit `file://` | Die App versucht einen Blob-Worker aus dem eingebetteten Bundle; bei blockiertem Worker fällt sie auf den Hauptthread zurück. | Im Rückfall kann die Oberfläche bei umfangreichen Netzen blockieren. Der reale Direktstart wurde im Review nicht browserübergreifend geprüft. |
+| Direktstart mit `file://` | Die App versucht einen Blob-Worker aus dem eingebetteten Bundle; bei blockiertem Worker fällt sie auf den Hauptthread zurück. | Im Rückfall kann die Oberfläche bei umfangreichen Netzen blockieren. Der Direktstart ist in Firefox getestet, in anderen Browsern nicht. |
 | Mehrseitige Pläne | Es wird Seite 1 der gewählten PDF angezeigt und verwendet. | Weitere PDF-Seiten müssen separat bereitgestellt werden; Seitenwechsel ist nicht implementiert. |
 | Browser-Speicher | IndexedDB speichert Projekte einschließlich PDF lokal im verwendeten Browserprofil. | Browserdaten können durch Nutzende oder Browserverwaltung gelöscht werden; für Austausch und externe Sicherung `.rohrrunner` exportieren. |
 | Tastaturbedienung | Knoten und Strecken können über die fokussierbare Zeichenfläche und die SVG-Elemente aktiviert werden. | Freies Verschieben vorhandener Netzobjekte erfolgt weiterhin per Pointer; diese Bearbeitung ist nicht vollständig per Tastatur möglich. |

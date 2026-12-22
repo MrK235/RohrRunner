@@ -13,22 +13,22 @@ RohrRunner ist eine lokale Browseranwendung zur grafischen Erfassung und technis
 
 ## Schnellstart
 
-1. Unter Windows `RohrRunner.bat`, unter Linux `./RohrRunner.sh` starten; beide Skripte starten den lokalen Server und öffnen RohrRunner im Browser. Alternativ kann `index.html` direkt geöffnet werden.
+1. Unter Windows `RohrRunner.bat`, unter Linux `./RohrRunner.sh` starten; beide Skripte starten den lokalen Server und öffnen RohrRunner im Browser. Läuft RohrRunner bereits, öffnet sich nur der Browser; beendet wird der Server mit Strg+C oder durch Schließen des Fensters. Alternativ kann `index.html` direkt geöffnet werden.
 2. Optional einen PDF-Grundriss laden und den Maßstab mit zwei Punkten oder über `m / px` kalibrieren.
 3. Einen Start und Kühlstellen setzen, Leistungen in kW eintragen und die Leitungen rechtwinklig verbinden. Beim Leitungszeichnen nimmt Rechtsklick den letzten Richtungswechsel zurück; Doppelklick beendet die Leitung mit einem T-Stück an der angeklickten Position.
 4. Im Reiter **Berechnung** Kältemittel, Temperaturen und Grenzwerte prüfen.
 5. **Netz berechnen** wählen und die Ergebnisse im Reiter **Ergebnis** prüfen.
 
-Tastatur: Mit Tab die Zeichenfläche oder bestehende Knoten und Rohrstrecken fokussieren. Auf der Zeichenfläche verschieben Pfeiltasten die Position (Umschalt für Einzelschritte), Eingabe setzt einen Punkt; beim Leitungszeichnen nimmt Rückschritt die letzte Ecke zurück und **F** beendet die Leitung am aktuellen Punkt. Bestehende Knoten und Strecken werden mit Eingabe aktiviert. Das freie Verschieben vorhandener Objekte benötigt weiterhin einen Pointer.
+Tastatur: Mit Tab die Zeichenfläche oder bestehende Knoten und Rohrstrecken fokussieren. Auf der Zeichenfläche verschieben Pfeiltasten die Position (Umschalt für Einzelschritte), Eingabe setzt einen Punkt; beim Leitungszeichnen nimmt Rückschritt die letzte Ecke zurück und **F** beendet die Leitung am aktuellen Punkt. Bestehende Knoten und Strecken werden mit Eingabe aktiviert. Das freie Verschieben vorhandener Objekte benötigt weiterhin einen Pointer. **?** zeigt alle Tastenkürzel, darunter Strg+S zum Speichern und Strg+Enter zum Berechnen. Neue Elemente rasten in der Nähe einer Leitung ein; mit gedrückter Alt-Taste nicht.
 
-Ein Server und Node.js sind für die Nutzung nicht erforderlich. RohrRunner kann über das Web-App-Menü des Browsers als PWA installiert werden. Dafür wird die Anwendung einmal über HTTPS oder den lokalen Entwicklungsserver geöffnet; nur die bekannten lokalen Laufzeitdateien werden für die Offline-Nutzung gecacht. Zusätzlich steht eine native Desktop-Verpackung mit Tauri zur Verfügung. Bei Internetverbindung prüft die Oberfläche beim Start die neueste stabile GitHub-Veröffentlichung und zeigt gegebenenfalls einen schließbaren Hinweis mit Download-Link; ohne Verbindung läuft sie normal weiter. Unter Linux wird daraus ein AppImage gebaut; die Windows-NSIS-Konfiguration ist vorbereitet und wird auf einem Windows-System gebaut. Für die Entwicklung steht ein lokaler Server zur Verfügung:
+Ein Server und Node.js sind für die Nutzung nicht erforderlich. RohrRunner kann über das Web-App-Menü des Browsers als PWA installiert werden. Dafür wird die Anwendung einmal über HTTPS oder den lokalen Entwicklungsserver geöffnet; nur die bekannten lokalen Laufzeitdateien werden für die Offline-Nutzung gecacht. Zusätzlich steht eine native Desktop-Verpackung mit Tauri zur Verfügung. Bei Internetverbindung prüft die Oberfläche beim Start die neueste stabile GitHub-Veröffentlichung und zeigt gegebenenfalls einen schließbaren Hinweis mit Download-Link; ohne Verbindung läuft sie normal weiter. Die Prüfung lässt sich auf dem Startbildschirm abschalten. Unter Linux wird daraus ein AppImage gebaut; die Windows-NSIS-Konfiguration ist vorbereitet und wird auf einem Windows-System gebaut. Für die Entwicklung steht ein lokaler Server zur Verfügung:
 
 ```bash
 npm run serve
 # anschließend http://127.0.0.1:4173 öffnen
 ```
 
-`ROHRRUNNER_PORT` kann den Port ändern. Die Desktop-WebView begrenzt Ressourcen über eine Content Security Policy; die lokal mitgelieferten PDF-/Stoffdatenmodule benötigen dabei weiterhin dynamische Codeauswertung (`unsafe-eval`). Alle benötigten Laufzeitbibliotheken einschließlich PDF.js, pdf-lib und CoolProp liegen im Projekt und werden lokal geladen. Die Anwendung funktioniert daher auch ohne Internetverbindung; externe Links in der Oberfläche sind nur optionale Projektverweise.
+`ROHRRUNNER_PORT` kann den Port ändern. Desktop-WebView, lokaler Server und Webversion begrenzen Ressourcen über eine Content Security Policy; die lokal mitgelieferten PDF-/Stoffdatenmodule benötigen dabei weiterhin dynamische Codeauswertung (`unsafe-eval`). Alle benötigten Laufzeitbibliotheken einschließlich PDF.js, pdf-lib und CoolProp liegen im Projekt und werden lokal geladen. Die Anwendung funktioniert daher auch ohne Internetverbindung; externe Links in der Oberfläche sind nur optionale Projektverweise.
 
 ## Funktionen
 
@@ -71,7 +71,7 @@ Unterstützt werden **R513A**, **R448A**, **R744 / CO₂**, **R134a**, **R404A**
 | Steigleitung min. / Sauggasgeschwindigkeit max. | 7 m/s / 30 m/s |
 | Auslegungsdruck | 28 bar Überdruck |
 
-Beim Wechsel auf R744 werden passende CO₂-Startwerte gesetzt. Gespeicherte Betriebspunkte werden beim Öffnen eines Projekts nicht überschrieben.
+Beim Wechsel auf oder von R744 werden Verflüssigung und Auslegungsdruck durch passende Startwerte ersetzt und genannt; sonst bleiben eigene Werte beim Kältemittelwechsel erhalten. Gespeicherte Betriebspunkte werden beim Öffnen eines Projekts nicht überschrieben.
 
 Für indirekte Kälteträgerkreise stehen Wasser, Ethylenglykol-Wasser und Propylenglykol-Wasser zur Verfügung. Die Glykolkonzentration wird als Masse-% eingegeben; das CoolProp-8.0.0-Stoffmodell deckt 0 bis 60 Masse-% ab. Der angezeigte Gefrierpunkt gehört zum Stoffdatenmodell und ist keine Produktempfehlung. Handelsübliche Inhibitorpakete und konkrete Produkt-/Werkstofffreigaben werden nicht modelliert.
 
@@ -83,7 +83,7 @@ Nicht abgedeckt sind unter anderem transkritisches CO₂, Druckgasleitungen, Ver
 
 ## Projekte und Datenschutz
 
-Projekte werden im verwendeten Browser in IndexedDB gespeichert, einschließlich Netz, Einstellungen, Maßstab, letztem Ergebnis und gegebenenfalls PDF. **Sichern** erstellt ein ZIP-Paket mit der vollständigen `.rohrrunner`-Projektdatei, verfügbaren Berechnungs- und Material-CSV sowie dem Rohrnetz-PDF. Wenn ein PDF-Grundriss geladen ist, enthält das ZIP zusätzlich das Rohrnetz-PDF mit Grundriss. Die Dateien im ZIP tragen das Erstellungsdatum. Die `.rohrrunner`-Datei enthält den geladenen Grundriss eingebettet und kann nach dem Entpacken direkt wieder geöffnet werden.
+Projekte werden im verwendeten Browser in IndexedDB gespeichert, einschließlich Netz, Einstellungen, Maßstab, letztem Ergebnis und gegebenenfalls PDF. Ist dasselbe Projekt in zwei Fenstern geöffnet, wird ein fremder Stand nicht überschrieben, sondern zur Auswahl gestellt. **Sichern** erstellt ein ZIP-Paket mit der vollständigen `.rohrrunner`-Projektdatei, verfügbaren Berechnungs- und Material-CSV sowie dem Rohrnetz-PDF. Wenn ein PDF-Grundriss geladen ist, enthält das ZIP zusätzlich das Rohrnetz-PDF mit Grundriss. Die Dateien im ZIP tragen das Erstellungsdatum. Die `.rohrrunner`-Datei enthält den geladenen Grundriss eingebettet und kann nach dem Entpacken direkt wieder geöffnet werden.
 
 Es gibt keinen Anwendungsserver und keine Cloud-Synchronisierung. Der Import ist auf 50 MiB pro Projektdatei, 3000 Knoten, 5000 Rohrstrecken und 25 MiB pro PDF begrenzt; PDF-Seiten mit einer Breite oder Höhe über 10000 PDF-Einheiten werden abgewiesen; die Rasterauflösung beim Zoomen ist begrenzt. Diese Grenzen schützen den Browser vor übergroßen Eingaben und sind keine fachlichen Auslegungsgrenzen. Projektdateien und Grundrisse können vertrauliche Daten enthalten; vor dem Teilen sind Inhalt und Metadaten zu prüfen. Für PDF-Funktionen verwendet der Browser die lokal mitgelieferten Bibliotheken.
 
@@ -91,7 +91,9 @@ Es gibt keinen Anwendungsserver und keine Cloud-Synchronisierung. Der Import ist
 
 RohrRunner besteht aus statischen Browserdateien. Wichtige Bereiche:
 
-- `src/app.js` – Oberfläche, Editor und Exporte
+- `src/app.js` – Oberfläche und Editor
+- `src/project-store.js` – lokaler Projektspeicher
+- `src/csv-export.js` / `src/plan-pdf.js` – CSV-Listen und Rohrnetz-PDF
 - `src/editor-core.js` – Geometrie und Netzbearbeitung
 - `src/engine.js` – Berechnung und Dimensionierung
 - `src/stoffdaten.js` – Stoffdatenzugriff
@@ -106,7 +108,11 @@ RohrRunner besteht aus statischen Browserdateien. Wichtige Bereiche:
 ```bash
 npm test                 # nur Tests zu geänderten Dateien
 npm run test:all         # vollständige Testsuite, nur bei Bedarf
+npm run test:browser     # Abläufe in einem installierten Chrome oder Firefox
+npm run format           # Quelltext in src/ formatieren
 npm run build:worker
+npm run build:pdfjs      # vendor/pdfjs/ aus dem npm-Paket erzeugen
+npm run build:web        # Webversion in site/ zusammenstellen
 
 # Desktop-Entwicklung und Linux-AppImage
 npm install
@@ -117,11 +123,11 @@ npm run tauri:build:linux
 npm run tauri:build:windows
 ```
 
-Der Desktop-Build erzeugt das eigenständige Worker-Bundle vor dem Kopieren der Laufzeitdateien neu. Unter Ubuntu/TUXEDO müssen die Entwicklungsbibliotheken für WebKitGTK 4.1, GTK 3 und libsoup 3 sowie die weiteren Tauri-Buildvoraussetzungen installiert sein (siehe `.github/workflows/release.yml`). Rust und die Tauri-CLI allein reichen nicht aus.
+Das Worker-Bundle dient nur dem Direktstart über `file://` und muss nach Änderungen an Solver oder Stoffdaten mit `npm run build:worker` neu erzeugt werden; Desktop- und Webversion enthalten es nicht. Unter Ubuntu/TUXEDO müssen die Entwicklungsbibliotheken für WebKitGTK 4.1, GTK 3 und libsoup 3 sowie die weiteren Tauri-Buildvoraussetzungen installiert sein (siehe `.github/workflows/release.yml`). Rust und die Tauri-CLI allein reichen nicht aus.
 
 Das Linux-AppImage liegt nach dem Build unter `src-tauri/target/release/bundle/appimage/`. Die Tauri-Anwendung lädt dieselben statischen Dateien wie die Browser- und PWA-Variante; Projekte und Berechnungen bleiben lokal. Für Windows ist das NSIS-Bundle einschließlich Anwendungssymbol und WebView2-Bootstrapper in `src-tauri/tauri.conf.json` vorbereitet.
 
-Der Browser-/Solver-Testlauf benötigt Node.js, aber keine zusätzlichen npm-Laufzeitpakete; die Tauri-CLI wird nur für Desktop-Entwicklung und -Builds benötigt. Ein manueller Browser-Test wurde vom Projektverantwortlichen bestätigt; eine systematische Prüfung aller Browser- und Betriebssystemkombinationen liegt nicht vor. Die Berechnungsergebnisse sind noch nicht unabhängig anhand von Referenzfällen verifiziert. Die Tests und der Browser-Test ersetzen keine fachliche Anlagenprüfung.
+Der Browser-/Solver-Testlauf benötigt Node.js und die Entwicklungspakete (`npm ci`), aber keine npm-Laufzeitpakete; die Tauri-CLI wird nur für Desktop-Entwicklung und -Builds benötigt. Ein manueller Browser-Test wurde vom Projektverantwortlichen bestätigt; eine systematische Prüfung aller Browser- und Betriebssystemkombinationen liegt nicht vor. Die Berechnungsergebnisse sind noch nicht unabhängig anhand von Referenzfällen verifiziert. Die Tests und der Browser-Test ersetzen keine fachliche Anlagenprüfung.
 
 Mehr dazu: [Architektur](ARCHITECTURE.md) · [Mitwirken](CONTRIBUTING.md) · [Änderungsprotokoll](CHANGELOG.md) · [Sicherheitsmeldungen](SECURITY.md)
 
