@@ -279,10 +279,10 @@ if (process.argv.includes('--stress')) {
     const status = Object.fromEntries(c.resultStatusByEdge(result));
     assert.deepEqual(Object.keys(status).sort(), ['ea:liquid', 'ea:suction', 'eb:liquid', 'eb:suction', 'trunk:liquid', 'trunk:suction']);
     assert.ok(!('ec:suction' in status) && !('ec:liquid' in status), 'Unbeteiligter Kreis C wurde markiert.');
-    const csvBlock = app.slice(app.indexOf('  const csvSafeLabel='), app.indexOf('  function calculationCsv(')) + '\n' + sourceFunction('secondaryCalculationCsv');
-    const csv = createContext({ project: { ...net, name: 'Synthetisch' }, document: { querySelector: () => null }, RohrKatalog: catalog, displaySizeLabel: row => row.sizeId, Date });
-    runInContext(csvBlock + '\nthis.out = secondaryCalculationCsv(result);', Object.assign(csv, { result }));
-    const lines = csv.out.split('\r\n').map(line => line.replace(/^﻿/, '').split(';').map(cell => cell.replace(/^"|"$/g, '')));
+    const scope = {}; runInContext(read('src/csv-export.js'), createContext({ window: scope }));
+    const csvOf = lastResult => scope.RohrRunnerCsv.create({ getProject: () => ({ ...net, name: 'Synthetisch', lastResult }), catalog, version: () => '',
+      displaySizeLabel: row => row.sizeId }).calculationCsv();
+    const lines = csvOf(result).split('\r\n').map(line => line.replace(/^﻿/, '').split(';').map(cell => cell.replace(/^"|"$/g, '')));
     const pipeHeader = lines.findIndex(line => line[0] === 'Nr.'), pipeRows = lines.slice(pipeHeader + 1).filter(line => /^\d+$/.test(line[0]));
     const csvStatus = Object.fromEntries(pipeRows.map(line => [`${line[1]}>${line[2]}:${line[3]}`, line.at(-1)]));
     const flagged = Object.entries(csvStatus).filter(([, value]) => value && value !== 'OK' && value !== 'ok').map(([key]) => key).sort();
@@ -296,8 +296,7 @@ if (process.argv.includes('--stress')) {
     runInContext(sourceFunction('resultStatusByEdge'), c2);
     const velocityStatus = Object.keys(Object.fromEntries(c2.resultStatusByEdge(onlyVelocity))).sort();
     assert.deepEqual(velocityStatus, ['ea:liquid', 'trunk:suction'], `Nur-Geschwindigkeit: ${velocityStatus}`);
-    runInContext('this.out2 = secondaryCalculationCsv(result2);', Object.assign(csv, { result2: onlyVelocity }));
-    const velocityCsv = csv.out2.split('\r\n').map(line => line.replace(/^\uFEFF/, '').split(';').map(cell => cell.replace(/^"|"$/g, '')))
+    const velocityCsv = csvOf(onlyVelocity).split('\r\n').map(line => line.replace(/^\uFEFF/, '').split(';').map(cell => cell.replace(/^"|"$/g, '')))
       .filter(line => /^\d+$/.test(line[0]) && line.length > 10 && line.at(-1) !== 'OK').map(line => `${line[1]}>${line[2]}:${line[3]}`).sort();
     assert.deepEqual(velocityCsv, velocityStatus.map(keyOf).sort(), `CSV Nur-Geschwindigkeit: ${velocityCsv}`);
     return { velocity, pressure, tableStatus: status, csvFlagged: flagged, csvEndpoints: endRows.map(line => [line[0], line.at(-1)]), velocityOnly: { table: velocityStatus, csv: velocityCsv } };

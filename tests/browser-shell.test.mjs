@@ -110,13 +110,12 @@ test('Designschalter zeigt nur Symbole und folgt im Automatikmodus der Systemein
 
 test('Veraltete Ergebnisse werden nicht exportiert und CSV-Namen sind keine Formeln', () => {
   const app=compactSource('src/app.js');
-  const helper=app.slice(app.indexOf('const csvSafeLabel='),app.indexOf('  function calculationCsv(')).trim();
-  const csv=app.slice(app.indexOf('function calculationCsv('),app.indexOf('  async function exportCsv(')).trim();
-  const material=app.slice(app.indexOf('function materialCsv('),app.indexOf('  async function exportMaterialCsv(')).trim();
   const nodes=[{id:'plant',name:'Verbund'},{id:'cold',name:' =EVIL()'}],edges=[{id:'edge',from:'plant',to:'cold'}];
   const project={name:'=FORMEL()',nodes,edges,resultStale:false,lastResult:{fluid:'R513A',settings:{},totalCoolingKW:1,rows:[{edgeId:'edge',type:'suction',lengthM:2,sizeId:'22x1',velocityMS:1}],issues:[]}};
-  const context={project,resultEdgeOrder:()=>({orderedEdges:edges,edgeNodes:new Map([['edge',{parent:'plant',child:'cold'}]])}),displaySizeLabel:()=> '22 × 1 mm',$:()=>({querySelectorAll:()=>[]})};
-  const api=runInNewContext(`(()=>{${helper};${csv};${material};return {calculationCsv,materialCsv}})()`,context);
+  const root={};runInNewContext(read('src/csv-export.js'),{window:root});
+  let materials={querySelectorAll:()=>[]};
+  const api=root.RohrRunnerCsv.create({getProject:()=>project,catalog:{series:[]},version:()=>'0.0.0',displaySizeLabel:()=>'22 × 1 mm',terminalRouteLength:()=>2,materialsElement:()=>materials,
+    resultEdgeOrder:()=>({orderedEdges:edges,edgeNodes:new Map([['edge',{parent:'plant',child:'cold'}]])})});
   const result=api.calculationCsv();assert.match(result,/"'=FORMEL\(\)"/);assert.match(result,/"1";"' =EVIL\(\)";"Verbund";"2,00"/);
   assert.match(result,/"Länge \[m\]"/);assert.match(result,/"Rohrstrecken \(von der Kühlstelle zum Start\)"/);assert.doesNotMatch(result,/"2,00 m"/);assert.match(result,/"Keine Hinweise/);
   nodes[0].name=' =PLANT()';project.lastResult={mode:'secondary',settings:{},fluid:'WATER',secondary:{},rows:[{edgeId:'edge',type:'suction'}]};
@@ -124,11 +123,23 @@ test('Veraltete Ergebnisse werden nicht exportiert und CSV-Namen sind keine Form
   assert.match(api.calculationCsv(),/"1";"' =PLANT\(\)";"' =EVIL\(\)";"Vorlauf"/);
   const materialRow={querySelector:selector=>({b:{textContent:'2 m'},span:{textContent:'+FORMEL()'}}[selector])};
   const section={querySelector:selector=>({'.material-section-heading b':{textContent:'=GRUPPE()'},'.material-unit':{textContent:'m'}}[selector]),querySelectorAll:()=>[materialRow]};
-  context.$=()=>({querySelectorAll:()=>[section]});
+  materials={querySelectorAll:()=>[section]};
   assert.match(api.materialCsv(),/"1";"'=GRUPPE\(\)";"'\+FORMEL\(\)";"2";"m"/);assert.match(api.materialCsv(),/"Summen je Gruppe"[\s\S]*"'=GRUPPE\(\)";"2,0";"m"/);
   project.resultStale=true;assert.equal(api.calculationCsv(),null);assert.equal(api.materialCsv(),null);
   assert.match(app,/,calculation=calculationCsv\(\),materials=materialCsv\(\)/);
   assert.match(app,/\$\('exportCsv'\)\.classList\.add\('hidden'\);\$\('exportMaterialsCsv'\)\.classList\.add\('hidden'\)/);
+});
+
+test('CSV stuft Grenzverstöße in beiden Betriebsarten gleich ein', () => {
+  const root={};runInNewContext(read('src/csv-export.js'),{window:root});
+  const nodes=[{id:'s',name:'Start'},{id:'k',name:'Truhe'}],edges=[{id:'e',from:'s',to:'k'}],row={edgeId:'e',type:'suction',sizeId:'22x1'};
+  const csv=lastResult=>root.RohrRunnerCsv.create({getProject:()=>({name:'Netz',nodes,edges,lastResult}),catalog:{series:[]},version:()=>'',displaySizeLabel:()=>'',terminalRouteLength:()=>1,
+    materialsElement:()=>null,resultEdgeOrder:()=>({orderedEdges:edges,edgeNodes:new Map()})}).calculationCsv();
+  const issue={type:'velocity',severity:'critical',edgeId:'e',lineType:'suction',targetId:'k',message:'zu schnell'};
+  const cooling=csv({settings:{},rows:[row],endpoints:[],issues:[issue],notices:[{message:'Teillast prüfen'}],model:{assumptions:['Stationär']}}),
+    brine=csv({mode:'secondary',secondary:{},settings:{},rows:[row],endpoints:[],issues:[issue]});
+  for(const text of [cooling,brine]){assert.match(text,/"Grenzwert überschritten"/);assert.match(text,/"Kritisch";"zu schnell"/)}
+  assert.match(cooling,/"Hinweis";"Teillast prüfen"/);assert.match(cooling,/"Annahmen"\r\n"Stationär"/);
 });
 
 test('Projekt- und PDF-Import haben Größen- und Komplexitätsgrenzen', async () => {
@@ -311,7 +322,7 @@ test('Rohrstrecken zeigen Gesamtlänge und nur normale Geschwindigkeiten samt SL
 });
 
 test('Steigleitung bleibt in Berechnung, CSV und Materialmengen als zusätzliche Sauglänge erhalten', () => {
-  const app=compactSource('src/app.js');
+  const app=compactSource('src/app.js')+compactSource('src/csv-export.js');
   assert.match(app, /riserLengthFor\(edge\)/);
   assert.match(app, /edge\.pipeRiser\?Math\.max\(0,Number\(edge\.pipeRiserLengthM\)\|\|0\):0/);
   const source=app.slice(app.indexOf('function splitRiserMaterialRows('),app.indexOf('  function renderMaterialList(')).trim();
