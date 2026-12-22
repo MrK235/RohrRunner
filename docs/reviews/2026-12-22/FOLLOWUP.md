@@ -7,7 +7,7 @@ Dieser Bericht ergänzt [REVIEW.md](REVIEW.md). Alle Befunde N01–N20 und die P
 | ID | Umsetzung | Nachweis |
 | --- | --- | --- |
 | N01 | Leere Felder sind fehlende Angaben. Solver und Oberfläche nennen das Feld; eine Prüfliste zeigt alle Mängel auf einmal. | Solver- und Browsertest |
-| N02 | Optionales Feld „davon Nutzüberhitzung“. Leer gelassen bleibt das bisherige Ergebnis; das Ergebnis nennt die Annahme. | Solvertest |
+| N02 | Optionales Feld „davon Nutzüberhitzung“. Leer gelassen bleibt das bisherige Ergebnis; das Ergebnis nennt die Annahme. Vorgabe seit der Nutzerentscheidung: 7 K von 20 K Sauggasüberhitzung; ältere Projekte bleiben unverändert. | Solver- und Browsertest |
 | N03 | Ist die Grenze wegen der Höhe unerreichbar, wird nur noch nach Reibung ausgelegt. +3 m: 15 × 1 statt 76,1 × 2 mm, Meldung mit Ursache. | Solvertest |
 | N04 | Rückgängig umfasst Einstellungen, Maßstab, Name und Planwechsel. Eigene Werte bleiben beim Kältemittelwechsel; nur R744 ersetzt Druck und Verflüssigung und nennt das. | Browsertest |
 | N05 | Ein einziges Raster für die Ergebnistabelle, zweizeilig bei schmaler Leiste. | Browsertest bei 340–600 px |
@@ -29,7 +29,7 @@ Dieser Bericht ergänzt [REVIEW.md](REVIEW.md). Alle Befunde N01–N20 und die P
 
 **N21, bei der Abarbeitung gefunden:** Eine im Kältemittelmodus eingetragene Steigleitungslänge zählte im Kälteträgermodus in der Längenanzeige mit, in der Berechnung aber nicht (29 m angezeigt, 25 m gerechnet). Auf Entscheidung des Nutzers wird sie dort nicht mehr angezeigt; die Berechnung ist unverändert. Der Wert bleibt gespeichert und gilt im Kältemittelmodus weiter. Senkrechte Rohrlängen gehören im Kälteträgerkreis in das Feld „Zus. Rohrleitung“. Nachweis: Unit- und Browsertest.
 
-UI/UX-Tabelle: Berechnen in der Kopfzeile, Prüfliste mit Sprungzielen, Meldungen über der Zeichenfläche, einklappbare und durchsuchbare Listen, gesperrte Schaltflächen ohne Auswahl, Hinweise je Werkzeug, größere Felder, Fokusziele, ein ausblendbares Raster und die Wahl „Ersetzen“ oder „Als Kopie“ beim Import sind umgesetzt.
+UI/UX-Tabelle: Prüfliste mit Sprungzielen, Meldungen über der Zeichenfläche, einklappbare Listen, gesperrte Schaltflächen ohne Auswahl, Hinweise je Werkzeug, größere Felder, Fokusziele, ein ausblendbares Raster und die Wahl „Ersetzen“ oder „Als Kopie“ beim Import sind umgesetzt. Die Schaltfläche „Berechnen“ mit Ergebnisstatus in der Kopfzeile und die Suche in den Listen wurden auf Wunsch des Nutzers wieder entfernt.
 
 ## Messwerte
 
@@ -47,7 +47,7 @@ Vorher wurde in Chromium gemessen, jetzt in Firefox auf derselben Maschine. Die 
 | --- | --- |
 | `npm run test:all` | 132 bestanden |
 | `node scripts/review-audit.mjs` | 21 bestanden |
-| `npm run test:browser`, Firefox 162 | 28 Abläufe bestanden, darunter Offline-Betrieb ohne Server, Übernahme der alten Datenbank und Direktstart über `file://` |
+| `npm run test:browser`, Firefox 162 | 29 Abläufe bestanden, darunter Offline-Betrieb ohne Server, Übernahme der alten Datenbank und Direktstart über `file://` |
 | Chromium (eingebauter Browser) | Import, Berechnung, Plan mit JPEG 2000 und Darstellung in beiden Designs von Hand geprüft |
 | Alter gegen neuen Solver | 36 zufällige Netze ohne Höhenunterschied: keine Abweichung der verglichenen Ergebniswerte |
 | Desktop | `cargo check` und Rust-Test; keine Installation und kein Start |
@@ -56,7 +56,7 @@ Beim Prüfen in Chromium fiel ein Fehler dieser Abarbeitung auf: Der Offline-Cac
 
 ## Offen
 
-- **N02:** Welche Bedeutung die eingetragene Überhitzung hat, entscheidet weiterhin die Fachplanung. Ohne Nutzüberhitzung kann der Massenstrom zu klein sein.
+- **N02:** Bei älteren Projekten ohne Nutzüberhitzung kann der Massenstrom zu klein sein; das Feld dort nachtragen. Ob 7 K zur Anlage passen, entscheidet die Fachplanung.
 - `src/app.js` hat noch gut 5200 Zeilen. Zeichenfläche und Ergebnisansicht sind weiter eng verbunden.
 - Ein Projekt, das mit dieser Fassung geöffnet wurde, liegt im neuen Datenbankformat. Eine ältere RohrRunner-Fassung im selben Browserprofil kann diese Datenbank nicht mehr öffnen; `.rohrrunner`-Dateien bleiben austauschbar.
 - Nicht geprüft: Safari, Windows-Starter, fertiger Desktop-Installer, Screenreader, Vergleich mit einer gemessenen Anlage.

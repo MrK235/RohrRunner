@@ -65,13 +65,13 @@ Unterstützt werden **R513A**, **R448A**, **R744 / CO₂**, **R134a**, **R404A**
 | --- | ---: |
 | Gleichzeitigkeit | 1,00 |
 | Verdampfung / Verflüssigung | −10 °C / 45 °C |
-| Überhitzung / Unterkühlung | 25 K / 2 K |
-| davon Nutzüberhitzung | leer (gesamte Überhitzung zählt als Nutzkälte) |
+| Sauggasüberhitzung / Unterkühlung | 20 K / 2 K |
+| davon Nutzüberhitzung | 7 K |
 | Druckverlust SL / FL max. | 2 K / 1 K |
 | Steigleitung min. / Sauggasgeschwindigkeit max. | 7 m/s / 30 m/s |
 | Auslegungsdruck | 28 bar Überdruck |
 
-Beim Wechsel auf oder von R744 werden Verflüssigung und Auslegungsdruck durch passende Startwerte ersetzt und genannt; sonst bleiben eigene Werte beim Kältemittelwechsel erhalten. Gespeicherte Betriebspunkte werden beim Öffnen eines Projekts nicht überschrieben.
+Beim Wechsel auf oder von R744 werden Verflüssigung und Auslegungsdruck durch passende Startwerte ersetzt und genannt; sonst bleiben eigene Werte beim Kältemittelwechsel erhalten. Gespeicherte Betriebspunkte werden beim Öffnen eines Projekts nicht überschrieben. Bei älteren Projekten ohne Angabe bleibt das Feld „davon Nutzüberhitzung“ leer; dann zählt wie bisher die gesamte Überhitzung als Nutzkälte.
 
 Für indirekte Kälteträgerkreise stehen Wasser, Ethylenglykol-Wasser und Propylenglykol-Wasser zur Verfügung. Die Glykolkonzentration wird als Masse-% eingegeben; das CoolProp-8.0.0-Stoffmodell deckt 0 bis 60 Masse-% ab. Der angezeigte Gefrierpunkt gehört zum Stoffdatenmodell und ist keine Produktempfehlung. Handelsübliche Inhibitorpakete und konkrete Produkt-/Werkstofffreigaben werden nicht modelliert.
 

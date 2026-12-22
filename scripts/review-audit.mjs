@@ -223,7 +223,7 @@ if (process.argv.includes('--stress')) {
       $: id => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); },
       performance, setInterval: () => 1, clearInterval() {}, setTool() {}, settingsFromUI: () => ({ ...base }),
       projectForCalculation: () => network(), ensureWorker: async () => ({ postMessage() {} }),
-      hideToast() {}, setCalculating() {}, syncCalculateTop() {}, syncSizingResetButton() {}, syncRiserButtons() {}, drawNetwork() {}, scheduleSave() {},
+      hideToast() {}, setCalculating() {}, syncSizingResetButton() {}, syncRiserButtons() {}, drawNetwork() {}, scheduleSave() {},
       showResult: result => { c.accepted = result; c.project.resultStale = false; }, accepted: null });
     runInContext(sourceFunction('abortWorkerJobs') + '\n' + sourceFunction('calculate') + '\n' + sourceFunction('invalidate'), c);
     c.calculate(); await Promise.resolve();

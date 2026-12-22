@@ -425,18 +425,13 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
   .endpoint-result>span,.endpoint-result .unit{font-size:.625rem}
 }
 
-/* Raster, Berechnen in der Kopfzeile, Listen */
+/* Raster und Listen */
 .grid path{fill:none;stroke:#91a6a926}
 .grid-hidden .grid{display:none}
-.calculate-top{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 14px;white-space:nowrap;font-size:var(--fs-sm)}
-.calculate-top.fresh{background:transparent;border:1px solid var(--line-strong);color:var(--text)}
 .scale-readout input{min-height:24px;width:74px}
 .project-title input{min-height:26px}
 .list-group>summary{list-style:none;cursor:pointer}
 .list-group>summary::-webkit-details-marker{display:none}
 .list-group>summary h2::after{content:"⌄";margin-left:7px;font:var(--fs-sm) var(--mono);color:var(--muted-text)}
 .list-group[open]>summary h2::after{content:"⌃"}
-.list-filter{margin:12px 20px 0}
-.list-filter input{width:100%;min-height:32px}
-.terminal-card.filtered{display:none}
 .tool:disabled{opacity:.4;cursor:default}

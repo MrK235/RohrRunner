@@ -53,8 +53,8 @@
     simultaneity: 1,
     evaporationC: -10,
     condensationC: 45,
-    superheatK: 25,
-    usefulSuperheatK: null,
+    superheatK: 20,
+    usefulSuperheatK: 7,
     subcoolingK: 2,
     suctionLimitK: 2,
     liquidLimitK: 1,
@@ -325,7 +325,6 @@
     $('calcBadge').className = 'badge draft';
     $('calcBadge').innerHTML = '<i></i> ENTWURF';
     $('calcBadge').title = '';
-    syncCalculateTop();
     $('exportCsv').classList.add('hidden');
     $('exportMaterialsCsv').classList.add('hidden');
     if ($('results').dataset.hasResult === '1') markResultsStale();
@@ -477,17 +476,6 @@
     $('calculate').innerHTML = busy
       ? '<span>Berechnung läuft …</span><b class="spinner">◌</b>'
       : '<span>Netz berechnen</span>';
-    syncCalculateTop();
-  }
-  // Die Schaltfläche in der Kopfzeile zeigt, ob das Ergebnis noch zum Netz passt.
-  function syncCalculateTop() {
-    const button = $('calculateTop'),
-      busy = $('calculate').disabled,
-      fresh = Boolean(project.lastResult && !project.resultStale);
-    button.disabled = busy;
-    button.classList.toggle('fresh', fresh && !busy);
-    button.textContent = busy ? 'Rechnet …' : fresh ? 'Aktuell' : project.lastResult ? 'Neu berechnen' : 'Berechnen';
-    button.title = fresh ? 'Ergebnis ist aktuell · erneut berechnen (Strg+Enter)' : 'Netz berechnen (Strg+Enter)';
   }
   function stopPreviousCalculation() {
     runId++;
@@ -689,7 +677,8 @@
         renderViewport: prepared?.viewport || null,
         zoom: 1,
         pan: {x: 0, y: 0},
-        settings: next.settings || {},
+        // Ältere Projekte ohne Angabe behalten ihre damaligen Vorgaben und damit ihr Ergebnis.
+        settings: {superheatK: 25, usefulSuperheatK: null, ...next.settings},
         name,
         storedResult
       });
@@ -858,7 +847,6 @@
     drawNetwork();
     renderTerminals();
     renderEdges();
-    applyListFilter();
     $('networkCount').textContent = `${project.nodes.length} Knoten · ${project.edges.length} Leitungen`;
     syncCalculationMode();
     updateSelection();
@@ -2563,24 +2551,8 @@
     if (!card) return;
     const group = card.closest('details:not([open])');
     if (group) group.open = true;
-    card.classList.remove('filtered');
     card.scrollIntoView({block: 'nearest'});
   }
-  // Suche über Kühlstellen und Rohrstrecken; erst bei längeren Listen sichtbar.
-  function applyListFilter() {
-    const cards = [...document.querySelectorAll('#panelTerminals .terminal-card')],
-      query = $('listFilter').value.trim().toLocaleLowerCase('de');
-    $('listFilter').closest('label').hidden = cards.length < 9;
-    for (const card of cards) {
-      const text =
-        card.querySelector('.terminal-name input')?.value || card.querySelector('.edge-card-head b')?.textContent || '';
-      card.classList.toggle(
-        'filtered',
-        cards.length >= 9 && !card.classList.contains('selected') && !text.toLocaleLowerCase('de').includes(query)
-      );
-    }
-  }
-  $('listFilter').addEventListener('input', applyListFilter);
   function updateHistoryButtons() {
     $('undo').disabled = !history.length;
     $('redo').disabled = !future.length;
@@ -3647,7 +3619,6 @@
       renderSecondaryResult(result, box);
       $('exportCsv').classList.remove('hidden');
       $('exportMaterialsCsv').classList.remove('hidden');
-      syncCalculateTop();
       if (!RohrStoffdaten.secondaryInfo(result.secondary.fluid).manufacturer)
         $('secondaryFreezeNote').textContent =
           `Gefrierpunkt des Stoffdatenmodells: ${format(result.secondary.freezeTemperatureC, 1)} °C. Handelsinhibitoren, Rohrdruckgrenzen und konkrete Werkstofffreigaben sind nicht geprüft.`;
@@ -3808,7 +3779,6 @@
     box.append(endpoints, pipeGroup);
     $('exportCsv').classList.remove('hidden');
     $('exportMaterialsCsv').classList.remove('hidden');
-    syncCalculateTop();
     drawNetwork();
     scheduleSave();
     setInspectorTab('panelResults');
@@ -4435,7 +4405,6 @@
   $('exportCsv').onclick = exportCsv;
   $('exportMaterialsCsv').onclick = exportMaterialCsv;
   $('calculate').onclick = () => calculate();
-  $('calculateTop').onclick = () => runCalculation();
   $('deleteSelection').onclick = onDelete;
   $('duplicateSelection').onclick = duplicateSelection;
   $('undo').onclick = undo;

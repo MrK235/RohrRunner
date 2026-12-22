@@ -28,21 +28,22 @@ test('Oberfläche im Browser', { concurrency: 4 }, async t => {
         assert.equal(await app.page.$eval('.result-table', element => element.scrollWidth > element.clientWidth + 1), false, `${width} px scrollt`);
       }
     })),
-    sub('Berechnen in der Kopfzeile zeigt den Zustand des Ergebnisses', async app => {
+    sub('Strg+Enter berechnet, Änderungen machen das Ergebnis wieder zum Entwurf', async app => {
       await app.sample();
-      assert.equal(await app.text('#calculateTop'), 'Berechnen');
-      await app.click('#calculateTop');
-      await app.page.waitForFunction(() => document.getElementById('calculateTop').textContent === 'Aktuell');
+      const calculate = async () => {
+        await app.page.keyboard.down('Control'); await app.page.keyboard.press('Enter'); await app.page.keyboard.up('Control');
+        await app.page.waitForFunction(() => document.querySelector('#calcBadge.valid, #calcBadge.warning'));
+      };
+      await calculate();
       await app.setting('evaporationC', '-12');
-      assert.equal(await app.text('#calculateTop'), 'Neu berechnen');
-      await app.page.keyboard.down('Control'); await app.page.keyboard.press('Enter'); await app.page.keyboard.up('Control');
-      await app.page.waitForFunction(() => document.getElementById('calculateTop').textContent === 'Aktuell');
+      assert.match(await app.text('#calcBadge'), /ENTWURF/);
+      await calculate();
     }),
     sub('Vorabprüfung nennt alle Mängel und springt zur Stelle', async app => {
       await app.newProject();
       assert.equal(await app.page.evaluate(() => document.activeElement.id), 'stage', 'Fokus liegt auf der Zeichenfläche');
       await app.tool('start'); await app.plan(200, 400); await app.plan(800, 300); await app.tool('select');
-      await app.click('#calculateTop');
+      await app.click('#tabCalculation'); await app.click('#calculate');
       const messages = await app.page.$$eval('#calculationError .issue', items => items.map(item => item.textContent));
       assert.ok(messages.length >= 4, messages.join(' | '));
       assert.ok(messages.some(text => /Maßstab/.test(text)) && messages.some(text => /Leistung/.test(text)) && messages.some(text => /nicht angeschlossen/.test(text)));
@@ -72,13 +73,11 @@ test('Oberfläche im Browser', { concurrency: 4 }, async t => {
       await app.click('#toastClose');
       assert.equal(await app.count('#toast:popover-open'), 0);
     }),
-    sub('lange Listen lassen sich durchsuchen und folgen der Auswahl im Plan', async app => {
+    sub('lange Listen folgen der Auswahl im Plan', async app => {
       await app.newProject();
       await app.tool('endpoint');
       for (let i = 0; i < 10; i++) await app.plan(120 + i * 100, 300);
       await app.tool('select'); await app.plan(600, 700);
-      await app.field('#listFilter', '07');
-      assert.equal(await app.page.$$eval('.terminal-card', cards => cards.filter(card => card.offsetParent).length), 1);
       await app.plan(120 + 9 * 100, 300);
       assert.equal(await app.page.$eval('.terminal-card.selected', card => { const box = card.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight && box.height > 0; }), true);
     })
