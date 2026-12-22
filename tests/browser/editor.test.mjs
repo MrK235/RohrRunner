@@ -101,6 +101,23 @@ test('Editor im Browser', { concurrency: 4 }, async t => {
       const names = await app.page.$$eval('.terminal-name input', inputs => inputs.map(input => input.value));
       assert.deepEqual(names.sort(), ['Kühlstelle 02', 'Kühlstelle 03']);
     }),
+    sub('Steigleitungslänge erscheint nur im Kältemittelkreis und bleibt beim Wechsel erhalten', async app => {
+      await app.sample();
+      const lengths = async () => { await app.click('#tabTerminals'); return app.page.$$eval('.terminal-card .terminal-card-length strong', items => items.map(item => parseFloat(item.textContent.replace(',', '.'))).reduce((a, b) => a + b, 0)); };
+      const plain = await lengths();
+      await app.click('.edge-card [data-edge-riser="enabled"]');
+      await app.field('.edge-card [data-edge-riser="length"]', '4');
+      const withRiser = await lengths();
+      assert.ok(withRiser > plain);
+      await app.setting('mode', 'secondary');
+      assert.equal(await lengths(), plain);
+      await app.calculate();
+      const shown = await app.page.$$eval('.edge-card .terminal-card-length strong', items => items.map(item => item.textContent).sort()),
+        calculated = await app.page.$$eval('#results .length-cell', items => items.map(item => item.textContent).sort());
+      assert.deepEqual(shown, calculated, 'Liste und Ergebnis zeigen dieselben Längen');
+      await app.setting('mode', 'refrigerant');
+      assert.equal(await lengths(), withRiser);
+    }),
     sub('manuelle Kälteträgergröße behält die automatische Größe als Vergleich', async app => {
       await app.sample();
       await app.setting('mode', 'secondary');

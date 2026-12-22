@@ -2136,7 +2136,7 @@
         if (seen.has(next)) continue;
         const points = edgePoints(edge);
         let length = current.length + Math.max(0, Number(edge.extraLengthM) || 0);
-        length += edge.pipeRiser ? Math.max(0, Number(edge.pipeRiserLengthM) || 0) : 0;
+        length += shownRiserLength(edge);
         if (
           edge.suctionRiser &&
           !project.nodes.some(
@@ -2178,7 +2178,7 @@
                   (sum, point, index) =>
                     sum +
                     (Math.abs(point.x - points[index].x) + Math.abs(point.y - points[index].y)) * project.calibration,
-                  Math.max(0, Number(edge.extraLengthM) || 0) + riserLengthFor(edge)
+                  Math.max(0, Number(edge.extraLengthM) || 0) + shownRiserLength(edge)
                 )
             : null;
       label.textContent = length === null ? '—' : `${format(length, 1)} m`;
@@ -2404,7 +2404,7 @@
                   (sum, point, index) =>
                     sum +
                     (Math.abs(point.x - points[index].x) + Math.abs(point.y - points[index].y)) * project.calibration,
-                  Math.max(0, Number(edge.extraLengthM) || 0) + riserLengthFor(edge)
+                  Math.max(0, Number(edge.extraLengthM) || 0) + shownRiserLength(edge)
                 )
             : null;
       card.querySelector('.terminal-card-length strong').textContent = length === null ? '—' : `${format(length, 1)} m`;
@@ -2504,6 +2504,11 @@
     }
     syncResultSelection();
     revealSelection();
+  }
+  // Steigleitungen gehören zur Saugleitung. Der Kälteträgerkreis rechnet sie nicht mit und zeigt sie deshalb nicht;
+  // der eingetragene Wert bleibt für den Kältemittelkreis erhalten.
+  function shownRiserLength(edge) {
+    return currentSettings.mode === 'secondary' ? 0 : riserLengthFor(edge);
   }
   function riserLengthFor(edge) {
     return edge.pipeRiser ? Math.max(0, Number(edge.pipeRiserLengthM) || 0) : 0;
@@ -4575,6 +4580,7 @@
       currentSettings = settingsFromUI();
       invalidate();
       renderEdges();
+      updateLengthDisplays();
     })
   );
   // Schnelle Folgen am selben Feld, etwa über die Pfeiltasten, ergeben einen einzigen Undo-Schritt.
@@ -4693,6 +4699,7 @@
     syncCalculationMode();
     currentSettings = settingsFromUI();
     renderEdges();
+    updateLengthDisplays();
     invalidate();
   };
   function resetView() {
