@@ -236,10 +236,12 @@ if (process.argv.includes('--stress')) {
     const c = createContext({ projectHasBeenSaved: true, project: { id: 'A', nodes: [1] }, pdfName: 'A.pdf', saveQueue: Promise.resolve(),
       $: () => ({ value: 'A', innerHTML: '' }), settingsFromUI: () => ({}), clone: plain,
       projectPdfBytes: () => new Promise(resolve => { release = resolve; }),
-      putStoredProject: async value => { record = value; }, Uint8Array, localStorage: { setItem() {} }, ACTIVE: 'test', renderProjectList() {} });
+      store: { hasPdf: async () => false, save: async (value, { pdfBytes }) => { record = { ...value, pdfBytes }; return 1; } }, revisions: new Map(), pdfKey: 'pdf-A', conflictId: null,
+      nothingToSave: () => false, setSaveState() {}, requestPersistentStorage() {}, channel: null, showConflict() {}, Uint8Array, renderProjectList() {} });
     runInContext(sourceFunction('persistProject'), c);
     const saving = c.persistProject(); c.project = { id: 'B', nodes: [2] }; c.pdfName = 'B.pdf';
     release(new Uint8Array([65]).buffer); await saving;
+    assert.equal(record.pdfKey, 'pdf-A');
     assert.equal(record.id, 'A', `Datensatz ${record.id}/${record.pdfName} enthält PDF-Bytes aus Projekt A.`);
   });
   await check('EDIT-01', 'Löschen eines Abzweigs erhält beide Steigleitungslängen', () => {

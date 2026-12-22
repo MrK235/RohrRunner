@@ -44,6 +44,7 @@ export async function openApp(session, { width = 1440, height = 900 } = {}) {
   const page = await session.browser.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  page.setDefaultTimeout(15000);
   await page.setViewport({ width, height });
   await page.goto(session.url, { waitUntil: 'load' });
   const app = {

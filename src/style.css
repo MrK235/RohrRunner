@@ -398,3 +398,13 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .shortcut-list dd{margin:0}
 .keep-sizes{display:flex;align-items:center;gap:7px;min-height:24px;margin:6px 0 8px;color:var(--muted);font-size:var(--fs-xs);cursor:pointer}
 .keep-sizes input{width:16px;height:16px;margin:0;accent-color:var(--mint)}
+/* Meldungen und Speicherkonflikt */
+.save-state i.idle{background:var(--muted);box-shadow:none}
+.toast{position:fixed;inset:auto auto 64px 50%;transform:translateX(-50%);margin:0;max-width:min(620px,calc(100vw - 32px));padding:10px 10px 10px 16px;border:1px solid var(--line-strong);border-left:3px solid var(--mint);border-radius:8px;background:var(--panel-2);color:var(--text);font-size:var(--fs-sm);line-height:1.45;box-shadow:0 12px 40px #0006}
+.toast:popover-open{display:flex;align-items:center;gap:12px}
+.toast.error{border-left-color:var(--red)}
+.toast .primary{padding:6px 12px;white-space:nowrap}
+.conflict-notice{position:fixed;z-index:30;top:128px;left:50%;transform:translateX(-50%);width:min(760px,calc(100vw - 32px));border-radius:8px;box-shadow:0 12px 40px #0006;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:12px 14px;border:1px solid var(--warn-box-line);background:var(--panel-2);color:var(--text);font-size:var(--fs-sm)}
+.conflict-notice.hidden{display:none}
+.conflict-notice span{flex:1 1 280px}
+.conflict-notice button{padding:6px 11px;font-size:var(--fs-xs)}

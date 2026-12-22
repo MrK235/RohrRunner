@@ -1,4 +1,6 @@
-const CACHE_NAME = 'rohrrunner-pwa-v46-release-1-2-9';
+const CACHE_NAME = 'rohrrunner-pwa-v47-release-1-2-9';
+// Nicht enthalten: worker-bundle.js (nur für den Direktstart über file://) und coolprop.wasm
+// (steckt bereits in coolprop-local.js). Beide zusammen wären rund 22 MB.
 const APP_SHELL = [
   './',
   './index.html',
@@ -19,8 +21,8 @@ const APP_SHELL = [
   './src/fast-data.js',
   './src/stoffdaten.js',
   './src/worker.js',
-  './src/worker-bundle.js',
   './src/zip.js',
+  './src/project-store.js',
   './data/pipe-catalog.js',
   './data/secondary-fluids.js',
   './data/pipe-catalog.json',
@@ -29,7 +31,6 @@ const APP_SHELL = [
   './vendor/pdfjs/pdf.worker.min.js',
   './vendor/pdf-lib/pdf-lib.min.js',
   './vendor/coolprop/coolprop-local.js',
-  './vendor/coolprop/coolprop.wasm',
   './vendor/fonts/NotoSans-Regular.woff2',
   './vendor/fonts/NotoSans-Bold.woff2',
   './vendor/fonts/NotoSansMono-Regular.woff2',
@@ -78,13 +79,17 @@ self.addEventListener('fetch', event => {
   }
 
   if (!shellUrls.has(requestUrl.href)) return;
-  event.respondWith(
-    fetch(event.request).then(response => {
-      if (response.ok) {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
-      }
-      return response;
-    }).catch(() => caches.match(event.request))
-  );
+  const fromNetwork = () => fetch(event.request).then(response => {
+    if (response.ok) {
+      const copy = response.clone();
+      caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+    }
+    return response;
+  });
+  // Mitgelieferte Bibliotheken ändern sich nur mit einem neuen CACHE_NAME und werden nicht jedes Mal neu geladen.
+  if (requestUrl.pathname.startsWith(`${homeUrl.pathname}vendor/`)) {
+    event.respondWith(caches.match(event.request, { cacheName: CACHE_NAME }).then(hit => hit || fromNetwork()));
+    return;
+  }
+  event.respondWith(fromNetwork().catch(() => caches.match(event.request)));
 });

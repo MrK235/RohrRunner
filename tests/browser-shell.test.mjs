@@ -159,11 +159,11 @@ const switchHarness=(app,overrides={})=>{
   const nodes={calculate:{disabled:true,innerHTML:''},projectName:{value:'Alt'},pageLabel:{textContent:''},projectsDialog:{close(){}},emptyState:block(),
     results:block(),materials:block(),issues:block(),resultNotices:block(),calculationError:block(),exportCsv:block(),exportMaterialsCsv:block()};
   const ctx={clearInterval:()=>{},clearTimeout:()=>{},cancelAnimationFrame:()=>{},scheduleSave:{timer:0},pending:new Map([[3,{}]]),$:id=>nodes[id],
-    storedProjects:async()=>[{id:'new',settings:{},nodes:[],edges:[]}],persistProject:async()=>{},
+    store:{get:async id=>id==='new'?{id:'new',settings:{},nodes:[],edges:[],revision:4}:null},revisions:new Map(),channel:null,windowId:'w',clearConflict(){},uid:()=>'pdf-1',currentPdfState:()=>({}),persistProject:async()=>{},
     canvas:{},zoomFrame:0,migrateTerminalRisers:()=>{},defaults:{},document:{querySelector:()=>null},renderAll:()=>{},updateScale:()=>{},fitSurface:()=>{},
     settingsFromUI:()=>({}),showResult:()=>{},clearResultsView:()=>{nodes.results.dataset.hasResult='';nodes.results.innerHTML='Berechnung starten'},
-    invalidate:()=>{},localStorage:{setItem:()=>{}},ACTIVE:'active',toast:message=>{ctx.error=message},updateHistoryButtons:()=>{},setProjectName:name=>{nodes.projectName.value=name},applySettingsToUI:()=>{},releasePdfStates:()=>{},...overrides};
-  const api=runInNewContext(`(()=>{let project={id:'old',nodes:[1],edges:[]},runId=3,calculationStatusTimer=1,history=['old'],future=['old'],selection={id:'old'},multiSelection=new Set(),projectHasBeenSaved=true,worker=null,pdfRenderTask=null,pdf=ctxPdf,pdfPage=null,pdfBytes=null,renderViewport=null,pdfName='alt.pdf',pdfId=0,pdfStates=new Map(),zoom=2,zoomTarget=2,pan={x:5,y:5},panTarget={x:5,y:5};${stop};${open};return {activateProject,switchProject,state:()=>({project,runId,history,future,selection,pdf,pdfName,zoomTarget})}})()`,{...ctx,ctxPdf:overrides.ctxPdf||null});
+    invalidate:()=>{},localStorage:{setItem:()=>{}},notifyError:message=>{ctx.error=message},updateHistoryButtons:()=>{},setProjectName:name=>{nodes.projectName.value=name},applySettingsToUI:()=>{},releasePdfStates:()=>{},...overrides};
+  const api=runInNewContext(`(()=>{let project={id:'old',nodes:[1],edges:[]},runId=3,calculationStatusTimer=1,history=['old'],future=['old'],selection={id:'old'},multiSelection=new Set(),projectHasBeenSaved=true,worker=null,pdfRenderTask=null,pdf=ctxPdf,pdfPage=null,pdfBytes=null,renderViewport=null,pdfName='alt.pdf',pdfKey=null,pdfId=0,pdfStates=new Map(),zoom=2,zoomTarget=2,pan={x:5,y:5},panTarget={x:5,y:5};${stop};${open};return {activateProject,switchProject,state:()=>({project,runId,history,future,selection,pdf,pdfName,zoomTarget})}})()`,{...ctx,ctxPdf:overrides.ctxPdf||null});
   return {api,ctx,nodes};
 };
 
@@ -174,8 +174,8 @@ test('Projektwechsel verwirft laufende Berechnungen und Undo aus anderen Projekt
   assert.equal(state.history.length,0);assert.equal(state.future.length,0);assert.equal(state.selection,null);
   assert.equal(ctx.pending.size,0);assert.equal(nodes.calculate.disabled,false);
   assert.equal(nodes.results.dataset.hasResult,'');assert.match(nodes.results.innerHTML,/Berechnung starten/);
-  assert.match(app,/validateProjectImport\(data\)\}catch\(err\)\{toast\('Projektdatei ungültig: /);
-  assert.match(app,/await switchProject\(next,\{saved:false,bytes:data\.pdfBase64/);
+  assert.match(app,/validateProjectImport\(data\)\}catch\(err\)\{notifyError\('Projektdatei ungültig: /);
+  assert.match(app,/await switchProject\(next,\{saved:replace,bytes:data\.pdfBase64/);
 });
 
 test('Später Fehler beim Projektwechsel stellt das vorherige Projekt vollständig wieder her', async () => {
@@ -198,29 +198,22 @@ test('Ungültiges PDF bricht den Projektwechsel vor jeder Zustandsänderung ab',
 });
 
 test('Speichervorgänge laufen nacheinander und vermischen keine Projekte', async () => {
-  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  function persistProject('),app.indexOf('  function scheduleSave(')).trim();
-  const writes=[],releases=[];let active='';
-  const ctx={$:()=>({value:'',innerHTML:''}),settingsFromUI:()=>({}),clone:value=>JSON.parse(JSON.stringify(value)),
-    projectPdfBytes:async()=>null,maybeAutoSnapshot:async()=>{},putStoredProject:value=>new Promise(resolve=>{writes.push(value.id+':start');releases.push(()=>{writes.push(value.id+':end');resolve()})}),
-    Uint8Array,localStorage:{setItem:(key,value)=>{active=value}},ACTIVE:'a',renderProjectList(){},Promise,Date};
-  const api=runInNewContext(`(()=>{let project={id:'A',nodes:[1]},pdfName='',projectHasBeenSaved=true,saveQueue=Promise.resolve();${source};return {persistProject,set:p=>{project=p}}})()`,ctx);
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  function persistProject('),app.indexOf('  async function requestPersistentStorage(')).trim();
+  const writes=[],releases=[],conflicts=[];
+  const ctx={$:()=>({value:''}),settingsFromUI:()=>({}),clone:value=>JSON.parse(JSON.stringify(value)),nothingToSave:()=>false,setSaveState(){},
+    projectPdfBytes:async()=>null,requestPersistentStorage(){},channel:null,revisions:new Map([['A',7]]),showConflict:()=>conflicts.push('A'),
+    store:{hasPdf:async()=>false,save:(value,{revision})=>new Promise((resolve,reject)=>{writes.push(`${value.id}:start:${revision}`);releases.push(error=>{writes.push(value.id+':end');error?reject(error):resolve(8)})})},
+    Uint8Array,renderProjectList(){},Promise};
+  const api=runInNewContext(`(()=>{let project={id:'A',nodes:[1]},pdfName='',pdfKey=null,projectHasBeenSaved=true,conflictId=null,saveQueue=Promise.resolve();${source};return {persistProject,set:p=>{project=p}}})()`,ctx);
+  const wait=()=>new Promise(resolve=>setTimeout(resolve,5));
   const first=api.persistProject();api.set({id:'B',nodes:[2]});const second=api.persistProject();
-  await new Promise(resolve=>setTimeout(resolve,5));assert.deepEqual(writes,['A:start'],'zweiter Schreibvorgang startet vor Ende des ersten');
-  releases[0]();await first;await new Promise(resolve=>setTimeout(resolve,5));releases[1]();await second;
-  assert.deepEqual(writes,['A:start','A:end','B:start','B:end']);assert.equal(active,'B');
-});
-
-test('automatische Sicherung speichert den vorherigen Stand und begrenzt die Historie', async () => {
-  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  async function maybeAutoSnapshot('),app.indexOf('  function persistProject('));
-  const now=Date.now(),records=[{id:'p',name:'Netz',nodes:[{id:'old'}],edges:[],settings:{},calibration:1,updatedAt:now-3600000,pdfBytes:new Uint8Array([1,2])}];
-  for(let i=0;i<5;i++)records.push({id:`old-${i}`,snapshotOf:'p',automaticSnapshotAt:now-3600000+i,updatedAt:now-3600000+i});
-  const deleted=[];
-  const api=runInNewContext(`(()=>{${source};return maybeAutoSnapshot})()`,{storedProjects:async()=>records,putStoredProject:async record=>records.push(record),removeStoredProject:async id=>deleted.push(id),crypto:{randomUUID:()=> 'synthetic'},Date,JSON,Uint8Array});
-  await api({id:'p',name:'Netz',nodes:[{id:'new'}],edges:[],settings:{},calibration:1});
-  assert.equal(records.at(-1).snapshotOf,'p');
-  assert.equal(records.at(-1).nodes[0].id,'old');
-  assert.equal(records.at(-1).pdfBytes[0],1);
-  assert.deepEqual(deleted,['old-0']);
+  await wait();assert.deepEqual(writes,['A:start:7'],'zweiter Schreibvorgang startet vor Ende des ersten');
+  releases[0]();await first;await wait();releases[1]();await second;
+  assert.deepEqual(writes,['A:start:7','A:end','B:start:undefined','B:end']);assert.equal(ctx.revisions.get('A'),8);
+  // Ein fremder Speicherstand wird gemeldet und nicht überschrieben.
+  api.set({id:'A',nodes:[1]});const third=api.persistProject();await wait();
+  releases[2](Object.assign(new Error('fremd'),{name:'ConflictError'}));
+  assert.equal(await third,false);assert.deepEqual(conflicts,['A']);
 });
 
 test('Abgebrochene Berechnung beendet den beschäftigten Worker', () => {
@@ -636,6 +629,9 @@ test('browser shell ships local calculation assets and workflow controls', () =>
   assert.match(manifest, /"display": "standalone"/);
   assert.match(manifest, /rohrRunner-192\.png/);
   assert.match(manifest, /rohrRunner-512\.png/);
-  for(const asset of ['./index.html','./src/app.js','./data/secondary-fluids.js','./vendor/coolprop/coolprop.wasm'])assert.ok(serviceWorker.includes(asset),`PWA cache: ${asset}`);
+  for(const asset of ['./index.html','./src/app.js','./data/secondary-fluids.js','./src/project-store.js','./vendor/coolprop/coolprop-local.js'])assert.ok(serviceWorker.includes(asset),`PWA cache: ${asset}`);
+  // Jedes Skript und Stylesheet der Oberfläche muss offline verfügbar sein.
+  for(const [,asset] of html.matchAll(/(?:src|href)="((?:src|data|vendor)\/[^"]+)"/g))assert.ok(serviceWorker.includes(`'./${asset}'`),`PWA cache: ${asset}`);
+  assert.doesNotMatch(serviceWorker,/'\.\/src\/worker-bundle\.js'|'\.\/vendor\/coolprop\/coolprop\.wasm'/);
   assert.match(pwa, /serviceWorker\.register\('\.\/sw\.js'/);
 });
