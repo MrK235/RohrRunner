@@ -60,7 +60,7 @@ Die zusätzlichen Kältemittel R134a, R404A, R407C, R449A und R452A werden über
 
 Für die Saugleitung gilt die Taupunkttemperatur plus eingestellte Überhitzung. Für die Flüssigkeitsleitung wird eine konstante Flüssigkeitstemperatur `T_liquid = T_condensation − subcooling` angesetzt. Bei zeotropen Gemischen werden Blasen- und Taupunkt getrennt behandelt.
 
-R744 wird ab einer Verflüssigungstemperatur am kritischen Punkt `304.1282 K` (etwa `30.98 °C`) abgewiesen. Druckgas-/Gaskühlerzustände werden nicht ausgewertet. Die UI-Startwerte (R513A/R448A: 25 K Überhitzung, 2 K Unterkühlung, 1 K Flüssigkeitsverlustgrenze, 28 bar Überdruck; R744 zusätzlich 5 °C Verflüssigung und 100 bar Überdruck) sind Eingabevorgaben, keine technische Freigabe oder allgemeingültige Auslegungswerte. Gespeicherte Projekte behalten ihre eigenen Einstellungen.
+R744 wird ab einer Verflüssigungstemperatur am kritischen Punkt `304.1282 K` (etwa `30.98 °C`) abgewiesen. Druckgas-/Gaskühlerzustände werden nicht ausgewertet. Die UI-Startwerte (R513A/R448A: 20 K Sauggasüberhitzung, davon 7 K Nutzüberhitzung, 2 K Unterkühlung, 1 K Flüssigkeitsverlustgrenze, 28 bar Überdruck; R744 zusätzlich 5 °C Verflüssigung und 100 bar Überdruck) sind Eingabevorgaben, keine technische Freigabe oder allgemeingültige Auslegungswerte. Gespeicherte Projekte behalten ihre eigenen Einstellungen; fehlen ihnen Angaben zur Überhitzung, gelten weiter die früheren Vorgaben (25 K, Nutzüberhitzung leer).
 
 ## 4. Lastfälle und Massenströme
 
@@ -70,7 +70,7 @@ Zuerst wird eine Grund-Enthalpiedifferenz bestimmt:
 Δh₀ = h(Saugzustand am Anlagenstart) − h(Flüssigkeitszustand am Anlagenstart)
 ```
 
-`h(Saugzustand)` wird mit der **Nutzüberhitzung am Verdampfer** gebildet. Nur dieser Anteil der Überhitzung kühlt die Kühlstelle. Ist das optionale Feld leer, zählt wie bisher die gesamte Sauggasüberhitzung als Nutzkälte; das ist nicht konservativ. Entstehen von 25 K nur 6 K im Verdampfer, liegt der Massenstrom je nach Kältemittel etwa 12 bis 17 % höher. Dichte und Viskosität der Saugleitung verwenden weiterhin die gesamte Überhitzung. Das Ergebnis nennt die verwendete Annahme.
+`h(Saugzustand)` wird mit der **Nutzüberhitzung am Verdampfer** gebildet. Nur dieser Anteil der Überhitzung kühlt die Kühlstelle. Neue Projekte starten mit 7 K. Ist das Feld leer, etwa bei älteren Projekten, zählt die gesamte Sauggasüberhitzung als Nutzkälte; das ist nicht konservativ. Entstehen von 25 K nur 6 K im Verdampfer, liegt der Massenstrom je nach Kältemittel etwa 12 bis 17 % höher. Dichte und Viskosität der Saugleitung verwenden weiterhin die gesamte Überhitzung. Das Ergebnis nennt die verwendete Annahme.
 
 Der erste Massenstromansatz je Kühlstelle lautet `Q / Δh₀`. Für die Pfade und Rohrgrößen betrachtet der Solver getrennte Endpunkt-Lastfälle: Eine Ziel-Kühlstelle wird mit 100 % ihrer Leistung angesetzt; alle anderen Kühlstellen laufen mit der eingestellten Gleichzeitigkeit `s`.
 

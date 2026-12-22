@@ -112,6 +112,25 @@ test('Speichern im Browser', { concurrency: 4 }, async t => {
       });
       assert.deepEqual(outcome, { automatic: 5, left: [false], pdf: [7] });
     }),
+    sub('neue Projekte starten mit 20 K und 7 K, ältere behalten ihre Überhitzung', async app => {
+      const values = async () => [await app.value('[data-setting="superheatK"]'), await app.value('[data-setting="usefulSuperheatK"]')];
+      await app.newProject();
+      assert.deepEqual(await values(), ['20', '7']);
+      const open = settings => app.page.evaluate(async value => {
+        const transfer = new DataTransfer(), input = document.getElementById('projectFile'), id = crypto.randomUUID();
+        transfer.items.add(new File([JSON.stringify({ version: 1, id, name: id, nodes: [], edges: [], calibration: 0, settings: value })], 'alt.rohrrunner', { type: 'application/json' }));
+        input.files = transfer.files; input.dispatchEvent(new Event('change'));
+        return id;
+      }, settings).then(id => app.page.waitForFunction(name => document.getElementById('projectName').value === name, {}, id));
+      await open({ fluid: 'R513A', superheatK: 5 });
+      assert.deepEqual(await values(), ['5', '']);
+      await open({ fluid: 'R513A' });
+      assert.deepEqual(await values(), ['25', '']);
+      await open({ fluid: 'R513A', superheatK: 18, usefulSuperheatK: 6 });
+      assert.deepEqual(await values(), ['18', '6']);
+      await app.click('#tabCalculation'); await app.click('#resetSettings');
+      assert.deepEqual(await values(), ['20', '7']);
+    }),
     sub('erneuter Import derselben Datei bietet Ersetzen oder Kopie an', async app => {
       await app.sample();
       await app.field('#projectName', 'Datei');

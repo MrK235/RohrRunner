@@ -19,7 +19,7 @@ test('Standard-Betriebspunkte sind je Kältemittel konsistent mit der Oberfläch
   for(const fluid of ['R513A','R448A','R744']){
     const values=getDefaults(fluid);
     assert.equal(values.fluid,fluid);
-    for(const [key,value] of Object.entries({superheatK:25,subcoolingK:2,liquidLimitK:1,condensationC:fluid==='R744'?5:45,designPressureBar:fluid==='R744'?100:28})){
+    for(const [key,value] of Object.entries({superheatK:20,usefulSuperheatK:7,subcoolingK:2,liquidLimitK:1,condensationC:fluid==='R744'?5:45,designPressureBar:fluid==='R744'?100:28})){
       assert.equal(values[key],value,`${fluid}: ${key}`);
       if(fluid==='R513A')assert.match(html,new RegExp(`data-setting="${key}"[^>]*value="${value}"`));
     }

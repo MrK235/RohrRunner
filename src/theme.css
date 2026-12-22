@@ -344,5 +344,3 @@ html[data-theme="light"] #dimPlan.active { color: #066a4e; background: #d8eee6; 
 
 html[data-theme="light"] .result-cell.metric-cell.limit,
 html[data-theme="light"] .velocity-cell span.limit { color: #9a5200; }
-
-html[data-theme="light"] .calculate-top.fresh { background: #fff; border-color: #9cafb5; color: #26373d; }

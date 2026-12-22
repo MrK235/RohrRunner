@@ -10,7 +10,7 @@ Der [Code Review vom 22. Dezember 2026](docs/reviews/2026-12-22/REVIEW.md) unter
 
 | ID | Priorität | Befund | Vorläufige Umgehung |
 | --- | --- | --- | --- |
-| N02 | P1, fachlich zu klären | Ohne Angabe der Nutzüberhitzung zählt die gesamte Sauggasüberhitzung als Nutzkälte; der Massenstrom kann zu niedrig sein. | Feld „davon Nutzüberhitzung“ ausfüllen. |
+| N02 | P1, nur ältere Projekte oder leeres Feld | Neue Projekte starten mit 7 K Nutzüberhitzung. Ohne Angabe zählt die gesamte Sauggasüberhitzung als Nutzkälte; der Massenstrom kann zu niedrig sein. | Feld „davon Nutzüberhitzung“ ausfüllen. |
 
 R04 ist laut [zweitem Folgebericht](docs/reviews/2026-11-26/FOLLOWUP-2.md) umgesetzt und durch Tests abgesichert. R01–R03, R05–R07 und R11 sind mit den dokumentierten Regressionsfällen behoben beziehungsweise mitigiert. R10 ist für den reproduzierten Mischdatensatz durch eine Momentaufnahme korrigiert; eine Speicherwarteschlange ist vorhanden, und Änderungen aus einem anderen Fenster werden erkannt (N10).
 
