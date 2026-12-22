@@ -162,8 +162,8 @@ const switchHarness=(app,overrides={})=>{
     storedProjects:async()=>[{id:'new',settings:{},nodes:[],edges:[]}],persistProject:async()=>{},
     canvas:{},zoomFrame:0,migrateTerminalRisers:()=>{},defaults:{},document:{querySelector:()=>null},renderAll:()=>{},updateScale:()=>{},fitSurface:()=>{},
     settingsFromUI:()=>({}),showResult:()=>{},clearResultsView:()=>{nodes.results.dataset.hasResult='';nodes.results.innerHTML='Berechnung starten'},
-    invalidate:()=>{},localStorage:{setItem:()=>{}},ACTIVE:'active',toast:message=>{ctx.error=message},updateHistoryButtons:()=>{},...overrides};
-  const api=runInNewContext(`(()=>{let project={id:'old',nodes:[1],edges:[]},runId=3,calculationStatusTimer=1,history=['old'],future=['old'],selection={id:'old'},multiSelection=new Set(),projectHasBeenSaved=true,worker=null,pdfRenderTask=null,pdf=ctxPdf,pdfPage=null,pdfBytes=null,renderViewport=null,pdfName='alt.pdf',zoom=2,zoomTarget=2,pan={x:5,y:5},panTarget={x:5,y:5};${stop};${open};return {activateProject,switchProject,state:()=>({project,runId,history,future,selection,pdf,pdfName,zoomTarget})}})()`,{...ctx,ctxPdf:overrides.ctxPdf||null});
+    invalidate:()=>{},localStorage:{setItem:()=>{}},ACTIVE:'active',toast:message=>{ctx.error=message},updateHistoryButtons:()=>{},setProjectName:name=>{nodes.projectName.value=name},applySettingsToUI:()=>{},releasePdfStates:()=>{},...overrides};
+  const api=runInNewContext(`(()=>{let project={id:'old',nodes:[1],edges:[]},runId=3,calculationStatusTimer=1,history=['old'],future=['old'],selection={id:'old'},multiSelection=new Set(),projectHasBeenSaved=true,worker=null,pdfRenderTask=null,pdf=ctxPdf,pdfPage=null,pdfBytes=null,renderViewport=null,pdfName='alt.pdf',pdfId=0,pdfStates=new Map(),zoom=2,zoomTarget=2,pan={x:5,y:5},panTarget={x:5,y:5};${stop};${open};return {activateProject,switchProject,state:()=>({project,runId,history,future,selection,pdf,pdfName,zoomTarget})}})()`,{...ctx,ctxPdf:overrides.ctxPdf||null});
   return {api,ctx,nodes};
 };
 
@@ -397,7 +397,7 @@ test('Ältere Startknoten mit Standardname Verbund werden für Plan und Listen z
   runInNewContext(`(${source})`,{project})();
   assert.deepEqual(project.nodes.map(node=>node.name),['Start','Eigener Name','Verbund']);
   assert.match(app,/function renderAll\(\)\{migrateStartName\(\)/);
-  assert.match(html,/data-tool="start" title="Start setzen" aria-pressed="false"><span aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-start"\/><\/svg><\/span><small>Start<\/small>/);
+  assert.match(html,/data-tool="start" title="Start setzen \(A\)" aria-pressed="false"><span aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-start"\/><\/svg><\/span><small>Start<\/small>/);
   assert.doesNotMatch(read('README.md'),/\bVerbund\b/);
 });
 
@@ -595,7 +595,7 @@ test('Desktop-Konfiguration beschränkt Ressourcen und Testauswahl deckt Materia
   assert.match(config.app.security.csp,/worker-src 'self' blob:/);
   assert.match(read('scripts/test.mjs'),/tests\/materials\.test\.mjs/);
   assert.match(read('index.html'),/id="stage"[^>]*tabindex="0"[^>]*aria-describedby="canvasHint"/);
-  assert.match(compactSource('src/app.js'),/e\.target\.closest\?\.\('button,input,select,textarea,dialog,\[contenteditable\]'\)/);
+  assert.match(compactSource('src/app.js'),/!entry\.anywhere&&e\.target\.closest\?\.\('input,select,textarea,\[contenteditable\]'\)/);
 });
 
 test('browser shell ships local calculation assets and workflow controls', () => {

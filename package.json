@@ -10,6 +10,7 @@
     "test:all": "node --test tests/*.test.mjs",
     "format": "prettier --write \"src/*.js\"",
     "format:check": "prettier --check \"src/*.js\"",
+    "test:browser": "node --test tests/browser/*.test.mjs",
     "tauri:prepare": "node scripts/prepare-desktop.mjs",
     "tauri:dev": "npm run tauri:prepare && tauri dev",
     "tauri:build": "npm run tauri:prepare && tauri build",
@@ -19,6 +20,7 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.5",
     "acorn": "^8.19.2",
-    "prettier": "^3.10.3"
+    "prettier": "^3.10.3",
+    "puppeteer-core": "^26.3.0"
   }
 }

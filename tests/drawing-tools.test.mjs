@@ -11,7 +11,7 @@ const selectPointSource = app.split('\n').find(line => line.includes('function s
 test('Aufteilen einer Rohrstrecke verteilt die Steigleitungslänge ohne Verdopplung', () => {
   const split=app.slice(app.indexOf('function splitEdgeAt('),app.indexOf('  function orthogonal(')).trim();
   const project={nodes:[{id:'a',x:0,y:0},{id:'b',x:10,y:0}],edges:[{id:'original',from:'a',to:'b',points:[{x:0,y:0},{x:10,y:0}],pipeRiser:true,pipeRiserLengthM:4,extraLengthM:2,thermal:{suction:{deltaZ:2}}}]};
-  let index=0;const context=createContext({project,Editor:{},clone:value=>structuredClone(value),uid:()=>`new-${++index}`,near:()=>false,toast:()=>{}});
+  let index=0;const context=createContext({project,Editor:{nextName:()=>'T-1'},clone:value=>structuredClone(value),uid:()=>`new-${++index}`,near:()=>false,toast:()=>{}});
   runInContext(split,context);
   context.splitEdgeAt(project.edges[0],{x:2.5,y:0});
   assert.equal(project.edges.length,2);
@@ -27,7 +27,7 @@ test('switching away from calibration releases its click interception', () => {
   const context = createContext({
     tool: 'calibrate', calibrationPending: true, calibrationPoints: [{ x: 12, y: 4 }], calibrationHover: { x: 15, y: 6 },
     pipeStart: null, pipePoints: [], pipeAxis: null, pipeHover: null, pipeCornerHistory: [],
-    stage, document: { querySelectorAll: () => buttons }, $: id => ({ emptyState, canvasHint })[id], drawNetwork() {}, resetPipe() {},
+    stage, document: { querySelectorAll: () => buttons }, $: id => ({ emptyState, canvasHint })[id], drawNetwork() {}, cancelPipe() {},
   });
   runInContext(`${setToolSource}\n${selectPointSource}`, context);
   context.setTool('pipe');
@@ -104,8 +104,8 @@ const topologyEditor=topologyContext.RohrRunnerEditor;
 function drawingHarness(network){
   let serial=0;
   const fields={};const messages=[];
-  const context=createContext({project:structuredClone(network),Editor:topologyEditor,clone:structuredClone,uid:type=>`${type}-${++serial}`,near:(a,b,t=1)=>topologyEditor.close(a,b,t),toast:m=>messages.push(m),remember(){},renderAll(){},invalidate(){},setTool(){},resetPipe(){},selection:null,pipeStart:null,pipeAxis:null,pipePoints:[],pipeCornerHistory:[],pipeStartSplit:false,$:id=>fields[id]||=( {} )});
-  const names=['edgeAt','splitEdgeAt','newEdge','addConnection','connectPipe','connectPipeToEdge','attachPlacedNode','createEndpoint','createStart','finishPipeAt','routeLength','branchAxis'];
+  const context=createContext({project:structuredClone(network),Editor:topologyEditor,clone:structuredClone,uid:type=>`${type}-${++serial}`,near:(a,b,t=1)=>topologyEditor.close(a,b,t),toast:m=>messages.push(m),remember(){},forget(){},snapDisabled:false,snapTolerance:()=>12,calculationStatusTimer:null,renderAll(){},invalidate(){},setTool(){},resetPipe(){},selection:null,pipeStart:null,pipeAxis:null,pipePoints:[],pipeCornerHistory:[],pipeStartSplit:false,$:id=>fields[id]||=( {} )});
+  const names=['edgeAt','splitEdgeAt','newEdge','addConnection','connectPipe','connectPipeToEdge','attachPlacedNode','createEndpoint','createStart','finishPipeAt','startPipe','routeLength','branchAxis'];
   for(const name of names)runInContext(app.split('\n').find(line=>line.startsWith(`  function ${name}(`)),context);
   context.edgePoints=edge=>edge.points||[context.project.nodes.find(n=>n.id===edge.from),context.project.nodes.find(n=>n.id===edge.to)];
   return {context,messages};
