@@ -6,11 +6,10 @@ Diese Datei hält reproduzierbare Defekte und für Nutzende sichtbare Einschrän
 
 Der [Code Review vom 26. November 2026](docs/reviews/2026-11-26/REVIEW.md) untersucht Version **1.2.5** (`2d36441`). Der [Folgebericht](docs/reviews/2026-11-26/FOLLOWUP.md) hält die Korrekturen und verbleibenden Prüflücken fest. Die Version blieb unverändert.
 
-Der [Code Review vom 22. Dezember 2026](docs/reviews/2026-12-22/REVIEW.md) untersucht Version **1.2.9** (`20aba2d`) einschließlich UI/UX und nennt die Befunde N01–N20 sowie mögliche Erweiterungen. Der [Folgebericht](docs/reviews/2026-12-22/FOLLOWUP.md) hält die Umsetzung fest; N01 und N03–N20 sind bearbeitet.
+Der [Code Review vom 22. Dezember 2026](docs/reviews/2026-12-22/REVIEW.md) untersucht Version **1.2.9** (`20aba2d`) einschließlich UI/UX und nennt die Befunde N01–N20 sowie mögliche Erweiterungen. Der [Folgebericht](docs/reviews/2026-12-22/FOLLOWUP.md) hält die Umsetzung fest; N01 und N03–N21 sind bearbeitet.
 
 | ID | Priorität | Befund | Vorläufige Umgehung |
 | --- | --- | --- | --- |
-| N21 | P2 | Eine im Kältemittelmodus eingetragene Steigleitungslänge zählt im Kälteträgermodus in der Längenanzeige, aber nicht in der Berechnung. | Länge im Kälteträgermodus als zusätzliche Rohrleitung eintragen und die Steigleitung abwählen. |
 | N02 | P1, fachlich zu klären | Ohne Angabe der Nutzüberhitzung zählt die gesamte Sauggasüberhitzung als Nutzkälte; der Massenstrom kann zu niedrig sein. | Feld „davon Nutzüberhitzung“ ausfüllen. |
 
 R04 ist laut [zweitem Folgebericht](docs/reviews/2026-11-26/FOLLOWUP-2.md) umgesetzt und durch Tests abgesichert. R01–R03, R05–R07 und R11 sind mit den dokumentierten Regressionsfällen behoben beziehungsweise mitigiert. R10 ist für den reproduzierten Mischdatensatz durch eine Momentaufnahme korrigiert; eine Speicherwarteschlange ist vorhanden, und Änderungen aus einem anderen Fenster werden erkannt (N10).
@@ -26,6 +25,7 @@ R04 ist laut [zweitem Folgebericht](docs/reviews/2026-11-26/FOLLOWUP-2.md) umges
 | Tastaturbedienung | Knoten und Strecken können über die fokussierbare Zeichenfläche und die SVG-Elemente aktiviert werden. | Freies Verschieben vorhandener Netzobjekte erfolgt weiterhin per Pointer; diese Bearbeitung ist nicht vollständig per Tastatur möglich. |
 | R744 | Nur unterkritische Fälle; transkritische Verflüssigung wird abgewiesen. | Druckgas-/Gaskühlerseite ist nicht implementiert. |
 | Rohrdimensionierung | Die automatische Wahl vergrößert Rohrgrößen mit einer begrenzten Heuristik. | Sie garantiert kein globales Kostenoptimum. Manuelle Größen und Grenzwertmeldungen fachlich prüfen. |
+| Steigleitung im Kälteträgerkreis | Die im Kältemittelkreis eingetragene Steigleitungslänge wird im Kälteträgerkreis weder angezeigt noch gerechnet; der Wert bleibt gespeichert. | Senkrechte Rohrlängen im Kälteträgerkreis als zusätzliche Rohrleitung eintragen, sonst fehlt ihr Druckverlust. |
 | Hydraulisches Modell | Stationäre, einphasige Rechnung mit vereinfachten/konfigurierten Randbedingungen. | Keine Teillast-Ölrückführung, zeitabhängige Last, Ventilauslegung oder Herstellerfreigabe. Details: `PLAN.md`. |
 
 ## Fehler melden

@@ -27,6 +27,8 @@ Dieser Bericht ergänzt [REVIEW.md](REVIEW.md). Alle Befunde N01–N20 und die P
 | N19 | Quelltext formatiert (Syntaxbaum unverändert), Speicher, CSV und Plan-PDF als eigene Module, 54 ungenutzte CSS-Klassen und toter Code entfernt, Solver verändert Projektdaten nicht mehr, Annahmen sichtbar. | Tests |
 | N20 | Desktop-Export als Rohdaten, gemeinsamer Starter mit Port- und Laufprüfung, Update-Prüfung abschaltbar. | Rust-Test und Kompilierung; Installer nicht gebaut |
 
+**N21, bei der Abarbeitung gefunden:** Eine im Kältemittelmodus eingetragene Steigleitungslänge zählte im Kälteträgermodus in der Längenanzeige mit, in der Berechnung aber nicht (29 m angezeigt, 25 m gerechnet). Auf Entscheidung des Nutzers wird sie dort nicht mehr angezeigt; die Berechnung ist unverändert. Der Wert bleibt gespeichert und gilt im Kältemittelmodus weiter. Senkrechte Rohrlängen gehören im Kälteträgerkreis in das Feld „Zus. Rohrleitung“. Nachweis: Unit- und Browsertest.
+
 UI/UX-Tabelle: Berechnen in der Kopfzeile, Prüfliste mit Sprungzielen, Meldungen über der Zeichenfläche, einklappbare und durchsuchbare Listen, gesperrte Schaltflächen ohne Auswahl, Hinweise je Werkzeug, größere Felder, Fokusziele, ein ausblendbares Raster und die Wahl „Ersetzen“ oder „Als Kopie“ beim Import sind umgesetzt.
 
 ## Messwerte
@@ -45,7 +47,7 @@ Vorher wurde in Chromium gemessen, jetzt in Firefox auf derselben Maschine. Die 
 | --- | --- |
 | `npm run test:all` | 132 bestanden |
 | `node scripts/review-audit.mjs` | 21 bestanden |
-| `npm run test:browser`, Firefox 162 | 27 Abläufe bestanden, darunter Offline-Betrieb ohne Server, Übernahme der alten Datenbank und Direktstart über `file://` |
+| `npm run test:browser`, Firefox 162 | 28 Abläufe bestanden, darunter Offline-Betrieb ohne Server, Übernahme der alten Datenbank und Direktstart über `file://` |
 | Chromium (eingebauter Browser) | Import, Berechnung, Plan mit JPEG 2000 und Darstellung in beiden Designs von Hand geprüft |
 | Alter gegen neuen Solver | 36 zufällige Netze ohne Höhenunterschied: keine Abweichung der verglichenen Ergebniswerte |
 | Desktop | `cargo check` und Rust-Test; keine Installation und kein Start |
@@ -54,7 +56,6 @@ Beim Prüfen in Chromium fiel ein Fehler dieser Abarbeitung auf: Der Offline-Cac
 
 ## Offen
 
-- **N21, neu, P2:** Eine Steigleitungslänge, die im Kältemittelmodus eingetragen wurde, zählt nach dem Wechsel auf Kälteträger in der Längenanzeige mit, in der Berechnung aber nicht (Beispiel: 29 m angezeigt, 25 m gerechnet). Fachlich zu klären ist, ob die Länge im Kälteträgerkreis mitgerechnet werden soll.
 - **N02:** Welche Bedeutung die eingetragene Überhitzung hat, entscheidet weiterhin die Fachplanung. Ohne Nutzüberhitzung kann der Massenstrom zu klein sein.
 - `src/app.js` hat noch gut 5200 Zeilen. Zeichenfläche und Ergebnisansicht sind weiter eng verbunden.
 - Ein Projekt, das mit dieser Fassung geöffnet wurde, liegt im neuen Datenbankformat. Eine ältere RohrRunner-Fassung im selben Browserprofil kann diese Datenbank nicht mehr öffnen; `.rohrrunner`-Dateien bleiben austauschbar.
