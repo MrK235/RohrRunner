@@ -225,7 +225,9 @@
   function applySettingsToUI(settings) {
     for (const [key, value] of Object.entries({...defaults, ...settings})) {
       const input = document.querySelector(`[data-setting="${key}"]`);
-      if (input) input.value = value;
+      if (!input) continue;
+      input.value = value;
+      if (input.hasAttribute('aria-invalid')) input.dispatchEvent(new Event('input'));
     }
     currentSettings = settingsFromUI();
   }
@@ -901,8 +903,11 @@
       [project.nodes.find(n => n.id === edge.from), project.nodes.find(n => n.id === edge.to)].filter(Boolean)
     );
   }
+  // Gemessen wird mit derselben Schrift, mit der der Plan beschriftet ist.
+  const labelFont = getComputedStyle(document.documentElement).getPropertyValue('--sans').trim() || 'sans-serif';
+  document.fonts?.ready.then(() => drawNetwork());
   function labelWidth(text, fontSize = 10) {
-    ctx.font = `600 ${fontSize}px Segoe UI, sans-serif`;
+    ctx.font = `600 ${fontSize}px ${labelFont}`;
     return Math.ceil(ctx.measureText(text).width);
   }
   function overlaps(a, b, pad = 2) {
@@ -3994,403 +3999,23 @@
     d.textContent = s;
     return d.innerHTML;
   }
-  const csvSafeLabel = value => {
-    const text = String(value ?? '');
-    return /^[\s\u0000-\u001f]*[=+\-@]/.test(text) ? `'${text}` : text;
-  };
-  const csvText = rows =>
-    '﻿' +
-    rows.map(row => row.map(value => '"' + String(value ?? '').replaceAll('"', '""') + '"').join(';')).join('\r\n');
-  const csvNumber = (value, digits = 2) =>
-    value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
-      ? ''
-      : Number(value).toFixed(digits).replace('.', ',');
-  const csvStamp = () => {
-    const now = new Date(),
-      pad = n => String(n).padStart(2, '0');
-    return `${pad(now.getDate())}.${pad(now.getMonth() + 1)}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  };
-  const csvVersion = () => {
-    try {
-      return (
-        document
-          .querySelector('.welcome-version')
-          ?.textContent.replace(/^\s*Version\s*/i, '')
-          .trim() || ''
-      );
-    } catch {
-      return '';
-    }
-  };
-  const csvHead = title => [
-    [title],
-    ['Projekt', csvSafeLabel(project.name || 'Neues Rohrnetz')],
-    ['Stand', csvStamp()],
-    ['Programm', `RohrRunner ${csvVersion()}`.trim()],
-    [
-      'Hinweis',
-      'Technische Vorbemessung, stationäre Rechnung. Ergebnisse und Grenzen vor Ausführung durch die verantwortliche Fachplanung prüfen.'
-    ],
-    []
-  ];
-  const csvIssueState = (issues, match) => {
-    const hits = issues.filter(match);
-    return hits.some(issue => issue.severity === 'critical')
-      ? 'Grenzwert überschritten'
-      : hits.length
-        ? 'Prüfen'
-        : 'OK';
-  };
-  const csvIssues = (issues, notices = []) => [
-    ['Hinweise'],
-    ...(issues.length || notices.length
-      ? [
-          ['Bewertung', 'Meldung'],
-          ...issues.map(issue => [
-            issue.severity === 'critical' ? 'Kritisch' : 'Prüfen',
-            csvSafeLabel(issue.message || '')
-          ]),
-          ...notices.map(notice => ['Hinweis', csvSafeLabel(notice.message || '')])
-        ]
-      : [['Keine Hinweise – alle Grenzwerte eingehalten.']])
-  ];
-  const csvSeries = id => {
-      try {
-        return RohrKatalog.series.find(item => item.id === id) || null;
-      } catch {
-        return null;
-      }
-    },
-    csvSeriesName = id => csvSeries(id)?.label || id || '';
-  function calculationCsv() {
-    if (!project.lastResult || project.resultStale) return null;
-    if (project.lastResult.mode === 'secondary') return secondaryCalculationCsv(project.lastResult);
-    const result = project.lastResult,
-      settings = result.settings || {},
-      issues = result.issues || [],
-      nodesById = new Map(project.nodes.map(node => [node.id, node])),
-      rowsByEdge = new Map();
-    for (const row of result.rows) {
-      if (!rowsByEdge.has(row.edgeId)) rowsByEdge.set(row.edgeId, {});
-      rowsByEdge.get(row.edgeId)[row.type] = row;
-    }
-    const {edgeNodes, orderedEdges} = resultEdgeOrder(),
-      edgesById = new Map(project.edges.map(edge => [edge.id, edge])),
-      endpoints = result.endpoints || [],
-      hasRiser = result.rows.some(row => row.riserLengthM > 0);
-    const edgeState = id => csvIssueState(issues, issue => issue.edgeId === id || issue.edgeIds?.includes(id)),
-      nodeState = id => csvIssueState(issues, issue => issue.targetId === id || issue.targetIds?.includes(id));
-    const pipeLines = [];
-    let number = 0,
-      trasse = 0;
-    for (const edge of orderedEdges) {
-      const line = rowsByEdge.get(edge.id),
-        sl = line?.suction,
-        fl = line?.liquid;
-      if (!sl && !fl) continue;
-      number++;
-      const relation = edgeNodes.get(edge.id),
-        source = nodesById.get(relation?.parent || edge.from),
-        target = nodesById.get(relation?.child || edge.to),
-        length = sl?.lengthM ?? fl?.lengthM,
-        liquidTemperature =
-          fl?.liquidTemperatureC ??
-          sl?.liquidTemperatureC ??
-          Number(settings.condensationC) - Number(settings.subcoolingK);
-      trasse += Number(length) || 0;
-      pipeLines.push([
-        String(number),
-        csvSafeLabel(target?.name || edge.to),
-        csvSafeLabel(source?.name || edge.from),
-        csvNumber(length),
-        csvNumber(edgesById.get(edge.id)?.extraLengthM || 0),
-        ...(hasRiser ? [csvNumber(sl?.riserLengthM || 0)] : []),
-        csvNumber(sl?.powerKW ?? fl?.powerKW),
-        csvNumber(sl?.flowKgH ?? fl?.flowKgH, 1),
-        sl ? displaySizeLabel(sl) : '—',
-        sl ? (sl.manual ? 'manuell' : 'automatisch') : '',
-        csvNumber(sl?.velocityMS),
-        csvNumber(sl?.temperatureDropK, 3),
-        csvNumber(sl?.pressureDropBar, 4),
-        fl ? displaySizeLabel(fl) : '—',
-        fl ? (fl.manual ? 'manuell' : 'automatisch') : '',
-        csvNumber(fl?.velocityMS),
-        csvNumber(fl?.temperatureDropK, 3),
-        csvNumber(fl?.pressureDropBar, 4),
-        csvNumber(sl?.evaporationTemperatureC ?? fl?.evaporationTemperatureC),
-        csvNumber(liquidTemperature),
-        ...(hasRiser
-          ? [
-              sl?.riserLengthM ? displaySizeLabel({...sl, sizeId: sl.riserSizeId}) : '',
-              sl?.riserLengthM ? csvNumber(sl.riserVelocityMinMS) : ''
-            ]
-          : []),
-        edgeState(edge.id)
-      ]);
-    }
-    const maxOf = key =>
-      endpoints.reduce(
-        (max, end) => (Number.isFinite(Number(end[key])) ? Math.max(max, Number(end[key])) : max),
-        -Infinity
-      );
-    const rows = [
-      ...csvHead('RohrRunner · Berechnung Kältemittelkreis'),
-      ['Auslegungsvorgaben'],
-      ['Parameter', 'Wert', 'Einheit'],
-      ['Kältemittel', result.fluid || settings.fluid || '', ''],
-      ['Gesamtleistung', csvNumber(result.totalCoolingKW), 'kW'],
-      ['Gleichzeitigkeit', csvNumber(settings.simultaneity), '–'],
-      ['Verdampfungstemperatur', csvNumber(settings.evaporationC), '°C'],
-      ['Verflüssigungstemperatur', csvNumber(settings.condensationC), '°C'],
-      ['Sauggasüberhitzung', csvNumber(settings.superheatK), 'K'],
-      ['davon Nutzüberhitzung am Verdampfer', csvNumber(settings.usefulSuperheatK ?? settings.superheatK), 'K'],
-      ['Unterkühlung', csvNumber(settings.subcoolingK), 'K'],
-      ['Druckverlust Saugleitung max.', csvNumber(settings.suctionLimitK), 'K'],
-      ['Druckverlust Flüssigkeitsleitung max.', csvNumber(settings.liquidLimitK), 'K'],
-      ['Sauggasgeschwindigkeit max.', csvNumber(settings.maxVelocityMS), 'm/s'],
-      ['Steigleitung Mindestgeschwindigkeit', csvNumber(settings.minVelocityMS), 'm/s'],
-      ['Auslegungsdruck', csvNumber(settings.designPressureBar, 1), 'bar Ü'],
-      ['Rohrrauheit', csvNumber(settings.roughnessMicroM, 1), 'µm'],
-      ['Reibungszuschlag', csvNumber(settings.fittingsFactor), '–'],
-      ['Viskositätszuschlag', csvNumber(settings.viscosityMarginPercent, 0), '%'],
-      [],
-      ['Ergebnisübersicht'],
-      ['Kennwert', 'Wert', 'Einheit'],
-      ['Status', result.valid === false || issues.length ? 'Hinweise prüfen' : 'Grenzwerte eingehalten', ''],
-      ['Kühlstellen', String(endpoints.length), 'Stk.'],
-      ['Rohrstrecken', String(number), 'Stk.'],
-      ['Trassenlänge gesamt', csvNumber(trasse, 1), 'm'],
-      ...(endpoints.length
-        ? [
-            ['Größter Druckverlust Saugleitung bis Kühlstelle', csvNumber(maxOf('suctionK')), 'K'],
-            ['Größter Druckverlust Flüssigkeitsleitung bis Kühlstelle', csvNumber(maxOf('liquidK')), 'K']
-          ]
-        : []),
-      ['Hinweise', String(issues.length), 'Stk.'],
-      [],
-      ['Kühlstellen'],
-      [
-        'Kühlstelle',
-        'Leistung [kW]',
-        'Verdampfungstemperatur [°C]',
-        'Druckverlust Saugleitung [K]',
-        'Verbleibende Unterkühlung [K]',
-        'Druckverlust Flüssigkeitsleitung [K]',
-        'Leitungslänge bis Start [m]',
-        'Status'
-      ],
-      ...endpoints.map(end => {
-        const node = nodesById.get(end.id),
-          length = node && typeof terminalRouteLength === 'function' ? terminalRouteLength(node) : null;
-        return [
-          csvSafeLabel(end.name || node?.name || ''),
-          csvNumber(end.coolingKW),
-          csvNumber(end.evaporationC),
-          csvNumber(end.suctionK),
-          csvNumber(end.remainingSubcoolingK),
-          csvNumber(end.liquidK),
-          csvNumber(length, 1),
-          nodeState(end.id)
-        ];
-      }),
-      [],
-      ['Rohrstrecken (von der Kühlstelle zum Start)'],
-      [
-        'Nr.',
-        'Von',
-        'Nach',
-        'Länge [m]',
-        'davon Zusatzlänge [m]',
-        ...(hasRiser ? ['davon Steigleitung [m]'] : []),
-        'Leistung [kW]',
-        'Massenstrom [kg/h]',
-        'Saugleitung',
-        'Auswahl SL',
-        'Geschwindigkeit SL [m/s]',
-        'Druckverlust SL [K]',
-        'Druckverlust SL [bar]',
-        'Flüssigkeitsleitung',
-        'Auswahl FL',
-        'Geschwindigkeit FL [m/s]',
-        'Druckverlust FL [K]',
-        'Druckverlust FL [bar]',
-        'Verdampfungstemperatur [°C]',
-        'Flüssigkeitstemperatur [°C]',
-        ...(hasRiser ? ['Steigleitung Rohr', 'Steigleitung min. Geschwindigkeit [m/s]'] : []),
-        'Status'
-      ],
-      ...pipeLines,
-      [],
-      ...csvIssues(issues, result.notices),
-      ...(result.model?.assumptions?.length
-        ? [[], ['Annahmen'], ...result.model.assumptions.map(text => [csvSafeLabel(text)])]
-        : [])
-    ];
-    return csvText(rows);
-  }
-  function secondaryCalculationCsv(result) {
-    const s = result.secondary || {},
-      settings = result.settings || {},
-      issues = result.issues || [],
-      nodesById = new Map(project.nodes.map(node => [node.id, node])),
-      endpoints = result.endpoints || [];
-    const lineState = row =>
-      csvIssueState(
-        issues,
-        issue =>
-          (issue.edgeId === row.edgeId && (!issue.lineType || issue.lineType === row.type)) ||
-          issue.edgeIds?.includes(row.edgeId)
-      );
-    const rows = [
-      ...csvHead('RohrRunner · Berechnung Kälteträgerkreis'),
-      ['Auslegungsvorgaben'],
-      ['Parameter', 'Wert', 'Einheit'],
-      ['Medium', csvSafeLabel(result.fluid || ''), ''],
-      ['Rohrsystem', csvSafeLabel(s.pipeSeries || csvSeriesName(settings.secondaryPipeSeries)), ''],
-      ['Vorlauftemperatur', csvNumber(s.supplyC), '°C'],
-      ['Rücklauftemperatur', csvNumber(s.returnC), '°C'],
-      ['Konzentration', csvNumber(s.concentrationPercent), csvSafeLabel(s.concentrationBasis || '%')],
-      ['Gleichzeitigkeit', csvNumber(settings.simultaneity), '–'],
-      ['Max. Geschwindigkeit', csvNumber(settings.secondaryMaxVelocityMS), 'm/s'],
-      ['Druckverlust ungünstigster Kreis max.', csvNumber(s.pressureDropLimitKPa), 'kPa'],
-      [],
-      ['Ergebnisübersicht'],
-      ['Kennwert', 'Wert', 'Einheit'],
-      ['Status', result.valid === false || issues.length ? 'Hinweise prüfen' : 'Grenzwerte eingehalten', ''],
-      ['Leistung angeschlossen', csvNumber(result.totalCoolingKW), 'kW'],
-      ['Auslegungsleistung', csvNumber(s.designCoolingKW), 'kW'],
-      ['Volumenstrom gesamt', csvNumber(s.totalVolumeFlowM3H, 3), 'm³/h'],
-      ['Rohrinnenvolumen gesamt', csvNumber(s.totalPipeVolumeL, 1), 'l'],
-      ['Frostschutztemperatur', csvNumber(s.freezeTemperatureC, 1), '°C'],
-      ...(s.glycolMassInPipesKg > 0 ? [['Glykolmenge im Rohrnetz', csvNumber(s.glycolMassInPipesKg), 'kg']] : []),
-      ...(s.productMassInPipesKg > 0
-        ? [[csvSafeLabel(`${s.productName}-Konzentrat im Rohrnetz`), csvNumber(s.productMassInPipesKg), 'kg']]
-        : []),
-      ['Druckverlust ungünstigster Kreis', csvNumber(s.worstCircuitPressureDropKPa), 'kPa'],
-      ['Hinweise', String(issues.length), 'Stk.'],
-      [],
-      ['Kühlstellen'],
-      [
-        'Kühlstelle',
-        'Leistung [kW]',
-        'Volumenstrom [m³/h]',
-        'Massenstrom [kg/s]',
-        'Druckverlust Kreis [kPa]',
-        'Status'
-      ],
-      ...endpoints.map(end => [
-        csvSafeLabel(end.name || ''),
-        csvNumber(end.coolingKW),
-        csvNumber(end.flowM3H, 3),
-        csvNumber(end.flowKgS, 3),
-        csvNumber(end.pressureDropKPa),
-        csvIssueState(issues, issue => issue.targetId === end.id)
-      ]),
-      [],
-      ['Leitungen'],
-      [
-        'Nr.',
-        'Von',
-        'Nach',
-        'Fließrichtung',
-        'Rohrgröße',
-        'Länge [m]',
-        'Volumenstrom [m³/h]',
-        'Massenstrom [kg/s]',
-        'Geschwindigkeit [m/s]',
-        'Druckverlust [kPa]',
-        'Reynolds-Zahl',
-        'Status'
-      ]
-    ];
-    result.rows.forEach((row, index) => {
-      const edge = project.edges.find(item => item.id === row.edgeId),
-        from = nodesById.get(edge?.from),
-        to = nodesById.get(edge?.to);
-      rows.push([
-        String(index + 1),
-        csvSafeLabel(from?.name || edge?.from || ''),
-        csvSafeLabel(to?.name || edge?.to || ''),
-        row.type === 'suction' ? 'Vorlauf' : 'Rücklauf',
-        displaySizeLabel(row),
-        csvNumber(row.lengthM),
-        csvNumber(row.flowM3H, 3),
-        csvNumber(row.flowKgS, 3),
-        csvNumber(row.velocityMS),
-        csvNumber(row.pressureDropKPa),
-        csvNumber(row.reynolds, 0),
-        lineState(row)
-      ]);
-    });
-    rows.push([], ...csvIssues(issues));
-    return csvText(rows);
-  }
+  const appVersion = () =>
+    document
+      .querySelector('.welcome-version')
+      ?.textContent.replace(/^\s*Version\s*/i, '')
+      .trim() || '';
+  const {calculationCsv, materialCsv} = RohrRunnerCsv.create({
+    getProject: () => project,
+    catalog: RohrKatalog,
+    version: appVersion,
+    resultEdgeOrder,
+    displaySizeLabel,
+    terminalRouteLength,
+    materialsElement: () => $('materials')
+  });
   async function exportCsv() {
     const csv = calculationCsv();
     if (csv) await download(csv, `${safeName(project.name)}-berechnung.csv`, 'text/csv;charset=utf-8');
-  }
-  function materialCsv() {
-    if (!project.lastResult || project.resultStale) return null;
-    const items = [],
-      totals = new Map();
-    let position = 0;
-    for (const section of $('materials').querySelectorAll('.material-section')) {
-      const group = section.querySelector('.material-section-heading b')?.textContent || '',
-        unit = section.querySelector('.material-unit')?.textContent || '';
-      for (const item of section.querySelectorAll('.material-row')) {
-        const amount = item.querySelector('b')?.textContent || '',
-          value = amount.endsWith(` ${unit}`) ? amount.slice(0, -unit.length - 1) : amount;
-        position++;
-        items.push([
-          String(position),
-          csvSafeLabel(group),
-          csvSafeLabel(item.querySelector('span')?.textContent || ''),
-          value,
-          csvSafeLabel(unit)
-        ]);
-        const numeric = Number(String(value).replace(',', '.'));
-        if (Number.isFinite(numeric)) {
-          const key = `${group}\u0000${unit}`;
-          totals.set(key, (totals.get(key) || 0) + numeric);
-        }
-      }
-    }
-    if (!items.length) return null;
-    const result = project.lastResult,
-      secondary = result.mode === 'secondary',
-      settings = result.settings || {};
-    const seriesId = secondary
-        ? settings.secondaryPipeSeries
-        : result.fluid === 'R744'
-          ? 'k65-inch-120bar'
-          : 'cuprofrio-metric',
-      series = csvSeries(seriesId);
-    const rows = [
-      ...csvHead('RohrRunner · Materialliste'),
-      ['Kältemittel / Medium', csvSafeLabel(result.fluid || '')],
-      ['Rohrsystem', csvSafeLabel(series?.label || seriesId || '')],
-      ...(series?.material ? [['Werkstoff', csvSafeLabel(series.material)]] : []),
-      ...(series?.standard ? [['Norm', csvSafeLabel(series.standard)]] : []),
-      [
-        'Hinweis Mengen',
-        'Rohrlängen ohne Verschnitt; Dämmschlauch nach Rohr-Außendurchmesser, Dämmstärke nicht berücksichtigt.'
-      ],
-      [],
-      ['Pos.', 'Gruppe', 'Größe / Anschlussgrößen', 'Menge', 'Einheit'],
-      ...items,
-      [],
-      ['Summen je Gruppe'],
-      ['Gruppe', 'Menge', 'Einheit'],
-      ...[...totals].map(([key, total]) => {
-        const [group, unit] = key.split('\u0000');
-        return [
-          csvSafeLabel(group),
-          unit === 'Stk.' ? String(Math.round(total)) : csvNumber(total, 1),
-          csvSafeLabel(unit)
-        ];
-      })
-    ];
-    return csvText(rows);
   }
   async function exportMaterialCsv() {
     const csv = materialCsv();
@@ -5445,250 +5070,29 @@
     e.target.value = '';
   };
   new ResizeObserver(fitSurface).observe(stage);
-  async function planPdfBytes(withPdf = true) {
-    if (!window.PDFLib) throw new Error('PDF-Erstellung ist nicht verfügbar.');
-    const {PDFDocument, rgb, StandardFonts} = PDFLib,
-      vw = renderViewport?.width || 1200,
-      vh = renderViewport?.height || 800;
-    const rotation = (((pdfPage?.rotate || 0) % 360) + 360) % 360,
-      hasBackground = Boolean(withPdf && pdfBytes && pdfPage);
-    // Ausschnitt: Begrenzungsrahmen des Netzes mit Rand, sonst ganze Zeichenfläche
-    const points = [
-      ...project.nodes.map(node => ({x: node.x, y: node.y})),
-      ...project.edges.flatMap(edge => edgePoints(edge))
-    ].filter(p => Number.isFinite(p.x) && Number.isFinite(p.y));
-    let box = points.length
-      ? {
-          x0: Math.min(...points.map(p => p.x)),
-          y0: Math.min(...points.map(p => p.y)),
-          x1: Math.max(...points.map(p => p.x)),
-          y1: Math.max(...points.map(p => p.y))
-        }
-      : {x0: 0, y0: 0, x1: vw, y1: vh};
-    const span = Math.max(box.x1 - box.x0, box.y1 - box.y0, 1),
-      pad = Math.max(span * 0.1, Math.min(vw, vh) * 0.03);
-    box = {x0: box.x0 - pad, y0: box.y0 - pad, x1: box.x1 + pad, y1: box.y1 + pad};
-    if (hasBackground)
-      box = {x0: Math.max(0, box.x0), y0: Math.max(0, box.y0), x1: Math.min(vw, box.x1), y1: Math.min(vh, box.y1)};
-    const bw = Math.max(1, box.x1 - box.x0),
-      bh = Math.max(1, box.y1 - box.y0),
-      landscape = bw >= bh,
-      pageW = landscape ? 1190.55 : 841.89,
-      pageH = landscape ? 841.89 : 1190.55;
-    const margin = 28,
-      footer = 62,
-      area = {x: margin, y: margin + footer, w: pageW - 2 * margin, h: pageH - 2 * margin - footer},
-      s = Math.min(area.w / bw, area.h / bh);
-    const ox = area.x + (area.w - bw * s) / 2,
-      oy = area.y + (area.h - bh * s) / 2,
-      conv = p => ({x: ox + (p.x - box.x0) * s, y: oy + (box.y1 - p.y) * s});
-    const doc = await PDFDocument.create(),
-      page = doc.addPage([pageW, pageH]),
-      font = await doc.embedFont(StandardFonts.Helvetica),
-      bold = await doc.embedFont(StandardFonts.HelveticaBold);
-    doc.setTitle(`${project.name || 'Rohrnetz'} · Rohrnetz`);
-    doc.setCreator('RohrRunner');
-    doc.setProducer('RohrRunner');
-    // Helvetica kennt nur WinAnsi: Pfeile und Sonderzeichen ersetzen
-    const safeCache = new Map(),
-      safe = text =>
-        String(text ?? '')
-          .replace(/[↔]/g, '–')
-          .replace(/[→]/g, '->')
-          .replace(/[↑]/g, '^')
-          .replace(/Δ/g, 'd')
-          .replace(/≈/g, '~')
-          .split('')
-          .map(ch => {
-            if (!safeCache.has(ch)) {
-              let ok = true;
-              try {
-                font.widthOfTextAtSize(ch, 1);
-              } catch {
-                ok = false;
-              }
-              safeCache.set(ch, ok);
-            }
-            return safeCache.get(ch) ? ch : '?';
-          })
-          .join('');
-    const ink = rgb(0.1, 0.19, 0.22),
-      muted = rgb(0.36, 0.44, 0.47),
-      pipe = rgb(0.02, 0.55, 0.42),
-      white = rgb(1, 1, 1);
-    const label = (text, x, y, size, {anchor = 'middle', face = font, color = ink} = {}) => {
-      const t = safe(text),
-        w = face.widthOfTextAtSize(t, size),
-        left = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2;
-      page.drawRectangle({
-        x: left - 1.5,
-        y: y - size * 0.32,
-        width: w + 3,
-        height: size * 1.08,
-        color: white,
-        opacity: hasBackground ? 0.85 : 0.9
-      });
-      page.drawText(t, {x: left, y: y - size * 0.32 + size * 0.2, size, font: face, color});
-    };
-    if (hasBackground) {
-      const source = await PDFDocument.load(await projectPdfBytes()),
-        sourcePage = source.getPage(0);
-      if (rotation === 0) {
-        const view = pdfPage.view || [0, 0, vw, vh],
-          embedded = await doc.embedPage(sourcePage, {
-            left: view[0] + box.x0,
-            right: view[0] + box.x1,
-            bottom: view[3] - box.y1,
-            top: view[3] - box.y0
-          });
-        page.drawPage(embedded, {x: ox, y: oy, width: bw * s, height: bh * s});
-      } else
-        page.drawText(safe('Hinweis: Gedrehte PDF-Seiten werden ohne Grundriss ausgegeben.'), {
-          x: margin,
-          y: pageH - margin + 6,
-          size: 7,
-          font,
-          color: muted
-        });
-      if (rotation === 0)
-        page.drawRectangle({x: ox, y: oy, width: bw * s, height: bh * s, color: white, opacity: 0.58});
-    }
-    page.drawRectangle({
-      x: ox,
-      y: oy,
-      width: bw * s,
-      height: bh * s,
-      borderColor: rgb(0.78, 0.83, 0.85),
-      borderWidth: 0.6
-    });
-    for (const edge of project.edges) {
-      const pts = edgePoints(edge).map(conv);
-      for (let i = 1; i < pts.length; i++) {
-        if (hasBackground)
-          page.drawLine({start: pts[i - 1], end: pts[i], thickness: 4.6, color: rgb(0.05, 0.1, 0.13), opacity: 0.85});
-        page.drawLine({
-          start: pts[i - 1],
-          end: pts[i],
-          thickness: 2.4,
-          color: hasBackground ? rgb(0.26, 0.8, 0.69) : pipe
-        });
-      }
-    }
-    // Beschriftungen mit dem Layout der Oberfläche, gerechnet im Maßstab des Blatts
-    const savedScale = baseScale,
-      savedZoom = zoom;
-    let layout;
+  // Beschriftungslayout für einen anderen Maßstab als den der Zeichenfläche.
+  function layoutLabelsAt(scale) {
+    const saved = [baseScale, zoom];
     try {
-      baseScale = s;
-      zoom = 1;
-      layout = layoutNetworkLabels();
+      [baseScale, zoom] = [scale, 1];
+      return layoutNetworkLabels();
     } finally {
-      baseScale = savedScale;
-      zoom = savedZoom;
+      [baseScale, zoom] = saved;
     }
-    for (const item of layout.annotations)
-      if (item.text) {
-        const p = conv(item);
-        label(item.text, p.x, p.y, (item.key === 'dimension' ? 7 : 7.5) + (hasBackground ? 1 : 0), {
-          color: item.key === 'dimension' ? pipe : ink
-        });
-      }
-    for (const node of project.nodes) {
-      const p = conv(node),
-        radius = node.type === 'start' ? 5 : node.type === 'junction' ? 2.6 : 3.8,
-        color =
-          node.type === 'endpoint' ? rgb(0.13, 0.58, 0.72) : node.type === 'junction' ? rgb(0.78, 0.55, 0.18) : pipe;
-      page.drawCircle({x: p.x, y: p.y, size: radius + 1.2, color: white});
-      page.drawCircle({x: p.x, y: p.y, size: radius, color});
-      const offset = layout.nodeLabels.get(node.id);
-      if (offset) {
-        const q = conv({x: node.x + offset.dx * offset.distance, y: node.y + offset.dy * offset.distance});
-        label(node.name || '', q.x, q.y, hasBackground ? 9 : 8, {
-          anchor: offset.anchor === 'end' ? 'end' : 'start',
-          face: node.type === 'junction' ? font : bold
-        });
-      }
-    }
-    // Schriftfeld
-    const result = !project.resultStale && !dirty ? project.lastResult : null,
-      secondary = result?.mode === 'secondary' || project.settings?.mode === 'secondary',
-      now = new Date(),
-      pad2 = n => String(n).padStart(2, '0'),
-      stamp = `${pad2(now.getDate())}.${pad2(now.getMonth() + 1)}.${now.getFullYear()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-    const version =
-        document
-          .querySelector('.welcome-version')
-          ?.textContent.replace(/^\s*Version\s*/i, '')
-          .trim() || '',
-      top = margin + footer - 12;
-    page.drawLine({
-      start: {x: margin, y: top + 4},
-      end: {x: pageW - margin, y: top + 4},
-      thickness: 0.6,
-      color: rgb(0.78, 0.83, 0.85)
-    });
-    page.drawText(safe(project.name || 'Rohrnetz'), {x: margin, y: top - 12, size: 12, font: bold, color: ink});
-    const medium = secondary
-        ? `Kälteträgerkreis · ${result?.fluid || ''}`
-        : `Kältemittel ${result?.fluid || project.settings?.fluid || ''}`,
-      load = result ? ` · Gesamtleistung ${format(result.totalCoolingKW, 1)} kW` : '';
-    page.drawText(safe(`Rohrnetz${hasBackground ? ' mit Grundriss' : ''} · ${medium}${load}`), {
-      x: margin,
-      y: top - 26,
-      size: 8.5,
-      font,
-      color: ink
-    });
-    page.drawText(
-      safe(
-        result
-          ? result.valid
-            ? 'Berechnung: Grenzen eingehalten'
-            : 'Berechnung: Hinweise prüfen'
-          : 'Ohne aktuelle Berechnung – Rohrgrößen nicht ausgewiesen'
-      ),
-      {x: margin, y: top - 38, size: 8, font, color: muted}
-    );
-    const legendX = pageW / 2 - 90;
-    [
-      ['Start', pipe, 5],
-      ['Kühlstelle', rgb(0.13, 0.58, 0.72), 3.8],
-      ['T-Stück', rgb(0.78, 0.55, 0.18), 2.6]
-    ].forEach(([name, color, size], i) => {
-      const y = top - 12 - i * 11;
-      page.drawCircle({x: legendX, y: y + 3, size, color});
-      page.drawText(name, {x: legendX + 9, y, size: 8, font, color: ink});
-    });
-    page.drawLine({
-      start: {x: legendX + 70, y: top - 9},
-      end: {x: legendX + 92, y: top - 9},
-      thickness: 2.4,
-      color: pipe
-    });
-    page.drawText(safe('Leitung · Beschriftung SL / FL'), {x: legendX + 97, y: top - 12, size: 8, font, color: ink});
-    page.drawText(safe('Länge in m · Rohrmaße in mm'), {x: legendX + 97, y: top - 23, size: 8, font, color: muted});
-    const paperPerUnitMm = (s * 25.4) / 72,
-      ratio = project.calibration > 0 ? (project.calibration * 1000) / paperPerUnitMm : null,
-      ratioText = ratio
-        ? `Maßstab ca. 1:${ratio >= 1000 ? Math.round(ratio / 10) * 10 : Math.round(ratio)} (A3)`
-        : 'Maßstab: nicht kalibriert';
-    [
-      [`Stand ${stamp}`, font, ink],
-      [ratioText, font, ink],
-      [`RohrRunner ${version}`.trim(), font, muted],
-      ['Technische Vorbemessung – keine Ausführungsfreigabe', font, muted]
-    ].forEach(([text, face, color], i) => {
-      const t = safe(text);
-      page.drawText(t, {
-        x: pageW - margin - face.widthOfTextAtSize(t, 8),
-        y: top - 12 - i * 11,
-        size: 8,
-        font: face,
-        color
-      });
-    });
-    return await doc.save();
   }
+  const planPdfBytes = (withPdf = true) =>
+    RohrRunnerPlanPdf.create(
+      {
+        project,
+        renderViewport,
+        pdfPage,
+        hasPlan: Boolean(pdfBytes),
+        currentResult: !project.resultStale && !dirty ? project.lastResult : null,
+        version: appVersion()
+      },
+      {sourceBytes: projectPdfBytes, edgePoints, layoutLabels: layoutLabelsAt, format},
+      withPdf
+    );
   $('exportPlanPdf').onclick = async () => {
     try {
       await download(

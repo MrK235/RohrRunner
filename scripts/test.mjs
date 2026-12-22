@@ -39,6 +39,8 @@ function groupsFor(file) {
   if (file === 'src/engine.js' || file === 'src/stoffdaten.js' || file === 'src/fast-data.js' || file.startsWith('data/')) return ['engine', 'fast', 'rules'];
   if (file === 'src/worker.js' || file === 'src/worker-bundle.js' || file === 'scripts/build-worker-bundle.mjs') return ['engine', 'fast', 'rules', 'worker'];
   if (file === 'src/zip.js') return ['zip'];
+  if (['src/csv-export.js', 'src/plan-pdf.js', 'src/project-store.js'].includes(file)) return ['shell', 'zip'];
+  if (file.startsWith('tests/browser/')) return [];
   if (file === 'index.html' || file === 'src/style.css' || file === 'src/theme.css') return ['editor', 'shell', 'worker'];
   if (file === 'package.json' || file === 'scripts/test.mjs') return ['all'];
   if (file.endsWith('.md') || file === '.gitignore') return [];
