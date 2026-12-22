@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { compactSource } from './helpers/source.mjs';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 
-const app = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
+const app = compactSource('src/app.js');
 const ensureWorker = app.match(/async function ensureWorker\(\)\{[^\n]*\}/)?.[0];
 
 test('Worker-Start unterstützt file:// per Bundle und HTTP mit Worker-Datei', async () => {

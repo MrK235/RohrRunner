@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { compactSource } from './helpers/source.mjs';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { spawn } from 'node:child_process';
@@ -83,7 +84,7 @@ test('Designschalter sitzt zwischen Sichern und Fensterrand mit ausgeglichenen A
 });
 
 test('Designschalter zeigt nur Symbole und folgt im Automatikmodus der Systemeinstellung', () => {
-  const html=read('index.html'),app=read('src/app.js');
+  const html=read('index.html'),app=compactSource('src/app.js');
   const toggle=html.slice(html.indexOf('<button id="themeToggle"'),html.indexOf('</button>',html.indexOf('<button id="themeToggle"'))+9);
   for(const mode of ['auto','light','dark'])assert.match(toggle,new RegExp(`class="theme-icon theme-icon-${mode}"`));
   assert.match(toggle, /theme-icon-auto[^>]*>[\s\S]*?<rect[^>]*>[\s\S]*?<\/svg>/);
@@ -108,7 +109,7 @@ test('Designschalter zeigt nur Symbole und folgt im Automatikmodus der Systemein
 });
 
 test('Veraltete Ergebnisse werden nicht exportiert und CSV-Namen sind keine Formeln', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js');
   const helper=app.slice(app.indexOf('const csvSafeLabel='),app.indexOf('  function calculationCsv(')).trim();
   const csv=app.slice(app.indexOf('function calculationCsv('),app.indexOf('  async function exportCsv(')).trim();
   const material=app.slice(app.indexOf('function materialCsv('),app.indexOf('  async function exportMaterialCsv(')).trim();
@@ -131,7 +132,7 @@ test('Veraltete Ergebnisse werden nicht exportiert und CSV-Namen sind keine Form
 });
 
 test('Projekt- und PDF-Import haben Größen- und Komplexitätsgrenzen', async () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('const MAX_PDF_BYTES='),app.indexOf('  const fromBase64=')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('const MAX_PDF_BYTES='),app.indexOf('  const fromBase64=')).trim();
   const validate=runInNewContext(`(()=>{${source};return validateProjectImport})()`);
   validate({version:1,nodes:[],edges:[],pdfBase64:null});
   assert.throws(()=>validate({version:1,nodes:[],edges:[],pdfBase64:123}),/Eingebettetes PDF/);
@@ -167,7 +168,7 @@ const switchHarness=(app,overrides={})=>{
 };
 
 test('Projektwechsel verwirft laufende Berechnungen und Undo aus anderen Projekten', async () => {
-  const app=read('src/app.js'),{api,ctx,nodes}=switchHarness(app);
+  const app=compactSource('src/app.js'),{api,ctx,nodes}=switchHarness(app);
   await api.activateProject('new');
   const state=api.state();assert.equal(state.project.id,'new',ctx.error);assert.equal(state.runId,4);
   assert.equal(state.history.length,0);assert.equal(state.future.length,0);assert.equal(state.selection,null);
@@ -178,7 +179,7 @@ test('Projektwechsel verwirft laufende Berechnungen und Undo aus anderen Projekt
 });
 
 test('Später Fehler beim Projektwechsel stellt das vorherige Projekt vollständig wieder her', async () => {
-  const app=read('src/app.js'),oldPdf={destroy(){this.destroyed=true}};
+  const app=compactSource('src/app.js'),oldPdf={destroy(){this.destroyed=true}};
   const {api,ctx}=switchHarness(app,{ctxPdf:oldPdf,renderAll:()=>{if(api.state().project.id==='new')throw new Error('Renderfehler')}});
   await api.activateProject('new');
   const state=api.state();
@@ -191,13 +192,13 @@ test('Später Fehler beim Projektwechsel stellt das vorherige Projekt vollständ
 });
 
 test('Ungültiges PDF bricht den Projektwechsel vor jeder Zustandsänderung ab', async () => {
-  const app=read('src/app.js'),{api}=switchHarness(app,{preparePdfDocument:async()=>{throw new Error('PDF defekt')}});
+  const app=compactSource('src/app.js'),{api}=switchHarness(app,{preparePdfDocument:async()=>{throw new Error('PDF defekt')}});
   await assert.rejects(api.switchProject({id:'x',nodes:[],edges:[]},{bytes:new ArrayBuffer(1)}),/PDF defekt/);
   const state=api.state();assert.equal(state.project.id,'old');assert.equal(state.runId,3);assert.equal(state.history.length,1);
 });
 
 test('Speichervorgänge laufen nacheinander und vermischen keine Projekte', async () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('  function persistProject('),app.indexOf('  function scheduleSave(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  function persistProject('),app.indexOf('  function scheduleSave(')).trim();
   const writes=[],releases=[];let active='';
   const ctx={$:()=>({value:'',innerHTML:''}),settingsFromUI:()=>({}),clone:value=>JSON.parse(JSON.stringify(value)),
     projectPdfBytes:async()=>null,maybeAutoSnapshot:async()=>{},putStoredProject:value=>new Promise(resolve=>{writes.push(value.id+':start');releases.push(()=>{writes.push(value.id+':end');resolve()})}),
@@ -210,7 +211,7 @@ test('Speichervorgänge laufen nacheinander und vermischen keine Projekte', asyn
 });
 
 test('automatische Sicherung speichert den vorherigen Stand und begrenzt die Historie', async () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('  async function maybeAutoSnapshot('),app.indexOf('  function persistProject('));
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  async function maybeAutoSnapshot('),app.indexOf('  function persistProject('));
   const now=Date.now(),records=[{id:'p',name:'Netz',nodes:[{id:'old'}],edges:[],settings:{},calibration:1,updatedAt:now-3600000,pdfBytes:new Uint8Array([1,2])}];
   for(let i=0;i<5;i++)records.push({id:`old-${i}`,snapshotOf:'p',automaticSnapshotAt:now-3600000+i,updatedAt:now-3600000+i});
   const deleted=[];
@@ -223,7 +224,7 @@ test('automatische Sicherung speichert den vorherigen Stand und begrenzt die His
 });
 
 test('Abgebrochene Berechnung beendet den beschäftigten Worker', () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('  function abortWorkerJobs('),app.indexOf('  function stopPreviousCalculation(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  function abortWorkerJobs('),app.indexOf('  function stopPreviousCalculation(')).trim();
   const busy={terminate(){this.terminated=true}},idle={terminate(){this.terminated=true}};
   const run=(current,pending)=>runInNewContext(`(()=>{let worker=current;${source};abortWorkerJobs();return worker})()`,{current,pending});
   assert.equal(run(busy,new Map([[1,{}]])),null);assert.equal(busy.terminated,true);
@@ -245,7 +246,7 @@ test('Lokaler Server liefert nur öffentliche Anwendungsdateien aus', async t =>
 });
 
 test('SL prüfen erscheint nur bei betroffener oder bereits angepasster Steigleitung', () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('function showRiserButton('),app.indexOf('  function riserSuccess(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function showRiserButton('),app.indexOf('  function riserSuccess(')).trim();
   const visible=runInNewContext(`(${source})`,{riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},result={issues:[]};
   assert.equal(visible(edge,result),false);
@@ -260,7 +261,7 @@ test('SL prüfen erscheint nur bei betroffener oder bereits angepasster Steiglei
 });
 
 test('SL prüfen wird nur für übernommene, aktuell erfolgreiche Steigleitung grün', () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('function riserSuccess('),app.indexOf('  function syncRiserButtons(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function riserSuccess('),app.indexOf('  function syncRiserButtons(')).trim();
   const project={resultStale:false},success=runInNewContext(`(${source})`,{project,riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2,riserSizeId:'18x1'};
   const result={rows:[{edgeId:'e',type:'suction',riserSizeId:'18x1',riserLengthM:2}],issues:[]};
@@ -275,8 +276,8 @@ test('SL prüfen wird nur für übernommene, aktuell erfolgreiche Steigleitung g
 });
 
 test('Rohrstrecken zeigen Gesamtlänge und nur normale Geschwindigkeiten samt SL-prüfen-Button', () => {
-  const app=read('src/app.js');
-  const result=app.slice(app.indexOf('function showResult('),app.indexOf('    const endpoints=document.createElement',app.indexOf('function showResult(')));
+  const app=compactSource('src/app.js');
+  const result=app.slice(app.indexOf('function showResult('),app.indexOf('const endpoints=document.createElement',app.indexOf('function showResult(')));
   assert.match(result,/unitNode\(format\(sl\?\.lengthM\?\?fl\?\.lengthM,1\),'m'\)/);
   assert.match(result,/<span>Länge<\/span>/);
   assert.match(result,/velocity\.innerHTML=`<span>SL \$\{format\(sl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span><span>FL \$\{format\(fl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span>`/);
@@ -286,7 +287,7 @@ test('Rohrstrecken zeigen Gesamtlänge und nur normale Geschwindigkeiten samt SL
 });
 
 test('Steigleitung bleibt in Berechnung, CSV und Materialmengen als zusätzliche Sauglänge erhalten', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js');
   assert.match(app, /riserLengthFor\(edge\)/);
   assert.match(app, /edge\.pipeRiser\?Math\.max\(0,Number\(edge\.pipeRiserLengthM\)\|\|0\):0/);
   const source=app.slice(app.indexOf('function splitRiserMaterialRows('),app.indexOf('  function renderMaterialList(')).trim();
@@ -310,7 +311,7 @@ test('Steigleitung bleibt in Berechnung, CSV und Materialmengen als zusätzliche
 });
 
 test('Gesamtlänge summiert Planstrecke, zusätzliche Rohrlänge und vertikale Steigleitung einmal', () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('function terminalRouteLength('),app.indexOf('  function updateLengthDisplays(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function terminalRouteLength('),app.indexOf('  function updateLengthDisplays(')).trim();
   const node={id:'cold',type:'endpoint'};
   const project={calibration:1,nodes:[{id:'plant',type:'start'},node],edges:[{from:'plant',to:'cold',extraLengthM:1,pipeRiser:true,pipeRiserLengthM:3,points:[{x:0,y:0},{x:4,y:0}]}]};
   const length=runInNewContext(`(${source})`,{project,edgePoints:edge=>edge.points});
@@ -322,7 +323,7 @@ test('Gesamtlänge summiert Planstrecke, zusätzliche Rohrlänge und vertikale S
 });
 
 test('Zusätzliche Längen aktualisieren beide Längenanzeigen bei Eingabe, übrige Werte erst bei Bestätigung', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js');
   const route=app.slice(app.indexOf('function terminalRouteLength('),app.indexOf('  function updateLengthDisplays(')).trim();
   const update=app.slice(app.indexOf('function updateLengthDisplays('),app.indexOf('  function renderTerminals(')).trim();
   const riser=app.slice(app.indexOf('function riserLengthFor('),app.indexOf('  function syncRiserButtons(')).trim();
@@ -343,7 +344,7 @@ test('Zusätzliche Längen aktualisieren beide Längenanzeigen bei Eingabe, übr
 });
 
 test('alte Kühlstellenlängen wandern einmalig auf die angeschlossene Rohrstrecke', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js');
   const migration=app.slice(app.indexOf('function migrateTerminalRisers('),app.indexOf('  function migrateStartName(')).trim();
   const calculation=app.slice(app.indexOf('function projectForCalculation('),app.indexOf('  function resultStatusByEdge(')).trim();
   const project={nodes:[{id:'plant',type:'start'},{id:'cold',type:'endpoint',extraLengthM:2,suctionRiser:true,riserLengthM:3}],edges:[{id:'pipe',from:'plant',to:'cold',extraLengthM:1,pipeRiser:true,pipeRiserLengthM:4,riserSizeId:'18x1',suctionRiser:true,riserLengthM:3}]};
@@ -377,7 +378,7 @@ test('alte Kühlstellenlängen wandern einmalig auf die angeschlossene Rohrstrec
 });
 
 test('ältere Steigleitung an gemeinsamer Rohrstrecke wird ohne Verdopplung überführt', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js');
   const migration=app.slice(app.indexOf('function migrateTerminalRisers('),app.indexOf('  function migrateStartName(')).trim();
   const calculation=app.slice(app.indexOf('function projectForCalculation('),app.indexOf('  function resultStatusByEdge(')).trim();
   const project={nodes:[{id:'start',type:'start'},{id:'branch',type:'junction'}],edges:[{id:'main',from:'start',to:'branch',suctionRiser:true,riserLengthM:5,riserSizeId:'18x1'}]};
@@ -390,7 +391,7 @@ test('ältere Steigleitung an gemeinsamer Rohrstrecke wird ohne Verdopplung übe
 });
 
 test('Ältere Startknoten mit Standardname Verbund werden für Plan und Listen zu Start', () => {
-  const app=read('src/app.js'),html=read('index.html');
+  const app=compactSource('src/app.js'),html=read('index.html');
   const source=app.slice(app.indexOf('function migrateStartName('),app.indexOf('  function renderAll(')).trim();
   const project={nodes:[{type:'start',name:'Verbund'},{type:'start',name:'Eigener Name'},{type:'endpoint',name:'Verbund'}]};
   runInNewContext(`(${source})`,{project})();
@@ -401,7 +402,7 @@ test('Ältere Startknoten mit Standardname Verbund werden für Plan und Listen z
 });
 
 test('Rohrstrecken in Vorgaben und Ergebnissen folgen Kühlstellen zum Start', () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('function resultEdgeOrder('),app.indexOf('  function projectForCalculation(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function resultEdgeOrder('),app.indexOf('  function projectForCalculation(')).trim();
   const project={nodes:[{id:'start',type:'start',name:'Start'},{id:'tee',type:'junction',name:'T1'},{id:'cold-a',type:'endpoint',name:'Kühlstelle A'},{id:'cold-b',type:'endpoint',name:'Kühlstelle B'}],edges:[{id:'main',from:'start',to:'tee'},{id:'b',from:'tee',to:'cold-b'},{id:'a',from:'cold-a',to:'tee'}]};
   const ordered=runInNewContext(`(${source})`,{project})();
   assert.deepEqual(Array.from(ordered.orderedEdges,edge=>edge.id),['b','a','main']);
@@ -419,7 +420,7 @@ test('Rohrstrecken in Vorgaben und Ergebnissen folgen Kühlstellen zum Start', (
 });
 
 test('Kühlstellen enthalten nur Name, Leistung und Gesamtlänge in einer Zeile', () => {
-  const app=read('src/app.js'),style=read('src/style.css');
+  const app=compactSource('src/app.js'),style=read('src/style.css');
   const terminals=app.slice(app.indexOf('function renderTerminals('),app.indexOf('  function renderEdges('));
   assert.match(terminals, /nameTitle\.textContent='Name';nameField\.append\(nameTitle,name\);row\.append\(nameField,load,lengthBox\)/);
   assert.match(terminals, /title\.textContent=caption;label\.append\(title\)/);
@@ -440,7 +441,7 @@ test('Gleichzeitigkeit steht am Ende der Auslegungskriterien', () => {
 });
 
 test('Steigleitungsdialog zeigt ausschließlich relevante Geschwindigkeiten und Status', () => {
-  const app=read('src/app.js'),html=read('index.html');
+  const app=compactSource('src/app.js'),html=read('index.html');
   const source=app.slice(app.indexOf('function renderRiserPreview('),app.indexOf('  function openRiserDialog(')).trim();
   const preview={className:'',innerHTML:''},current={textContent:''},render=runInNewContext(`(${source})`,{$:id=>id==='riserPreview'?preview:current,displaySizeLabel:()=> '22 × 1 mm',format:(v,d)=>Number.isFinite(v)?v.toFixed(d):'—'});
   const result={settings:{minVelocityMS:7},rows:[{edgeId:'e',type:'suction',lengthM:9,riserLengthM:3,riserVelocityMinMS:8.4,temperatureDropK:0.42}],issues:[]};
@@ -460,7 +461,7 @@ test('Steigleitungsdialog zeigt ausschließlich relevante Geschwindigkeiten und 
 });
 
 test('Steigleitung prüft mit Laufstatus und übernimmt erst nach gesondertem Klick', async () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('async function checkRiserDialog('),app.indexOf('  function resultEdgeOrder(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('async function checkRiserDialog('),app.indexOf('  function resultEdgeOrder(')).trim();
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},project={edges:[edge],lastResult:{rows:[]},resultStale:false,calibration:1};
   let closed=0;const dialog={_runId:0,dataset:{edgeId:'e'},open:true,close(){closed++;this.open=false}},size={value:'18x1'},length={value:'3,5'},button={disabled:false},applyButton={disabled:true},preview={},badge={},pending=[],candidates=[];
   const result={valid:true,rows:[{edgeId:'e',type:'suction'}]},jobs=new Map();let saved=0,shown=0,now=100,tick;
@@ -594,11 +595,11 @@ test('Desktop-Konfiguration beschränkt Ressourcen und Testauswahl deckt Materia
   assert.match(config.app.security.csp,/worker-src 'self' blob:/);
   assert.match(read('scripts/test.mjs'),/tests\/materials\.test\.mjs/);
   assert.match(read('index.html'),/id="stage"[^>]*tabindex="0"[^>]*aria-describedby="canvasHint"/);
-  assert.match(read('src/app.js'),/e\.target\.closest\?\.\('button,input,select,textarea,dialog,\[contenteditable\]'\)/);
+  assert.match(compactSource('src/app.js'),/e\.target\.closest\?\.\('button,input,select,textarea,dialog,\[contenteditable\]'\)/);
 });
 
 test('browser shell ships local calculation assets and workflow controls', () => {
-  const html=read('index.html'),worker=read('src/worker.js'),style=read('src/style.css'),app=read('src/app.js'),thermo=read('src/stoffdaten.js'),launcher=read('RohrRunner.bat'),linuxLauncher=read('RohrRunner.sh'),manifest=read('manifest.webmanifest'),serviceWorker=read('sw.js'),pwa=read('src/pwa.js'),tauriConfig=read('src-tauri/tauri.conf.json'),tauriLib=read('src-tauri/src/lib.rs');
+  const html=read('index.html'),worker=read('src/worker.js'),style=read('src/style.css'),app=compactSource('src/app.js'),thermo=read('src/stoffdaten.js'),launcher=read('RohrRunner.bat'),linuxLauncher=read('RohrRunner.sh'),manifest=read('manifest.webmanifest'),serviceWorker=read('sw.js'),pwa=read('src/pwa.js'),tauriConfig=read('src-tauri/tauri.conf.json'),tauriLib=read('src-tauri/src/lib.rs');
   assert.match(html, /rel="manifest" href="manifest\.webmanifest"/);
   assert.match(html, /src="vendor\/pdfjs\/pdf\.min\.js"/);
   assert.match(html, /src="vendor\/pdf-lib\/pdf-lib\.min\.js"/);

@@ -8,6 +8,8 @@
     "serve": "node scripts/serve.mjs",
     "test": "node scripts/test.mjs",
     "test:all": "node --test tests/*.test.mjs",
+    "format": "prettier --write \"src/*.js\"",
+    "format:check": "prettier --check \"src/*.js\"",
     "tauri:prepare": "node scripts/prepare-desktop.mjs",
     "tauri:dev": "npm run tauri:prepare && tauri dev",
     "tauri:build": "npm run tauri:prepare && tauri build",
@@ -15,6 +17,8 @@
     "tauri:build:windows": "npm run tauri:prepare && tauri build --bundles nsis"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.5"
+    "@tauri-apps/cli": "^2.12.5",
+    "acorn": "^8.19.2",
+    "prettier": "^3.10.3"
   }
 }

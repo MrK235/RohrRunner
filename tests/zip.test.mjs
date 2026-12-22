@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { compactSource } from './helpers/source.mjs';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
@@ -61,7 +62,7 @@ test('ZIP-Archiv unterstützt eine leere Dateiliste und begrenzt unzulässige Ei
 });
 
 test('Projektpaket enthält die vollständige Projektdatei und einen PDF-Plan nur bei vorhandenem Grundriss', async () => {
-  const app = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
+  const app = compactSource('src/app.js');
   const exportFunction = app.match(/  async function exportProject\(\)\{[^\n]*\}/)?.[0];
   assert.ok(exportFunction, 'ZIP-Exportfunktion vorhanden');
   for (const withPdf of [false, true]) {
