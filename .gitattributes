@@ -1,0 +1,3 @@
+# Überall gleiche Zeilenenden: Tests und Prüfwerte vergleichen Dateien bytegenau.
+* text=auto eol=lf
+*.bat text eol=crlf
