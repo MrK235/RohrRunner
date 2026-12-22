@@ -107,6 +107,16 @@
       : null;
   }
 
+  // Höchste vergebene Nummer + 1, damit nach dem Löschen kein Name doppelt vorkommt.
+  function nextName(nodes, type) {
+    const prefix = type === 'junction' ? 'T-' : 'Kühlstelle ',
+      numbers = nodes
+        .filter(node => node.name?.startsWith(prefix))
+        .map(node => Number(node.name.slice(prefix.length)) || 0),
+      next = String(Math.max(0, ...numbers) + 1);
+    return prefix + (type === 'junction' ? next : next.padStart(2, '0'));
+  }
+
   function nearestSegment(points, point, tolerance = Infinity) {
     let best = null;
     for (let index = 0; index < points.length - 1; index++) {
@@ -209,7 +219,7 @@
       const node = {
         id: uid('junction'),
         type: 'junction',
-        name: `T-${nodes.filter(n => n.type === 'junction').length + 1}`,
+        name: nextName(nodes, 'junction'),
         ...clonePoint(point)
       };
       nodes.push(node);
@@ -566,6 +576,7 @@
     pointOnSegment,
     segmentIntersection,
     nearestSegment,
+    nextName,
     simplifyOrthogonal,
     moveNode,
     moveEdgeSegment,

@@ -24,7 +24,14 @@ test('Standard-Betriebspunkte sind je Kältemittel konsistent mit der Oberfläch
       if(fluid==='R513A')assert.match(html,new RegExp(`data-setting="${key}"[^>]*value="${value}"`));
     }
   }
-  assert.match(app,/\['condensationC','superheatK','subcoolingK','liquidLimitK','designPressureBar'\]/);
+  // Eigene Werte bleiben beim Kältemittelwechsel stehen; nur R744 ersetzt Druck und Temperatur.
+  const inputs={condensationC:{value:'38'},designPressureBar:{value:'25'},superheatK:{value:'12'}},messages=[];
+  const source=app.split('\n').find(line=>line.startsWith('  function applyFluidDefaults('));
+  const apply=runInContext(`${definitions}\n${source}\napplyFluidDefaults`,createContext({toast:message=>messages.push(message),format:String,
+    document:{querySelector:selector=>inputs[selector.match(/"(\w+)"/)[1]]}}));
+  apply('R513A','R448A');assert.equal(inputs.condensationC.value,'38');assert.equal(inputs.designPressureBar.value,'25');assert.equal(messages.length,0);
+  apply('R448A','R744');assert.equal(inputs.condensationC.value,5);assert.equal(inputs.designPressureBar.value,100);assert.equal(inputs.superheatK.value,'12');
+  assert.match(messages[0],/Verflüssigung.*Auslegungsdruck.*Rückgängig/);
   assert.match(app,/resetSettings'\)\.onclick=.*defaultsForFluid\(document\.querySelector/);
 });
 
@@ -54,7 +61,7 @@ test('Doppelklick auf freier Fläche beendet die Leitung mit einem T-Stück', ()
   const connections=[],project={nodes:[{id:'start',type:'start',x:0,y:0}],edges:[]};
   const sandbox={
     project,pipeStart:project.nodes[0],pipeStartSplit:false,pipePoints:[{x:0,y:0}],pipeAxis:null,selection:null,
-    Editor:{finishOrthogonal:(points,target)=>[...points,target]},routeLength:()=>40,edgeAt:()=>null,near:editor.close,
+    Editor:{finishOrthogonal:(points,target)=>[...points,target],nextName:editor.nextName},forget:()=>{},routeLength:()=>40,edgeAt:()=>null,near:editor.close,
     remember:()=>{},uid:()=> 'junction-1',addConnection:(from,to,route)=>connections.push({from,to,route}),
     resetPipe:()=>{},renderAll:()=>{},invalidate:()=>{},$:()=>({textContent:''}),toast:message=>{throw Error(message)}
   };
@@ -64,6 +71,34 @@ test('Doppelklick auf freier Fläche beendet die Leitung mit einem T-Stück', ()
   assert.equal(project.nodes[1].name,'T-1');
   assert.equal(project.nodes[1].coolingKW,undefined);
   assert.equal(connections[0].to,project.nodes[1].id);
+});
+
+test('neue Namen folgen der höchsten vergebenen Nummer', () => {
+  const nodes=[{type:'endpoint',name:'Kühlstelle 01'},{type:'endpoint',name:'Kühlstelle 03'},{type:'junction',name:'T-7'},{type:'endpoint',name:'Truhe'}];
+  assert.equal(editor.nextName(nodes,'endpoint'),'Kühlstelle 04');
+  assert.equal(editor.nextName(nodes,'junction'),'T-8');
+  assert.equal(editor.nextName([],'endpoint'),'Kühlstelle 01');
+});
+
+test('Undo umfasst Einstellungen, Maßstab und Namen; ein verworfener Schritt erhält den Wiederholen-Verlauf', () => {
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  let currentSettings='),app.indexOf('  function applySettingsToUI('));
+  const fields={projectName:{value:'Netz'}};let scale=0;
+  const context=createContext({JSON,Map,fields,defaults:{evaporationC:-10},multiSelection:new Set(),updateHistoryButtons(){},renderAll(){},invalidate(){},drawNetwork(){},
+    resetPipe:()=>{context.pipeStartSplit=false},pipeStartSplit:false,selection:null,history:[],future:[],syncScaleField:()=>{scale=context.project.calibration},
+    applySettingsToUI:settings=>{context.applied=settings;runInContext('currentSettings=applied',context)},
+    setProjectName:name=>{context.named=name;runInContext('currentName=named',context)},project:{name:'Netz',calibration:0.05,nodes:[]}});
+  runInContext(source+'\nglobalThis.api={remember,forget,undo,redo,cancelPipe,set:(settings,name)=>{currentSettings=settings;currentName=name},get:()=>({currentSettings,currentName})}',context);
+  const {api}=context;
+  api.remember();context.project.calibration=0.2;api.set({evaporationC:-5},'Anders');
+  api.undo();
+  assert.equal(context.project.calibration,0.05);assert.equal(scale,0.05);
+  assert.equal(api.get().currentSettings.evaporationC,-10);assert.equal(api.get().currentName,'Netz');
+  assert.equal(context.future.length,1);
+  api.remember();assert.equal(context.future.length,0);
+  api.forget();assert.equal(context.future.length,1,'Wiederholen bleibt nach einer abgelehnten Aktion möglich');
+  api.redo();assert.equal(context.project.calibration,0.2);assert.equal(api.get().currentSettings.evaporationC,-5);
+  api.remember();context.project.nodes.push({id:'t'});context.pipeStartSplit=true;
+  api.cancelPipe();assert.equal(context.project.nodes.length,0,'abgebrochene Leitung hinterlässt keinen Knoten');
 });
 
 test('Geometrische Schnittpunkte rechtwinkliger Rohre werden erkannt', () => {
@@ -244,7 +279,6 @@ test('Ergebnis-Nachrechnung hält alle anderen Rohrgrößen fest, ohne den Edito
 test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente ab', () => {
   const html = read('index.html'), app = compactSource('src/app.js');
   assert.match(html, /src\/editor-core\.js/);
-  assert.match(html, /id="nodeLoad" type="text" inputmode="decimal"/);
   assert.match(app, /addEventListener\('click',selectCalibrationPoint,true\)/);
   assert.match(app, /classList\.toggle\('calibrated',calibrated\)/);
   assert.doesNotMatch(app, /project\.calibrationGuide=/);

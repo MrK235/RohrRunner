@@ -162,22 +162,47 @@
 
   const uid = prefix => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
   const clone = value => JSON.parse(JSON.stringify(value));
-  const snapshot = () => JSON.stringify({project, selection});
+  // Ein Undo-Schritt umfasst Netz, Maßstab, Auswahl, Einstellungen, Projektname und den geladenen Plan.
+  // Eingabefelder melden Änderungen erst danach; der Stand davor steht in currentSettings/currentName.
+  let currentSettings = {...defaults},
+    currentName = project.name,
+    pdfId = 0,
+    droppedFuture = [];
+  const pdfStates = new Map();
+  const snapshot = () => JSON.stringify({project, selection, settings: currentSettings, name: currentName, pdfId});
   function remember() {
     history.push(snapshot());
     if (history.length > 80) history.shift();
+    droppedFuture = future;
     future = [];
     updateHistoryButtons();
   }
-  function restore(value) {
+  // Nimmt remember() zurück, wenn die Aktion nichts geändert hat.
+  function forget() {
+    const value = history.pop();
+    if (droppedFuture.length) future = droppedFuture;
+    droppedFuture = [];
+    updateHistoryButtons();
+    return value;
+  }
+  function restore(value, changed = true) {
     const state = JSON.parse(value);
     project = state.project;
     selection = state.selection;
     multiSelection.clear();
+    if (state.settings) applySettingsToUI(state.settings);
+    if (state.name) setProjectName(state.name);
+    if (state.pdfId !== undefined && state.pdfId !== pdfId) usePdfState(state.pdfId);
+    syncScaleField();
     renderAll();
-    invalidate();
+    if (changed) invalidate();
   }
   function undo() {
+    if (pipeStartSplit) {
+      cancelPipe();
+      drawNetwork();
+      return;
+    }
     if (!history.length) return;
     future.push(snapshot());
     resetPipe();
@@ -190,6 +215,47 @@
     resetPipe();
     restore(future.pop());
     updateHistoryButtons();
+  }
+  // Verwirft eine begonnene Leitung samt dem dafür angelegten T-Stück.
+  function cancelPipe() {
+    const split = pipeStartSplit && history.length;
+    resetPipe();
+    if (split) restore(forget(), false);
+  }
+  function applySettingsToUI(settings) {
+    for (const [key, value] of Object.entries({...defaults, ...settings})) {
+      const input = document.querySelector(`[data-setting="${key}"]`);
+      if (input) input.value = value;
+    }
+    currentSettings = settingsFromUI();
+  }
+  function setProjectName(name) {
+    project.name = currentName = name;
+    $('projectName').value = name;
+  }
+  // Frühere Pläne bleiben geladen, solange ein Undo-Schritt auf sie verweisen kann.
+  function usePdfState(id) {
+    const state = pdfStates.get(id);
+    pdfRenderTask?.cancel();
+    pdfRenderVersion++;
+    pdfId = id;
+    pdf = state?.pdf || null;
+    pdfPage = state?.pdfPage || null;
+    pdfBytes = state?.pdfBytes || null;
+    pdfName = state?.pdfName || '';
+    renderViewport = state?.renderViewport || null;
+    if (!pdf) {
+      canvas.width = 1;
+      canvas.height = 1;
+    }
+    $('pageLabel').textContent = pdf ? `${pdfName} · Seite 1` : 'Netzwerk 01';
+    fitSurface();
+  }
+  function releasePdfStates(keep) {
+    for (const state of pdfStates.values())
+      if (state.pdf !== keep) Promise.resolve(state.pdf?.destroy?.()).catch(() => {});
+    pdfStates.clear();
+    pdfId = 0;
   }
   function settingsFromUI() {
     const s = {};
@@ -440,7 +506,8 @@
     projectHasBeenSaved = false;
     pdfName = '';
     pdfBytes = null;
-    $('projectName').value = project.name;
+    releasePdfStates();
+    setProjectName(project.name);
     renderAll();
   }
   function renderProjectList() {
@@ -573,17 +640,10 @@
       if (!pdf) {
         canvas.width = 1;
         canvas.height = 1;
-      } else $('emptyState').classList.add('hidden');
+      }
       $('pageLabel').textContent = pdf ? `${pdfName} · Seite 1` : 'Netzwerk 01';
-      $('projectName').value = state.name;
-      for (const [k, v] of Object.entries(defaults)) {
-        const input = document.querySelector(`[data-setting="${k}"]`);
-        if (input) input.value = v;
-      }
-      for (const [k, v] of Object.entries(state.settings || {})) {
-        const input = document.querySelector(`[data-setting="${k}"]`);
-        if (input) input.value = v;
-      }
+      setProjectName(state.name);
+      applySettingsToUI(state.settings || {});
       updateHistoryButtons();
       clearResultsView();
       renderAll();
@@ -618,6 +678,8 @@
       throw error;
     }
     if (previous.pdf && previous.pdf !== pdf) Promise.resolve(previous.pdf.destroy?.()).catch(() => {});
+    releasePdfStates(pdf);
+    pdfStates.set(pdfId, {pdf, pdfPage, pdfBytes, pdfName, renderViewport});
   }
   async function activateProject(id) {
     if (id === project.id) {
@@ -738,8 +800,6 @@
     }
     $('freezeTemperatureDisplay').disabled = secondaryFluid === 'WATER';
     updateFreezeTemperature();
-    const loadLabel = $('loadField');
-    if (loadLabel) loadLabel.childNodes[0].textContent = secondary ? 'Kühlleistung' : 'Kälteleistung';
     document
       .querySelectorAll('.terminal-riser,.terminal-riser-length')
       .forEach(row => row.classList.toggle('hidden', secondary));
@@ -1139,6 +1199,11 @@
       );
       const activateEdge = e => {
         e.stopPropagation();
+        if (e.altKey && tool !== 'select') {
+          onCanvasClick(e);
+          return;
+        }
+        snapDisabled = false;
         const p = svgPoint(e);
         if (tool === 'endpoint') {
           createEndpoint(p);
@@ -1151,18 +1216,10 @@
         if (tool === 'pipe') {
           if (!pipeStart) {
             remember();
-            const node = splitEdgeAt(edge, p);
-            if (node) {
-              pipeStart = node;
-              pipeStartSplit = true;
-              pipePoints = [{x: node.x, y: node.y}];
-              pipeAxis = branchAxis(edge, p);
-              renderAll();
-              invalidate();
-            } else {
-              history.pop();
-              updateHistoryButtons();
-            }
+            const axis = branchAxis(edge, p),
+              node = splitEdgeAt(edge, p);
+            if (node) startPipe(node, axis);
+            else forget();
             return;
           }
           const route = Editor.finishOrthogonal(pipePoints, p, pipeAxis);
@@ -1396,7 +1453,7 @@
     pipeCornerHistory = [];
     pipeStartSplit = false;
   }
-  function setTool(value, dismiss = true, preservePipe = false) {
+  function setTool(value) {
     if (value !== 'calibrate') {
       calibrationPending = false;
       calibrationPoints = [];
@@ -1408,44 +1465,16 @@
       b.setAttribute?.('aria-pressed', String(b.dataset.tool === value));
     }
     stage.dataset.tool = value;
-    if (dismiss) $('emptyState').classList.add('hidden');
     if (typeof updateCanvasGuide === 'function') updateCanvasGuide();
-    $('canvasHint').textContent =
-      value === 'pipe'
-        ? 'Start frei oder am Knoten · Klick: Ecke · Doppelklick: Ende · Kreuzungen ohne Verbindung'
-        : value === 'calibrate'
-          ? 'Punkt 1 von 2 auf dem Plan wählen'
-          : 'Ziehen zum Verschieben · Scrollen zum Zoomen';
-    if (!preservePipe) {
-      if (typeof pipeStartSplit !== 'undefined' && pipeStartSplit && history.length) {
-        restore(history.pop());
-        updateHistoryButtons();
-      }
-      resetPipe();
-    }
+    $('canvasHint').textContent = {
+      select: 'Ziehen zum Verschieben · Scrollen zum Zoomen',
+      start: 'Klick setzt den Start · Esc bricht ab',
+      endpoint: 'Klick setzt eine Kühlstelle, auch direkt auf eine Leitung · Esc beendet',
+      pipe: 'Klick: Ecke · Doppelklick: Ende · Rechtsklick: zurück · Alt: nicht an Leitungen fangen',
+      calibrate: 'Punkt 1 von 2 auf dem Plan wählen'
+    }[value];
+    cancelPipe();
     drawNetwork();
-  }
-  function openNodeDialog(type, p) {
-    $('nodeTitle').textContent =
-      type === 'start' ? 'Start setzen' : type === 'junction' ? 'Abzweig setzen' : 'Kühlstelle hinzufügen';
-    $('saveNode').textContent =
-      type === 'start' ? 'Start setzen' : type === 'junction' ? 'T-Stück setzen' : 'Hinzufügen';
-    $('loadField').classList.toggle('hidden', type !== 'endpoint');
-    $('nodeName').value =
-      type === 'start'
-        ? 'Start'
-        : type === 'junction'
-          ? `T-${project.nodes.filter(n => n.type === 'junction').length + 1}`
-          : `Kühlstelle ${String(project.nodes.filter(n => n.type === 'endpoint').length + 1).padStart(2, '0')}`;
-    $('nodeLoad').value = '';
-    $('nodeLoadError').textContent = '';
-    $('nodeX').value = p.x;
-    $('nodeY').value = p.y;
-    $('nodeDialog').dataset.type = type;
-    $('nodeDialog').returnValue = '';
-    $('nodeDialog').showModal();
-    $('nodeName').focus();
-    $('nodeName').select();
   }
   function attachPlacedNode(placed) {
     const candidate = clone({nodes: project.nodes, edges: project.edges}),
@@ -1490,7 +1519,10 @@
     remember();
     const node = {id: uid('start'), type: 'start', name: 'Start', x: point.x, y: point.y};
     project.nodes.push(node);
-    if (!attachPlacedNode(node)) return;
+    if (!attachPlacedNode(node)) {
+      forget();
+      return;
+    }
     selection = null;
     renderAll();
     invalidate();
@@ -1499,17 +1531,19 @@
   }
   function createEndpoint(point) {
     remember();
-    const index = project.nodes.filter(node => node.type === 'endpoint').length + 1,
-      node = {
-        id: uid('endpoint'),
-        type: 'endpoint',
-        name: `Kühlstelle ${String(index).padStart(2, '0')}`,
-        coolingKW: 0,
-        x: point.x,
-        y: point.y
-      };
+    const node = {
+      id: uid('endpoint'),
+      type: 'endpoint',
+      name: Editor.nextName(project.nodes, 'endpoint'),
+      coolingKW: 0,
+      x: point.x,
+      y: point.y
+    };
     project.nodes.push(node);
-    if (!attachPlacedNode(node)) return;
+    if (!attachPlacedNode(node)) {
+      forget();
+      return;
+    }
     selection = {kind: 'node', id: node.id};
     renderAll();
     invalidate();
@@ -1517,7 +1551,28 @@
       `${node.name} gesetzt · Name und Leistung rechts bearbeiten · weitere Kühlstellen direkt setzen`;
   }
   const near = (a, b, tol = 1) => Editor.close(a, b, tol);
-  function edgeAt(point, tolerance = 12) {
+  // Fangbereich in Bildschirmpixeln, gleich breit wie die anklickbare Leitung; Alt schaltet ihn ab.
+  const SNAP_PX = 9;
+  let snapDisabled = false;
+  const snapTolerance = () => (snapDisabled ? -1 : SNAP_PX / Math.max(0.001, baseScale * zoom));
+  function showSnapMarker(point) {
+    let marker = net.querySelector('.snap-marker');
+    if (!point) {
+      marker?.remove();
+      return;
+    }
+    if (!marker) {
+      marker = document.createElementNS(svgNS, 'circle');
+      marker.classList.add('snap-marker');
+      net.append(marker);
+    }
+    const scale = Math.max(0.001, baseScale * zoom);
+    marker.setAttribute('cx', point.x);
+    marker.setAttribute('cy', point.y);
+    marker.setAttribute('r', 7 / scale);
+    marker.style.strokeWidth = 2 / scale;
+  }
+  function edgeAt(point, tolerance = snapTolerance()) {
     let best = null;
     for (const edge of project.edges) {
       const hit = Editor.nearestSegment(edgePoints(edge), point, tolerance);
@@ -1557,7 +1612,7 @@
     const node = {
       id: uid('junction'),
       type: 'junction',
-      name: `T-${project.nodes.filter(n => n.type === 'junction').length + 1}`,
+      name: Editor.nextName(project.nodes, 'junction'),
       x: best.q.x,
       y: best.q.y
     };
@@ -1653,13 +1708,14 @@
       junction = {
         id: uid('junction'),
         type: 'junction',
-        name: `T-${project.nodes.filter(node => node.type === 'junction').length + 1}`,
+        name: Editor.nextName(project.nodes, 'junction'),
         x: point.x,
         y: point.y
       };
       project.nodes.push(junction);
       if (!addConnection(pipeStart.id, junction.id, route)) {
         project.nodes = project.nodes.filter(n => n.id !== junction.id);
+        if (!pipeStartSplit) forget();
         return;
       }
     }
@@ -1752,7 +1808,9 @@
   }
   function connectPipe(target, points) {
     if (!pipeStartSplit) remember();
-    return addConnection(pipeStart.id, target.id, points);
+    const connected = addConnection(pipeStart.id, target.id, points);
+    if (!connected && !pipeStartSplit) forget();
+    return connected;
   }
   function connectPipeToEdge(clickedEdge, clickedPoint, points) {
     if (!pipeStartSplit) remember();
@@ -1760,6 +1818,7 @@
       hit = Editor.nearestSegment(edgePoints(clickedEdge), clickedPoint),
       node = hit && splitEdgeAt(clickedEdge, hit.point);
     if (!node) {
+      if (!pipeStartSplit) forget();
       toast('Die vorhandene Leitung wurde nicht getroffen.');
       return false;
     }
@@ -1767,17 +1826,8 @@
     if (addConnection(pipeStart.id, node.id, route)) return true;
     project.nodes = before.nodes;
     project.edges = before.edges;
+    if (!pipeStartSplit) forget();
     return false;
-  }
-  function addJunction(edge, point) {
-    remember();
-    const node = splitEdgeAt(edge, point);
-    if (node) {
-      selection = {kind: 'node', id: node.id};
-      renderAll();
-      invalidate();
-    }
-    return node;
   }
   function startNetworkDrag(e, hit) {
     if (tool !== 'select') return;
@@ -1826,10 +1876,8 @@
       project.nodes = drag.original.nodes;
       project.edges = drag.original.edges;
     }
-    if (!drag.moved || cancel) {
-      history.pop();
-      updateHistoryButtons();
-    } else invalidate();
+    if (!drag.moved || cancel) forget();
+    else invalidate();
     renderAll();
     ignoreCanvasClick = true;
     setTimeout(() => (ignoreCanvasClick = false), 0);
@@ -1911,12 +1959,23 @@
     },
     true
   );
+  // Der Startknoten gehört erst mit der fertigen Leitung zum Netz; ein Abbruch nimmt ihn zurück.
+  function startPipe(node, axis) {
+    pipeStart = node;
+    pipeStartSplit = true;
+    pipePoints = [{x: node.x, y: node.y}];
+    pipeAxis = axis;
+    pipeCornerHistory = [];
+    renderAll();
+    if (calculationStatusTimer !== null) invalidate();
+  }
   function onCanvasClick(e) {
     if (ignoreCanvasClick) {
       ignoreCanvasClick = false;
       return;
     }
     const p = svgPoint(e);
+    snapDisabled = Boolean(e.altKey);
     $('coordX').textContent = Math.round(p.x);
     $('coordY').textContent = Math.round(p.y);
     if (tool === 'start') {
@@ -1944,20 +2003,14 @@
         node = {
           id: uid('junction'),
           type: 'junction',
-          name: `T-${project.nodes.filter(n => n.type === 'junction').length + 1}`,
+          name: Editor.nextName(project.nodes, 'junction'),
           x: p.x,
           y: p.y
         };
         project.nodes.push(node);
       }
-      if (node) {
-        pipeStart = node;
-        pipePoints = [{x: node.x, y: node.y}];
-        pipeAxis = hit ? branchAxis(hit.edge, hit.point) : null;
-        pipeCornerHistory = [];
-        renderAll();
-        invalidate();
-      }
+      if (node) startPipe(node, hit ? branchAxis(hit.edge, hit.point) : null);
+      else forget();
     } else if (tool === 'select') {
       selection = null;
       multiSelection.clear();
@@ -2029,29 +2082,6 @@
   net.addEventListener('dblclick', onPipeDoubleClick);
   stage.addEventListener('dblclick', e => {
     if (e.target === stage) onPipeDoubleClick(e);
-  });
-  $('nodeForm').addEventListener('submit', e => {
-    e.preventDefault();
-    const type = $('nodeDialog').dataset.type,
-      p = {x: Number($('nodeX').value), y: Number($('nodeY').value)},
-      coolingKW = Editor.parseDecimal($('nodeLoad').value);
-    $('nodeLoadError').textContent = '';
-    if (type === 'endpoint' && !(coolingKW > 0)) {
-      $('nodeLoadError').textContent = 'Bitte eine frei gewählte positive Leistung eingeben (z. B. 3,75).';
-      $('nodeLoad').focus();
-      return;
-    }
-    remember();
-    const node = {id: uid(type), type, name: $('nodeName').value.trim(), x: p.x, y: p.y};
-    if (type === 'endpoint') node.coolingKW = coolingKW;
-    project.nodes.push(node);
-    if (!attachPlacedNode(node)) return;
-    selection = {kind: 'node', id: node.id};
-    $('nodeDialog').close('saved');
-    renderAll();
-    invalidate();
-    if (type === 'start') setTool('pipe');
-    else setTool('select');
   });
   document.addEventListener(
     'click',
@@ -2150,29 +2180,19 @@
       const name = document.createElement('input');
       name.value = node.name;
       name.setAttribute('aria-label', 'Kühlstellenname');
-      name.onfocus = () => {
-        name.dataset.initial = node.name;
-        remember();
-      };
       name.onchange = () => {
         const next = name.value.trim();
         if (!next) {
-          node.name = name.dataset.initial || 'Kühlstelle';
           name.value = node.name;
           toast('Die Kühlstelle benötigt einen Namen.', name);
-        } else {
+        } else if (next !== node.name) {
+          remember();
           node.name = next;
           name.value = next;
           drawNetwork();
           renderEdges();
           updateSelection();
           invalidate();
-        }
-      };
-      name.onblur = () => {
-        if (node.name === (name.dataset.initial || '')) {
-          history.pop();
-          updateHistoryButtons();
         }
       };
       const field = (caption, input, unit) => {
@@ -2219,28 +2239,18 @@
       value.value = Number(node.coolingKW) > 0 ? String(Number(node.coolingKW)) : '';
       value.placeholder = '—';
       value.setAttribute('aria-label', `${node.name}: Kälteleistung in kW`);
-      value.onfocus = () => {
-        value.dataset.initial = String(node.coolingKW || 0);
-        remember();
-      };
       value.onchange = () => {
         const parsed = Editor.parseDecimal(value.value);
         if (!(parsed > 0)) {
-          node.coolingKW = Number(value.dataset.initial) || 0;
           value.value = node.coolingKW > 0 ? String(node.coolingKW) : '';
           toast('Kälteleistung muss eine positive Zahl sein, z. B. 3,75 kW.', value);
-        } else {
+        } else if (parsed !== Number(node.coolingKW)) {
+          remember();
           node.coolingKW = parsed;
           value.value = String(parsed);
           updateTotals();
           updateSelection();
           invalidate();
-        }
-      };
-      value.onblur = () => {
-        if (String(node.coolingKW || 0) === (value.dataset.initial || '0')) {
-          history.pop();
-          updateHistoryButtons();
         }
       };
       wheel(value);
@@ -2378,22 +2388,7 @@
             row = project.lastResult?.rows.find(item => item.edgeId === edge.id && item.type === type);
           appendSizeOptions(field, options, autoSizeIdFor(edge, type, row));
           field.value = current.mode === 'manual' ? current.sizeId : 'auto';
-          field.onchange = () => {
-            remember();
-            const previous = edge.thermal?.[type] || {},
-              autoSizeId = autoSizeIdFor(edge, type, row);
-            edge.thermal = {
-              ...edge.thermal,
-              [type]: {
-                ...previous,
-                mode: field.value === 'auto' ? 'auto' : 'manual',
-                sizeId: field.value === 'auto' ? null : field.value,
-                autoSizeId: field.value === 'auto' ? null : autoSizeId
-              }
-            };
-            invalidate();
-            calculate();
-          };
+          field.onchange = () => setResultSize(edge.id, type, field.value);
           continue;
         }
         const current =
@@ -2406,20 +2401,21 @@
         if (key === 'extraLengthM') {
           field.onfocus = () => {
             field.dataset.initial = String(Number(edge.extraLengthM) || 0);
-            remember();
           };
           field.oninput = () => {
             const value = Editor.parseDecimal(field.value);
             if (!Number.isFinite(value) || value < 0) return;
+            if (!field.dataset.changed) {
+              remember();
+              field.dataset.changed = '1';
+            }
             edge.extraLengthM = value;
             updateLengthDisplays();
             invalidate();
           };
           field.onblur = () => {
-            if (String(Number(edge.extraLengthM) || 0) === (field.dataset.initial || '0')) {
-              history.pop();
-              updateHistoryButtons();
-            }
+            if (field.dataset.changed && String(Number(edge.extraLengthM) || 0) === field.dataset.initial) forget();
+            delete field.dataset.changed;
           };
         }
         field.onchange = () => {
@@ -2610,7 +2606,7 @@
       {once: true}
     );
   }
-  function updateScale() {
+  function syncScaleField() {
     const calibrated = project.calibration > 0;
     $('scaleInput').value = calibrated
       ? new Intl.NumberFormat('de-DE', {maximumFractionDigits: 5, useGrouping: false}).format(project.calibration)
@@ -2618,7 +2614,10 @@
     $('calibrate').classList.toggle('calibrated', calibrated);
     $('calibrate').innerHTML =
       `<svg class="icon" aria-hidden="true"><use href="#i-${calibrated ? 'check' : 'ruler'}"/></svg> <span class="btn-label">Maßstab</span>${calibrated ? '<span class="visually-hidden"> (kalibriert)</span>' : ''}`;
-    $('calibrate').title = calibrated ? 'Maßstab gesetzt – erneut kalibrieren' : 'Maßstab festlegen';
+    $('calibrate').title = calibrated ? 'Maßstab gesetzt – erneut kalibrieren (M)' : 'Maßstab festlegen (M)';
+  }
+  function updateScale() {
+    syncScaleField();
     renderTerminals();
     renderEdges();
   }
@@ -2957,6 +2956,21 @@
   function autoSizeIdFor(edge, type, row) {
     return row && !row.manual ? row.sizeId : edge.thermal?.[type]?.autoSizeId || null;
   }
+  // Gilt für beide Stellen, an denen sich eine Rohrgröße ändern lässt.
+  let keepOtherSizes = true;
+  try {
+    keepOtherSizes = localStorage.getItem('rohrrunner.keepSizes.v1') !== '0';
+  } catch {}
+  for (const box of document.querySelectorAll('.keep-sizes input')) {
+    box.checked = keepOtherSizes;
+    box.addEventListener('change', () => {
+      keepOtherSizes = box.checked;
+      for (const other of document.querySelectorAll('.keep-sizes input')) other.checked = keepOtherSizes;
+      try {
+        localStorage.setItem('rohrrunner.keepSizes.v1', keepOtherSizes ? '1' : '0');
+      } catch {}
+    });
+  }
   function setResultSize(edgeId, type, sizeId) {
     const edge = project.edges.find(item => item.id === edgeId);
     if (!edge) return;
@@ -2964,7 +2978,10 @@
     const current = edge.thermal?.[type] || {},
       row = project.lastResult?.rows.find(item => item.edgeId === edgeId && item.type === type),
       autoSizeId = autoSizeIdFor(edge, type, row),
-      locked = project.resultStale ? null : {rows: project.lastResult?.rows, changedKey: `${edgeId}:${type}`};
+      locked =
+        project.resultStale || !keepOtherSizes
+          ? null
+          : {rows: project.lastResult?.rows, changedKey: `${edgeId}:${type}`};
     edge.thermal = {
       ...edge.thermal,
       [type]: {
@@ -3365,7 +3382,7 @@
           const select = document.createElement('select');
           select.className = `result-size-select ${type}`;
           select.setAttribute('aria-label', `${type === 'suction' ? 'Vorlauf' : 'Rücklauf'} Rohrgröße`);
-          appendSizeOptions(select, sizeOptions(), row.sizeId);
+          appendSizeOptions(select, sizeOptions(), autoSizeIdFor(edge, type, row));
           select.value = row.manual ? row.sizeId : 'auto';
           select.onchange = () => setResultSize(edge.id, type, select.value);
           return select;
@@ -4465,7 +4482,7 @@
         pdfBytes ||
         project.name !== 'Neues Rohrnetz' ||
         project.calibration ||
-        JSON.stringify(settingsFromUI()) !== JSON.stringify(defaults))
+        Object.entries(settingsFromUI()).some(([key, value]) => value !== defaults[key]))
     ) {
       if (
         !(await confirmInApp(
@@ -4506,13 +4523,10 @@
     calibrationPending = false;
     stopPreviousCalculation();
     dirty = true;
-    for (const [key, value] of Object.entries(defaults)) {
-      const input = document.querySelector(`[data-setting="${key}"]`);
-      if (input) input.value = value;
-    }
-    $('projectName').value = project.name;
+    applySettingsToUI({});
+    setProjectName(project.name);
+    releasePdfStates();
     $('pageLabel').textContent = 'Netzwerk 01';
-    $('emptyState').classList.add('hidden');
     $('calcBadge').className = 'badge draft';
     $('calcBadge').innerHTML = '<i></i> ENTWURF';
     $('calcBadge').title = '';
@@ -4532,7 +4546,7 @@
     $('pdfCanvas').width = 1;
     $('pdfCanvas').height = 1;
     updateScale();
-    setTool('start', false);
+    setTool('start');
     renderAll();
     fitSurface();
     updateHistoryButtons();
@@ -4659,10 +4673,7 @@
           return;
         }
         record.name = name;
-        if (id === project.id) {
-          project.name = name;
-          $('projectName').value = name;
-        }
+        if (id === project.id) setProjectName(name);
         record.updatedAt = Date.now();
         await putStoredProject(record);
         renderProjectList();
@@ -4722,7 +4733,7 @@
     $('pageLabel').textContent = 'Netzwerk 01';
     startEmpty();
     updateScale();
-    setTool('select', false);
+    setTool('select');
     fitSurface();
     $('welcomeScreen').classList.remove('welcome-hidden');
   }
@@ -4850,11 +4861,8 @@
   for (const button of document.querySelectorAll('[data-tool]')) button.onclick = () => setTool(button.dataset.tool);
   document.querySelectorAll('[data-setting]').forEach(el =>
     el.addEventListener('change', () => {
-      if (el.dataset.setting === 'fluid') {
-        const values = defaultsForFluid(el.value);
-        for (const key of ['condensationC', 'superheatK', 'subcoolingK', 'liquidLimitK', 'designPressureBar'])
-          document.querySelector(`[data-setting="${key}"]`).value = values[key];
-      }
+      rememberSetting(el.dataset.setting);
+      if (el.dataset.setting === 'fluid') applyFluidDefaults(currentSettings.fluid, el.value);
       if (el.dataset.setting === 'secondaryPipeSeries') {
         const series = RohrKatalog.series.find(item => item.id === el.value);
         if (series?.roughnessMicroM)
@@ -4866,19 +4874,53 @@
         ['glycolConcentrationMassPercent', 'supplyTemperatureC', 'returnTemperatureC'].includes(el.dataset.setting)
       )
         updateFreezeTemperature();
+      currentSettings = settingsFromUI();
       invalidate();
       renderEdges();
     })
   );
+  // Schnelle Folgen am selben Feld, etwa über die Pfeiltasten, ergeben einen einzigen Undo-Schritt.
+  function rememberSetting(key) {
+    const now = Date.now();
+    if (rememberSetting.key !== key || now - rememberSetting.time > 800) remember();
+    rememberSetting.key = key;
+    rememberSetting.time = now;
+  }
+  // Eigene Werte bleiben beim Kältemittelwechsel stehen. Nur R744 braucht andere Druck- und
+  // Temperaturvorgaben; dann werden sie ersetzt und genannt.
+  function applyFluidDefaults(before, after) {
+    if ((before === 'R744') === (after === 'R744')) return;
+    const values = defaultsForFluid(after),
+      labels = {condensationC: ['Verflüssigung', '°C'], designPressureBar: ['Auslegungsdruck', 'bar Ü']};
+    for (const key of Object.keys(labels)) document.querySelector(`[data-setting="${key}"]`).value = values[key];
+    toast(
+      `Vorgaben für ${after} übernommen: ${Object.entries(labels)
+        .map(([key, [label, unit]]) => `${label} ${format(values[key], 0)} ${unit}`)
+        .join(', ')}. Rückgängig mit Strg+Z.`
+    );
+  }
   document
     .querySelector('[data-setting="glycolConcentrationMassPercent"]')
     .addEventListener('input', updateFreezeTemperature);
   $('freezeTemperatureDisplay').addEventListener('input', updateGlycolConcentrationFromFreeze);
-  $('freezeTemperatureDisplay').addEventListener('change', invalidate);
+  $('freezeTemperatureDisplay').addEventListener('change', () => {
+    rememberSetting('glycolConcentrationMassPercent');
+    currentSettings = settingsFromUI();
+    invalidate();
+  });
   $('projectName').addEventListener('input', scheduleSave);
+  $('projectName').addEventListener('change', () => {
+    const name = $('projectName').value.trim() || 'Neues Rohrnetz';
+    if (name === currentName) return;
+    remember();
+    setProjectName(name);
+    scheduleSave();
+  });
   $('scaleInput').addEventListener('change', () => {
     const value = Editor.parseDecimal($('scaleInput').value);
     if (value > 0) {
+      if (value === project.calibration) return;
+      remember();
       project.calibration = value;
       updateScale();
       invalidate();
@@ -4919,6 +4961,7 @@
     );
   $('zoomLabel').onclick = () => resetView();
   $('resetSettings').onclick = () => {
+    remember();
     const mode = document.querySelector('[data-setting="mode"]').value;
     for (const [k, v] of Object.entries({
       ...defaultsForFluid(document.querySelector('[data-setting="fluid"]').value),
@@ -4933,6 +4976,7 @@
     if (series?.roughnessMicroM)
       document.querySelector('[data-setting="secondaryRoughnessMicroM"]').value = series.roughnessMicroM;
     syncCalculationMode();
+    currentSettings = settingsFromUI();
     renderEdges();
     invalidate();
   };
@@ -5070,6 +5114,11 @@
       drawNetwork();
       return;
     }
+    snapDisabled = e.altKey;
+    if (['start', 'endpoint'].includes(tool) || (tool === 'pipe' && !pipeStart)) {
+      const overNode = e.target.closest?.('[data-node]');
+      showSnapMarker(overNode ? null : edgeAt(svgPoint(e))?.point);
+    }
     if (tool === 'pipe' && pipeStart) {
       const pointer = svgPoint(e),
         target =
@@ -5077,6 +5126,7 @@
           project.nodes.find(n => near(n, pointer, 2)),
         hit = target ? null : edgeAt(pointer);
       pipeHover = target || hit?.point || pointer;
+      showSnapMarker(hit?.point);
       $('selectionInfo').textContent = target
         ? 'Anschluss: ' + (target.name || target.id)
         : hit
@@ -5088,6 +5138,7 @@
     }
   });
   stage.addEventListener('pointerleave', () => {
+    showSnapMarker(null);
     pipeHover = null;
     if (calibrationHover) {
       calibrationHover = null;
@@ -5144,13 +5195,20 @@
   });
   async function importPdfFile(file) {
     if (file.size > MAX_PDF_BYTES) throw new Error('PDF ist zu groß (maximal 25 MiB).');
+    const previous = renderViewport,
+      hadPlan = Boolean(pdf);
     await loadPdfBytes(await file.arrayBuffer(), file.name);
     const baseName = file.name.replace(/\.pdf$/i, '').trim();
-    if (baseName) {
-      project.name = baseName;
-      $('projectName').value = baseName;
-    }
+    if (baseName && ['', 'Neues Rohrnetz'].includes($('projectName').value.trim())) setProjectName(baseName);
     invalidate();
+    const resized =
+      !previous ||
+      Math.abs(previous.width - renderViewport.width) > 1 ||
+      Math.abs(previous.height - renderViewport.height) > 1;
+    if ((project.nodes.length || project.calibration) && resized)
+      toast(
+        `${hadPlan ? 'Der neue Plan hat eine andere Blattgröße.' : 'Plan geladen.'} Maßstab und Lage des Netzes prüfen.`
+      );
   }
   stage.addEventListener('dragover', e => {
     if ([...e.dataTransfer.types].includes('Files')) {
@@ -5245,18 +5303,19 @@
   async function loadPdfBytes(bytes, name = 'Grundriss.pdf') {
     const prepared = await preparePdfDocument(bytes);
     pdfRenderTask?.cancel();
-    const previous = pdf;
+    pdfStates.set(pdfId, {pdf, pdfPage, pdfBytes, pdfName, renderViewport});
+    remember();
     pdfBytes = prepared.bytes;
     pdfName = name;
     pdf = prepared.pdf;
     pdfPage = prepared.page;
     renderViewport = prepared.viewport;
-    Promise.resolve(previous?.destroy?.()).catch(() => {});
+    pdfId = Math.max(...pdfStates.keys()) + 1;
+    pdfStates.set(pdfId, {pdf, pdfPage, pdfBytes, pdfName, renderViewport});
     cancelAnimationFrame(zoomFrame);
     zoomFrame = 0;
     zoom = zoomTarget = 1;
     pan = panTarget = {x: 0, y: 0};
-    $('emptyState').classList.add('hidden');
     $('pageLabel').textContent = `${name} · Seite 1`;
     drawNetwork();
     fitSurface();
@@ -5569,29 +5628,86 @@
     drawNetwork();
     if (tool === 'calibrate') setTool('select');
   });
-  $('nodeDialog').addEventListener('close', () => {
-    if ($('nodeDialog').returnValue !== 'saved' && ['start', 'endpoint', 'junction'].includes(tool)) setTool('select');
-  });
+  // Eine Tabelle für alle Tastenkürzel; der Hilfedialog zeigt dieselben Einträge.
+  const zoomCenter = factor => {
+    const rect = stage.getBoundingClientRect();
+    setZoom(zoomTarget * factor, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  };
+  const SHORTCUTS = [
+    {keys: ['s'], show: 'S', text: 'Auswahl und Verschieben', run: () => setTool('select')},
+    {keys: ['a'], show: 'A', text: 'Anlagenstart setzen', run: () => setTool('start')},
+    {keys: ['k'], show: 'K', text: 'Kühlstellen setzen', run: () => setTool('endpoint')},
+    {keys: ['l'], show: 'L', text: 'Leitungen zeichnen', run: () => setTool('pipe')},
+    {keys: ['m'], show: 'M', text: 'Maßstab festlegen', run: () => $('calibrate').click()},
+    {show: 'F', text: 'Leitung an der Tastaturposition beenden'},
+    {show: 'Alt + Klick', text: 'Setzen, ohne an einer Leitung zu fangen'},
+    {keys: ['escape'], show: 'Esc', text: 'Aktion abbrechen', run: () => setTool('select')},
+    {keys: ['delete', 'backspace'], show: 'Entf', text: 'Auswahl löschen', run: () => onDelete()},
+    {keys: ['+', '='], show: '+', text: 'Vergrößern', run: () => zoomCenter(1.2)},
+    {keys: ['-'], show: '−', text: 'Verkleinern', run: () => zoomCenter(1 / 1.2)},
+    {keys: ['0'], show: '0', text: 'Ansicht einpassen', run: () => resetView()},
+    {keys: ['z'], ctrl: true, show: 'Strg + Z', text: 'Rückgängig', run: () => undo()},
+    {keys: ['y'], ctrl: true, show: 'Strg + Y', text: 'Wiederholen', run: () => redo()},
+    {keys: ['z'], ctrl: true, shift: true, show: 'Strg + Umschalt + Z', text: 'Wiederholen', run: () => redo()},
+    {keys: ['d'], ctrl: true, show: 'Strg + D', text: 'Auswahl duplizieren', run: () => duplicateSelection()},
+    {keys: ['s'], ctrl: true, anywhere: true, show: 'Strg + S', text: 'Projekt speichern', run: () => saveNow()},
+    {
+      keys: ['enter'],
+      ctrl: true,
+      anywhere: true,
+      show: 'Strg + Enter',
+      text: 'Netz berechnen',
+      run: () => runCalculation()
+    },
+    {keys: ['?'], show: '?', text: 'Diese Übersicht', run: () => showShortcuts()}
+  ];
+  // Übernimmt zuerst einen noch nicht bestätigten Feldinhalt.
+  const commitField = () => {
+    if (document.activeElement?.matches?.('input,select,textarea')) document.activeElement.blur();
+  };
+  async function saveNow() {
+    commitField();
+    clearTimeout(scheduleSave.timer);
+    try {
+      toast((await persistProject()) ? 'Projekt gespeichert.' : 'Noch nichts zu speichern.');
+    } catch {
+      toast('Speicherung fehlgeschlagen.');
+    }
+  }
+  function runCalculation() {
+    commitField();
+    if (!$('calculate').disabled) calculate();
+  }
+  function showShortcuts() {
+    const list = $('shortcutList');
+    list.replaceChildren();
+    for (const {show, text} of SHORTCUTS) {
+      const key = document.createElement('dt'),
+        description = document.createElement('dd');
+      key.textContent = show;
+      description.textContent = text;
+      list.append(key, description);
+    }
+    $('shortcutsDialog').showModal();
+  }
+  $('shortcutsButton').onclick = showShortcuts;
   window.addEventListener('keydown', e => {
-    if (e.target.closest?.('button,input,select,textarea,dialog,[contenteditable]')) return;
-    if (e.key === 'Delete' || e.key === 'Backspace') onDelete();
-    if (e.ctrlKey && e.key.toLowerCase() === 'd') {
-      e.preventDefault();
-      duplicateSelection();
+    const ctrl = e.ctrlKey || e.metaKey,
+      key = e.key.toLowerCase(),
+      entry = SHORTCUTS.find(
+        item =>
+          item.keys?.includes(key) && Boolean(item.ctrl) === ctrl && (!item.ctrl || Boolean(item.shift) === e.shiftKey)
+      );
+    if (!entry || e.altKey || e.defaultPrevented) return;
+    if (!$('welcomeScreen').classList.contains('welcome-hidden') || document.querySelector('dialog[open]')) {
+      if (entry.anywhere) e.preventDefault();
       return;
     }
-    if (e.ctrlKey && e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      e.shiftKey ? redo() : undo();
-    }
-    if (e.key.toLowerCase() === 's') setTool('select');
-    if (e.key.toLowerCase() === 'l') setTool('pipe');
-    if (e.key === '+') setZoom(zoom * 1.15);
-    if (e.key === 'Escape') {
-      calibrationPending = false;
-      calibrationPoints = [];
-      setTool('select');
-    }
+    // In Eingabefeldern gehören Buchstaben und Undo dem Feld; Löschen gilt nicht auf Schaltflächen.
+    if (!entry.anywhere && e.target.closest?.('input,select,textarea,[contenteditable]')) return;
+    if (entry.keys.includes('delete') && e.target.closest?.('button,summary')) return;
+    e.preventDefault();
+    entry.run();
   });
   for (const id of ['projectName', 'pageLabel'])
     $(id).addEventListener('mouseenter', event => {
@@ -5599,7 +5715,7 @@
     });
   startEmpty();
   updateScale();
-  setTool('select', false);
+  setTool('select');
   renderAll();
   fitSurface();
   updateHistoryButtons();

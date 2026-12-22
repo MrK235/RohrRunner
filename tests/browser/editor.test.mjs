@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { start, flow } from './helpers.mjs';
+
+const session = await start();
+test.after(() => session.stop());
+
+test('Editor im Browser', { concurrency: 4 }, async t => {
+  const sub = (...args) => flow(session, t, ...args);
+  await Promise.all([
+    sub('zeichnen, rechnen und rückgängig machen', async app => {
+      await app.sample();
+      assert.equal(await app.network(), '4 Knoten · 3 Leitungen');
+      await app.calculate();
+      assert.match(await app.text('#calcBadge'), /GRENZEN EINGEHALTEN|PRÜFEN/);
+      assert.equal(await app.count('.result-section'), 3);
+      await app.click('#undo');
+      assert.match(await app.text('#issues'), /Ergebnis veraltet/);
+    }),
+    sub('leeres Pflichtfeld verhindert die Berechnung und führt zum Feld', async app => {
+      await app.sample();
+      await app.setting('evaporationC', '');
+      await app.click('#calculate');
+      assert.match(await app.text('#calculationError'), /Verdampfung: Bitte einen Wert eingeben/);
+      assert.notEqual(await app.page.$eval('#results', element => element.dataset.hasResult), '1');
+      await app.click('#calculationError .issue');
+      assert.equal(await app.page.evaluate(() => document.activeElement.dataset.setting), 'evaporationC');
+      await app.setting('evaporationC', '-10');
+      await app.calculate();
+    }),
+    sub('Einstellungen, Maßstab und Name lassen sich einzeln zurücknehmen', async app => {
+      await app.sample();
+      const before = await app.network();
+      await app.setting('evaporationC', '-6');
+      await app.click('#undo');
+      assert.equal(await app.value('[data-setting="evaporationC"]'), '-10');
+      assert.equal(await app.network(), before);
+      await app.click('#redo');
+      assert.equal(await app.value('[data-setting="evaporationC"]'), '-6');
+      await app.field('#scaleInput', '0,2');
+      await app.click('#undo');
+      assert.equal(await app.value('#scaleInput'), '0,05');
+      await app.click('#tabTerminals');
+      assert.match(await app.text('.edge-card .terminal-card-length strong'), /^(25|15),0 m$/);
+      await app.field('#projectName', 'Anderer Name');
+      await app.click('#undo');
+      assert.equal(await app.value('#projectName'), 'Neues Rohrnetz');
+    }),
+    sub('abgebrochene Leitung hinterlässt nichts', async app => {
+      await app.sample();
+      const before = await app.network();
+      for (const point of [[400, 700], [450, 400]]) {
+        await app.tool('pipe');
+        await app.plan(...point);
+        await app.page.keyboard.press('Escape');
+        assert.equal(await app.network(), before, point.join());
+      }
+      await app.tool('pipe'); await app.plan(400, 700); await app.click('#undo');
+      assert.equal(await app.network(), before);
+    }),
+    sub('Fang gilt in Bildschirmpixeln und lässt sich mit Alt abschalten', async app => {
+      await app.sample();
+      for (let i = 0; i < 8; i++) await app.click('#zoomIn');
+      await new Promise(resolve => setTimeout(resolve, 900));
+      await app.tool('pipe');
+      const before = await app.network();
+      await app.plan(600, 400, { dy: 30 });
+      assert.equal(await app.network(), '5 Knoten · 3 Leitungen', 'Klick 30 px daneben teilt die Leitung nicht');
+      await app.page.keyboard.press('Escape');
+      assert.equal(await app.network(), before);
+      await app.tool('pipe');
+      await app.plan(600, 400, { dy: 5 });
+      assert.equal(await app.network(), '5 Knoten · 4 Leitungen', 'gezielter Klick teilt die Leitung');
+      await app.page.keyboard.press('Escape');
+      await app.tool('pipe');
+      await app.page.keyboard.down('Alt');
+      await app.plan(600, 400, { dy: 6 });
+      await app.page.keyboard.up('Alt');
+      assert.equal(await app.network(), '5 Knoten · 3 Leitungen', 'Alt setzt frei');
+    }),
+    sub('Tastenkürzel stören das Zeichnen nicht', async app => {
+      await app.sample();
+      await app.tool('select');
+      await app.page.keyboard.press('l');
+      await app.plan(400, 700);
+      await app.page.keyboard.down('Control'); await app.page.keyboard.press('s'); await app.page.keyboard.up('Control');
+      assert.equal(await app.page.$eval('#stage', element => element.dataset.tool), 'pipe');
+      await app.page.keyboard.press('Escape');
+      for (const [key, tool] of [['a', 'start'], ['k', 'endpoint'], ['s', 'select']]) {
+        await app.page.keyboard.press(key);
+        assert.equal(await app.page.$eval('#stage', element => element.dataset.tool), tool);
+      }
+      await app.page.keyboard.type('?');
+      assert.ok(await app.count('#shortcutList dt') > 10);
+    }),
+    sub('Namen wiederholen sich nach dem Löschen nicht, manuelle Größe zeigt die Automatik richtig', async app => {
+      await app.sample();
+      await app.plan(1000, 200);
+      await app.page.keyboard.press('Delete');
+      await app.tool('endpoint'); await app.plan(900, 100); await app.tool('select');
+      const names = await app.page.$$eval('.terminal-name input', inputs => inputs.map(input => input.value));
+      assert.deepEqual(names.sort(), ['Kühlstelle 02', 'Kühlstelle 03']);
+    }),
+    sub('manuelle Kälteträgergröße behält die automatische Größe als Vergleich', async app => {
+      await app.sample();
+      await app.setting('mode', 'secondary');
+      await app.calculate();
+      const select = '.result-section .result-size-select.suction', automatic = await app.page.$eval(select, element => element.options[0].text);
+      await app.page.select(select, '54x1.5');
+      await app.page.waitForFunction(selector => document.querySelector(selector)?.value === '54x1.5' && !document.getElementById('calcBadge').classList.contains('running'), {}, select);
+      assert.equal(await app.page.$eval(select, element => element.options[0].text), automatic);
+    })
+  ]);
+});
