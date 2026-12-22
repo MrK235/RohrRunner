@@ -3,8 +3,6 @@
   const $ = id => document.getElementById(id),
     svgNS = 'http://www.w3.org/2000/svg',
     STORAGE = 'rohrrunner.project.v1',
-    DB_NAME = 'rohrrunner.projects.v1',
-    ACTIVE = 'rohrrunner.activeProject.v1',
     appScriptUrl = document.currentScript.src,
     Editor = window.RohrRunnerEditor;
   const THEME_STORAGE = 'rohrrunner.theme.v1',
@@ -99,6 +97,7 @@
     pdf = null,
     pdfBytes = null,
     pdfName = '',
+    pdfKey = null,
     renderViewport = null,
     worker = null,
     workerUnavailable = false,
@@ -243,6 +242,7 @@
     pdfPage = state?.pdfPage || null;
     pdfBytes = state?.pdfBytes || null;
     pdfName = state?.pdfName || '';
+    pdfKey = state?.pdfKey || null;
     renderViewport = state?.renderViewport || null;
     if (!pdf) {
       canvas.width = 1;
@@ -251,6 +251,7 @@
     $('pageLabel').textContent = pdf ? `${pdfName} · Seite 1` : 'Netzwerk 01';
     fitSurface();
   }
+  const currentPdfState = () => ({pdf, pdfPage, pdfBytes, pdfName, pdfKey, renderViewport});
   function releasePdfStates(keep) {
     for (const state of pdfStates.values())
       if (state.pdf !== keep) Promise.resolve(state.pdf?.destroy?.()).catch(() => {});
@@ -331,144 +332,136 @@
     drawNetwork();
     scheduleSave();
   }
-  let projectDb = null,
-    projectDbReady = null,
-    projectHasBeenSaved = false,
-    saveQueue = Promise.resolve();
-  function openProjectDb() {
-    if (projectDbReady) return projectDbReady;
-    projectDbReady = new Promise((resolve, reject) => {
-      if (!window.indexedDB) {
-        reject(new Error('IndexedDB ist nicht verfügbar.'));
-        return;
-      }
-      const request = indexedDB.open(DB_NAME, 1);
-      request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains('projects'))
-          request.result.createObjectStore('projects', {keyPath: 'id'});
-      };
-      request.onsuccess = () => {
-        projectDb = request.result;
-        resolve(projectDb);
-      };
-      request.onerror = () => reject(request.error);
-    });
-    return projectDbReady;
+  const store = RohrRunnerStore.create(),
+    revisions = new Map(),
+    windowId = crypto.randomUUID(),
+    channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('rohrrunner.projects') : null;
+  let projectHasBeenSaved = false,
+    saveQueue = Promise.resolve(),
+    conflictId = null;
+  const SAVE_STATES = {idle: 'Noch nicht gespeichert', saving: 'Speichert …', saved: 'Gespeichert'};
+  function setSaveState(kind, text = SAVE_STATES[kind]) {
+    const box = $('saveState'),
+      dot = document.createElement('i');
+    dot.className = kind === 'saved' ? '' : kind;
+    box.replaceChildren(dot, ` ${text}`);
+    box.title = text;
   }
-  async function storedProjects() {
-    const db = await openProjectDb();
-    return new Promise((resolve, reject) => {
-      const request = db.transaction('projects').objectStore('projects').getAll();
-      request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error);
-    });
-  }
-  async function putStoredProject(record) {
-    const db = await openProjectDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('projects', 'readwrite');
-      tx.objectStore('projects').put(record);
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    });
-  }
-  async function removeStoredProject(id) {
-    const db = await openProjectDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('projects', 'readwrite');
-      tx.objectStore('projects').delete(id);
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
-  }
-  async function maybeAutoSnapshot(savedProject) {
-    const records = await storedProjects(),
-      previous = records.find(item => item.id === savedProject.id);
-    if (!previous || previous.snapshotOf) return;
-    const now = Date.now(),
-      snapshots = records
-        .filter(item => item.snapshotOf === savedProject.id && item.automaticSnapshotAt)
-        .sort((a, b) => a.automaticSnapshotAt - b.automaticSnapshotAt);
-    if (now - (snapshots.at(-1)?.automaticSnapshotAt || previous.updatedAt) < 15 * 60 * 1000) return;
-    if (
-      JSON.stringify([previous.nodes, previous.edges, previous.settings, previous.calibration, previous.name]) ===
-      JSON.stringify([
-        savedProject.nodes,
-        savedProject.edges,
-        savedProject.settings,
-        savedProject.calibration,
-        savedProject.name
-      ])
-    )
-      return;
-    const copy = {
-      ...previous,
-      id: 'rr-' + crypto.randomUUID(),
-      name:
-        (previous.name || 'Projekt') +
-        ' · Automatisch ' +
-        new Date(now).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'}),
-      snapshotOf: savedProject.id,
-      automaticSnapshotAt: now,
-      updatedAt: now
-    };
-    await putStoredProject(copy);
-    for (const stale of snapshots.slice(0, Math.max(0, snapshots.length - 4))) await removeStoredProject(stale.id);
-  }
+  // Ein geladener Plan zählt bereits als Inhalt, auch wenn noch kein Netz gezeichnet ist.
+  const nothingToSave = () => !projectHasBeenSaved && !project.nodes.length && !pdfBytes;
   function persistProject() {
-    if (!projectHasBeenSaved && !project.nodes.length) {
-      $('saveState').innerHTML = '<i></i> Noch nicht gespeichert';
+    if (nothingToSave()) {
+      setSaveState('idle');
       return Promise.resolve(false);
     }
+    if (conflictId === project.id) return Promise.resolve(false);
     project.name = $('projectName').value.trim() || 'Neues Rohrnetz';
     project.settings = settingsFromUI();
     const savedProject = clone(project),
-      savedPdfName = pdfName,
+      savedPdf = {name: pdfName, key: pdfKey},
       bytesReady = projectPdfBytes();
     bytesReady.catch(() => {});
     const job = saveQueue
       .catch(() => {})
       .then(async () => {
-        const bytes = await bytesReady;
+        const bytes = await bytesReady,
+          known = await store.hasPdf(savedPdf.key);
         try {
-          await maybeAutoSnapshot(savedProject);
+          const revision = await store.save(
+            {...savedProject, version: 1, pdfName: savedPdf.name, pdfKey: bytes ? savedPdf.key : null},
+            {pdfBytes: bytes && !known ? new Uint8Array(bytes) : null, revision: revisions.get(savedProject.id)}
+          );
+          revisions.set(savedProject.id, revision);
+          channel?.postMessage({type: 'saved', id: savedProject.id, windowId});
         } catch (error) {
-          console.warn('Automatischer Projektstand konnte nicht gesichert werden.', error);
+          if (error.name !== 'ConflictError') throw error;
+          if (project.id === savedProject.id) showConflict();
+          return false;
         }
-        await putStoredProject({
-          ...savedProject,
-          version: 1,
-          pdfName: savedPdfName,
-          pdfBytes: bytes ? new Uint8Array(bytes) : null,
-          updatedAt: Date.now()
-        });
         if (project.id === savedProject.id) {
           projectHasBeenSaved = true;
-          localStorage.setItem(ACTIVE, savedProject.id);
-          $('saveState').innerHTML = '<i></i> Gespeichert';
+          setSaveState('saved');
         }
         renderProjectList();
+        requestPersistentStorage();
         return true;
       });
     saveQueue = job;
     return job;
   }
+  // Bittet den Browser einmalig, die Projekte bei Platzmangel nicht zu löschen.
+  async function requestPersistentStorage() {
+    try {
+      if (localStorage.getItem('rohrrunner.persistAsked.v1') || !navigator.storage?.persist) return;
+      localStorage.setItem('rohrrunner.persistAsked.v1', '1');
+      if (!(await navigator.storage.persisted())) await navigator.storage.persist();
+    } catch {}
+  }
   function scheduleSave() {
     clearTimeout(scheduleSave.timer);
-    if (!projectHasBeenSaved && !project.nodes.length) {
-      $('saveState').innerHTML = '<i></i> Noch nicht gespeichert';
+    scheduleSave.timer = 0;
+    if (nothingToSave()) {
+      setSaveState('idle');
       return;
     }
-    $('saveState').innerHTML = '<i class="saving"></i> Speichert …';
-    scheduleSave.timer = setTimeout(
-      () =>
-        persistProject().catch(() => {
-          $('saveState').innerHTML = '<i class="warn"></i> Speicherung fehlgeschlagen';
-        }),
-      180
-    );
+    if (conflictId === project.id) return;
+    setSaveState('saving');
+    scheduleSave.timer = setTimeout(flushSave, 180);
   }
+  function flushSave() {
+    clearTimeout(scheduleSave.timer);
+    scheduleSave.timer = 0;
+    return persistProject().catch(() => setSaveState('warn', 'Speicherung fehlgeschlagen'));
+  }
+  // Beim Schließen oder Wegschalten keine Änderung in der Warteschlange lassen.
+  for (const [target, name] of [
+    [window, 'pagehide'],
+    [document, 'visibilitychange']
+  ])
+    target.addEventListener(name, () => {
+      if (scheduleSave.timer && (name === 'pagehide' || document.visibilityState === 'hidden')) flushSave();
+    });
+  function showConflict() {
+    conflictId = project.id;
+    clearTimeout(scheduleSave.timer);
+    setSaveState('warn', 'Nicht gespeichert: anderes Fenster');
+    $('conflictNotice').classList.remove('hidden');
+  }
+  function clearConflict() {
+    conflictId = null;
+    $('conflictNotice').classList.add('hidden');
+  }
+  $('conflictNotice').addEventListener('click', async event => {
+    const action = event.target.dataset.conflict;
+    if (!action) return;
+    const id = project.id;
+    clearConflict();
+    try {
+      if (action === 'reload') {
+        await openStoredProject(id);
+        return;
+      }
+      if (action === 'copy') {
+        project.id = 'rr-' + crypto.randomUUID();
+        setProjectName(`${$('projectName').value.trim() || 'Neues Rohrnetz'} · Kopie`);
+      } else revisions.delete(id);
+      await persistProject();
+    } catch (error) {
+      notifyError('Konflikt konnte nicht gelöst werden: ' + (error?.message || error));
+    }
+  });
+  if (channel)
+    channel.onmessage = ({data}) => {
+      if (data?.windowId === windowId) return;
+      if (data?.type === 'saved') {
+        renderProjectList();
+        if (data.id === project.id && projectHasBeenSaved) showConflict();
+      }
+      if (data?.id !== project.id || !projectHasBeenSaved) return;
+      if (data.type === 'opened') channel.postMessage({type: 'alreadyOpen', id: project.id, windowId});
+      if (data.type === 'alreadyOpen')
+        toast('Dieses Projekt ist auch in einem anderen Fenster geöffnet. Nur in einem Fenster bearbeiten.');
+    };
   function abortWorkerJobs() {
     const busy = pending.size > 0;
     pending.clear();
@@ -505,6 +498,7 @@
     multiSelection.clear();
     projectHasBeenSaved = false;
     pdfName = '';
+    pdfKey = null;
     pdfBytes = null;
     releasePdfStates();
     setProjectName(project.name);
@@ -513,7 +507,8 @@
   function renderProjectList() {
     const list = $('projectList');
     if (!list) return;
-    storedProjects()
+    store
+      .list()
       .then(records => {
         records.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
         list.replaceChildren();
@@ -568,22 +563,28 @@
         list.textContent = 'Projektliste konnte nicht geladen werden.';
       });
   }
-  function confirmInApp(title, message, acceptLabel) {
+  // Liefert 'accept', 'alternative' oder '' bei Abbruch.
+  function chooseInApp(title, message, acceptLabel, alternativeLabel = '') {
     const dialog = $('confirmDialog');
     $('confirmTitle').textContent = title;
     $('confirmMessage').textContent = message;
     $('confirmAccept').textContent = acceptLabel;
+    $('confirmAlternative').textContent = alternativeLabel;
+    $('confirmAlternative').hidden = !alternativeLabel;
     return new Promise(resolve => {
       dialog.returnValue = '';
-      const finish = () => {
-        dialog.removeEventListener('close', finish);
-        resolve(dialog.returnValue === 'accept');
-      };
-      dialog.addEventListener('close', finish);
+      dialog.addEventListener(
+        'close',
+        () => resolve(['accept', 'alternative'].includes(dialog.returnValue) ? dialog.returnValue : ''),
+        {once: true}
+      );
       $('confirmAccept').onclick = () => dialog.close('accept');
+      $('confirmAlternative').onclick = () => dialog.close('alternative');
       dialog.showModal();
     });
   }
+  const confirmInApp = async (title, message, acceptLabel) =>
+    (await chooseInApp(title, message, acceptLabel)) === 'accept';
   function storedResultUsable(candidate) {
     return !!(
       candidate.lastResult &&
@@ -597,7 +598,7 @@
   }
   async function switchProject(
     next,
-    {saved = false, bytes = null, pdfLabel = '', name = '', storedResult = false} = {}
+    {saved = false, bytes = null, pdfLabel = '', storedPdfKey = null, name = '', storedResult = false} = {}
   ) {
     const prepared = bytes ? await preparePdfDocument(bytes) : null;
     const previous = {
@@ -610,6 +611,7 @@
       pdfPage,
       pdfBytes,
       pdfName,
+      pdfKey,
       renderViewport,
       zoom: zoomTarget,
       pan: {...panTarget},
@@ -624,6 +626,7 @@
       cancelAnimationFrame(zoomFrame);
       zoomFrame = 0;
       project = state.project;
+      clearConflict();
       projectHasBeenSaved = state.saved;
       history = state.history;
       future = state.future;
@@ -633,6 +636,7 @@
       pdfPage = state.pdfPage;
       pdfBytes = state.pdfBytes;
       pdfName = state.pdfName;
+      pdfKey = state.pdfKey;
       renderViewport = state.renderViewport;
       zoom = zoomTarget = state.zoom;
       pan = {...state.pan};
@@ -663,6 +667,7 @@
         pdfPage: prepared?.page || null,
         pdfBytes: prepared?.bytes || null,
         pdfName: pdfLabel,
+        pdfKey: prepared ? storedPdfKey || uid('pdf') : null,
         renderViewport: prepared?.viewport || null,
         zoom: 1,
         pan: {x: 0, y: 0},
@@ -679,60 +684,54 @@
     }
     if (previous.pdf && previous.pdf !== pdf) Promise.resolve(previous.pdf.destroy?.()).catch(() => {});
     releasePdfStates(pdf);
-    pdfStates.set(pdfId, {pdf, pdfPage, pdfBytes, pdfName, renderViewport});
+    pdfStates.set(pdfId, currentPdfState());
+  }
+  async function openStoredProject(id) {
+    const record = await store.get(id);
+    if (!record) throw new Error('Projekt wurde nicht gefunden.');
+    const {pdfBytes: bytes, pdfName: label, pdfKey: key, revision, updatedAt, version, ...next} = record;
+    await switchProject(next, {
+      saved: true,
+      bytes: bytes ? new Uint8Array(bytes).buffer : null,
+      pdfLabel: label || '',
+      storedPdfKey: key,
+      name: next.name || 'Neues Rohrnetz',
+      storedResult: true
+    });
+    revisions.set(id, revision);
+    channel?.postMessage({type: 'opened', id, windowId});
   }
   async function activateProject(id) {
     if (id === project.id) {
       $('projectsDialog').close();
       return;
     }
-    let records;
     try {
-      records = await storedProjects();
-      if (records.some(item => item.id === project.id)) await persistProject();
+      if (projectHasBeenSaved) await persistProject();
     } catch (error) {
-      toast('Aktuelles Projekt konnte nicht gespeichert werden; Wechsel abgebrochen. ' + (error?.message || ''));
+      notifyError('Aktuelles Projekt konnte nicht gespeichert werden; Wechsel abgebrochen. ' + (error?.message || ''));
       return;
     }
     try {
-      const record = records.find(item => item.id === id);
-      if (!record) throw new Error('Projekt wurde nicht gefunden.');
-      const next = {...record};
-      delete next.pdfBytes;
-      delete next.pdfName;
-      delete next.updatedAt;
-      delete next.version;
-      await switchProject(next, {
-        saved: true,
-        bytes: record.pdfBytes ? new Uint8Array(record.pdfBytes).buffer : null,
-        pdfLabel: record.pdfName || '',
-        name: next.name || 'Neues Rohrnetz',
-        storedResult: true
-      });
-      localStorage.setItem(ACTIVE, project.id);
+      await openStoredProject(id);
       $('projectsDialog').close();
     } catch (error) {
-      toast('Projekt konnte nicht geöffnet werden; das bisherige Projekt bleibt geöffnet. ' + (error?.message || ''));
+      notifyError(
+        'Projekt konnte nicht geöffnet werden; das bisherige Projekt bleibt geöffnet. ' + (error?.message || '')
+      );
     }
   }
   async function restoreProjects() {
     try {
-      let records = await storedProjects();
-      if (!records.length) {
-        const legacy = localStorage.getItem(STORAGE);
-        if (legacy) {
-          const saved = JSON.parse(legacy);
-          await putStoredProject({...saved, pdfName: saved.pdfName || '', pdfBytes: null, updatedAt: Date.now()});
-          localStorage.removeItem(STORAGE);
-        }
+      const legacy = localStorage.getItem(STORAGE);
+      if (legacy && !(await store.list()).length) {
+        await store.save({...JSON.parse(legacy), pdfName: '', pdfKey: null});
+        localStorage.removeItem(STORAGE);
       }
-      startEmpty();
-      updateScale();
-      renderAll();
       renderProjectList();
-      $('saveState').innerHTML = '<i></i> Noch nicht gespeichert';
+      if (nothingToSave()) setSaveState('idle');
     } catch (error) {
-      $('saveState').innerHTML = '<i class="warn"></i> Speicher nicht verfügbar';
+      setSaveState('warn', 'Speicher nicht verfügbar');
       console.error(error);
     }
   }
@@ -1847,6 +1846,15 @@
     e.stopPropagation();
     renderAll();
   }
+  // Beim Ziehen reicht der Plan, höchstens einmal je Bild; die Listen folgen beim Loslassen.
+  let drawFrame = 0;
+  function scheduleDraw() {
+    if (drawFrame) return;
+    drawFrame = requestAnimationFrame(() => {
+      drawFrame = 0;
+      drawNetwork();
+    });
+  }
   function moveNetworkDrag(e) {
     if (!networkDrag) return false;
     const drag = networkDrag,
@@ -1865,7 +1873,7 @@
           : Editor.moveEdgeSegment(drag.original, drag.hit.id, drag.hit.index, dx, dy);
     project.nodes = moved.nodes;
     project.edges = moved.edges;
-    renderAll();
+    scheduleDraw();
     return true;
   }
   function finishNetworkDrag(cancel = false) {
@@ -2570,19 +2578,31 @@
       updateFreezeTemperature();
     } catch {}
   }
-  function toast(message, field) {
-    $('selectionInfo').textContent = message;
-    const live = $('liveStatus');
-    if (live) {
-      live.textContent = '';
-      setTimeout(() => {
-        live.textContent = message;
-      }, 50);
-    }
+  // Meldung über der Zeichenfläche. Fehler bleiben stehen, bis sie geschlossen werden.
+  function toast(message, field, action, sticky = false) {
+    const box = $('toast'),
+      button = $('toastAction');
+    $('toastText').textContent = message;
+    box.classList.toggle('error', sticky);
+    button.hidden = !action;
+    button.textContent = action?.label || '';
+    button.onclick = () => {
+      hideToast();
+      action.run();
+    };
+    // Neu einblenden, damit die Meldung auch über einem geöffneten Dialog liegt.
+    if (box.matches(':popover-open')) box.hidePopover();
+    box.showPopover();
     if (field) showFieldError(field, message);
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(updateSelection, 5000);
+    if (!sticky) toast.timer = setTimeout(hideToast, action ? 12000 : 6000);
   }
+  const notifyError = message => toast(message, null, null, true);
+  function hideToast() {
+    clearTimeout(toast.timer);
+    if ($('toast').matches(':popover-open')) $('toast').hidePopover();
+  }
+  $('toastClose').onclick = hideToast;
   function showFieldError(field, message) {
     const host =
       field.closest('.terminal-card:not(.edge-card),.edge-card-grid') || field.closest('label') || field.parentElement;
@@ -2669,7 +2689,7 @@
       invalidate();
       toast('Auswahl dupliziert und 40 Planpunkte versetzt.');
     } catch (error) {
-      toast('Duplizieren nicht möglich: ' + error.message);
+      notifyError('Duplizieren nicht möglich: ' + error.message);
     }
   }
   function onDelete() {
@@ -4337,7 +4357,7 @@
         });
         return saved !== null;
       } catch (error) {
-        toast('Datei konnte nicht gespeichert werden: ' + (error?.message || error));
+        notifyError('Datei konnte nicht gespeichert werden: ' + (error?.message || error));
         return false;
       }
     }
@@ -4444,7 +4464,7 @@
     );
   }
   function storedProjectFile(record) {
-    const {pdfBytes, updatedAt, ...saved} = record;
+    const {pdfBytes, pdfKey: key, revision, updatedAt, ...saved} = record;
     return JSON.stringify(
       {
         version: 1,
@@ -4469,9 +4489,9 @@
       if (pdfBytes) files.push({name: `${base}-rohrnetz-mit-grundriss.pdf`, data: await planPdfBytes(true)});
       const archive = RohrRunnerZip.create(files);
       if (await download(archive, `${base}-projektpaket.zip`, 'application/zip'))
-        $('saveState').innerHTML = '<i></i> Projektpaket erstellt';
+        setSaveState('saved', 'Projektpaket erstellt');
     } catch (error) {
-      toast('Projektpaket konnte nicht erstellt werden: ' + (error?.message || error));
+      notifyError('Projektpaket konnte nicht erstellt werden: ' + (error?.message || error));
     }
   }
   async function resetProject(skipConfirm = false) {
@@ -4508,12 +4528,14 @@
     Promise.resolve(oldPdf?.destroy?.()).catch(() => {});
     pdfPage = null;
     pdfBytes = null;
+    pdfKey = null;
     pdfName = '';
     renderViewport = null;
     zoom = zoomTarget = 1;
     pan = panTarget = {x: 0, y: 0};
     baseScale = 1;
     project = fresh();
+    clearConflict();
     projectHasBeenSaved = false;
     selection = null;
     resetPipe();
@@ -4551,7 +4573,7 @@
     fitSurface();
     updateHistoryButtons();
     project.settings = settingsFromUI();
-    $('saveState').innerHTML = '<i></i> Noch nicht gespeichert';
+    setSaveState('idle');
     toast('Neues leeres Rohrnetz gestartet.');
     $('calculationError').replaceChildren();
     $('calculationError').classList.add('hidden');
@@ -4569,28 +4591,59 @@
       data = JSON.parse(await file.text());
       validateProjectImport(data);
     } catch (err) {
-      toast('Projektdatei ungültig: ' + (err.message || 'Datei konnte nicht gelesen werden.'));
+      notifyError('Projektdatei ungültig: ' + (err.message || 'Datei konnte nicht gelesen werden.'));
       return;
     }
     try {
       await persistProject();
     } catch (err) {
-      toast('Aktuelles Projekt konnte nicht gespeichert werden; Import abgebrochen. ' + (err?.message || ''));
+      notifyError('Aktuelles Projekt konnte nicht gespeichert werden; Import abgebrochen. ' + (err?.message || ''));
       return;
     }
     try {
-      const next = {...structuredClone(data), id: 'rr-' + crypto.randomUUID()};
-      delete next.pdfBase64;
-      delete next.pdfName;
-      delete next.version;
+      const {
+          pdfBase64,
+          pdfName: label,
+          version,
+          revision,
+          snapshotOf,
+          automaticSnapshotAt,
+          ...next
+        } = structuredClone(data),
+        origin = data.sourceId || data.id,
+        existing =
+          origin && (await store.list()).find(item => !item.snapshotOf && [item.id, item.sourceId].includes(origin));
+      let replace = false;
+      if (existing) {
+        const choice = await chooseInApp(
+          'Projekt bereits vorhanden',
+          `„${existing.name || 'Projekt'}“ stammt aus derselben Projektdatei. Soll der Import es ersetzen oder als Kopie danebenstehen?`,
+          'Ersetzen',
+          'Als Kopie'
+        );
+        if (!choice) return;
+        replace = choice === 'accept';
+      }
+      next.id = replace ? existing.id : 'rr-' + crypto.randomUUID();
+      next.sourceId = origin || next.id;
       await switchProject(next, {
-        saved: false,
+        saved: replace,
         bytes: data.pdfBase64 ? fromBase64(data.pdfBase64).buffer : null,
         pdfLabel: data.pdfName || '',
         name: data.name || 'Importiertes Netz'
       });
+      if (replace) revisions.set(next.id, existing.revision);
+      toast(
+        project.nodes.some(node => node.type === 'endpoint')
+          ? 'Projekt importiert. Für aktuelle Werte neu berechnen.'
+          : 'Projekt importiert.',
+        null,
+        project.nodes.some(node => node.type === 'endpoint')
+          ? {label: 'Netz berechnen', run: () => runCalculation()}
+          : null
+      );
     } catch (err) {
-      toast('Import fehlgeschlagen; das bisherige Projekt bleibt geöffnet. ' + (err?.message || ''));
+      notifyError('Import fehlgeschlagen; das bisherige Projekt bleibt geöffnet. ' + (err?.message || ''));
     }
   };
   $('projectsButton').onclick = () => {
@@ -4640,23 +4693,11 @@
       return;
     }
     try {
-      const records = await storedProjects(),
-        record = records.find(item => item.id === id);
+      const record = await store.get(id);
       if (!record) return;
       if (action === 'snapshot') {
         if (id === project.id) await persistProject();
-        const latest = (await storedProjects()).find(item => item.id === id) || record;
-        const copy = {
-          ...latest,
-          id: 'rr-' + crypto.randomUUID(),
-          name:
-            (latest.name || 'Projekt') +
-            ' · Stand ' +
-            new Date().toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'}),
-          snapshotOf: id,
-          updatedAt: Date.now()
-        };
-        await putStoredProject(copy);
+        await store.snapshot(id);
         renderProjectList();
         toast('Projektstand gesichert und in der Projektliste wiederherstellbar.');
         return;
@@ -4672,21 +4713,24 @@
           row.querySelector('.project-rename').focus();
           return;
         }
-        record.name = name;
-        if (id === project.id) setProjectName(name);
-        record.updatedAt = Date.now();
-        await putStoredProject(record);
+        const revision = await store.rename(id, name);
+        if (id === project.id) {
+          setProjectName(name);
+          revisions.set(id, revision);
+        }
+        channel?.postMessage({type: 'saved', id, windowId});
         renderProjectList();
       } else if (
         action === 'delete' &&
         (await confirmInApp(
           'Projekt löschen',
-          `Projekt „${record.name}“ dauerhaft aus diesem Browser löschen? Dies kann nicht rückgängig gemacht werden.`,
+          `Projekt „${record.name}“ samt automatischen Sicherungsständen dauerhaft aus diesem Browser löschen? Selbst gesicherte Stände bleiben erhalten. Dies kann nicht rückgängig gemacht werden.`,
           'Dauerhaft löschen'
         ))
       ) {
-        await removeStoredProject(id);
         if (id === project.id) await resetProject(true);
+        await saveQueue.catch(() => {});
+        await store.remove(id);
         renderProjectList();
       }
     } catch (error) {
@@ -4713,30 +4757,6 @@
   $('duplicateSelection').onclick = duplicateSelection;
   $('undo').onclick = undo;
   $('redo').onclick = redo;
-  async function returnToWelcome() {
-    clearTimeout(scheduleSave.timer);
-    try {
-      const records = await storedProjects();
-      if (records.some(item => item.id === project.id)) await persistProject();
-    } catch {}
-    pdfRenderTask?.cancel();
-    pdfRenderVersion++;
-    const oldPdf = pdf;
-    pdf = null;
-    Promise.resolve(oldPdf?.destroy?.()).catch(() => {});
-    pdfPage = null;
-    pdfBytes = null;
-    pdfName = '';
-    renderViewport = null;
-    canvas.width = 1;
-    canvas.height = 1;
-    $('pageLabel').textContent = 'Netzwerk 01';
-    startEmpty();
-    updateScale();
-    setTool('select');
-    fitSurface();
-    $('welcomeScreen').classList.remove('welcome-hidden');
-  }
   $('welcomeNew').onclick = () => {
     resetProject(true);
     fitSurface();
@@ -4807,7 +4827,7 @@
       welcome.classList.add('welcome-hidden');
       fitSurface();
     } catch (error) {
-      toast('PDF konnte nicht geöffnet werden: ' + error.message);
+      notifyError('PDF konnte nicht geöffnet werden: ' + error.message);
     }
   });
   document.querySelectorAll('.inspector-tab').forEach((button, index, buttons) => {
@@ -5229,7 +5249,7 @@
     try {
       await importPdfFile(file);
     } catch (error) {
-      toast('PDF konnte nicht geöffnet werden: ' + error.message);
+      notifyError('PDF konnte nicht geöffnet werden: ' + error.message);
     }
   });
   let pdfPage = null,
@@ -5303,15 +5323,16 @@
   async function loadPdfBytes(bytes, name = 'Grundriss.pdf') {
     const prepared = await preparePdfDocument(bytes);
     pdfRenderTask?.cancel();
-    pdfStates.set(pdfId, {pdf, pdfPage, pdfBytes, pdfName, renderViewport});
+    pdfStates.set(pdfId, currentPdfState());
     remember();
     pdfBytes = prepared.bytes;
+    pdfKey = uid('pdf');
     pdfName = name;
     pdf = prepared.pdf;
     pdfPage = prepared.page;
     renderViewport = prepared.viewport;
     pdfId = Math.max(...pdfStates.keys()) + 1;
-    pdfStates.set(pdfId, {pdf, pdfPage, pdfBytes, pdfName, renderViewport});
+    pdfStates.set(pdfId, currentPdfState());
     cancelAnimationFrame(zoomFrame);
     zoomFrame = 0;
     zoom = zoomTarget = 1;
@@ -5331,7 +5352,7 @@
         fitSurface();
       }
     } catch (error) {
-      toast('PDF konnte nicht geöffnet werden: ' + error.message);
+      notifyError('PDF konnte nicht geöffnet werden: ' + error.message);
     }
     e.target.value = '';
   };
@@ -5671,7 +5692,7 @@
     try {
       toast((await persistProject()) ? 'Projekt gespeichert.' : 'Noch nichts zu speichern.');
     } catch {
-      toast('Speicherung fehlgeschlagen.');
+      notifyError('Speicherung fehlgeschlagen.');
     }
   }
   function runCalculation() {

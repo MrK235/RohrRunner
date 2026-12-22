@@ -70,7 +70,7 @@ test('Projektpaket enthält die vollständige Projektdatei und einen PDF-Plan nu
     let archive;
     const sandbox = {
       project: { name: 'Testnetz' },
-      $: id => id === 'projectName' ? { value: 'Testnetz' } : { innerHTML: '' },
+      $: () => ({ value: 'Testnetz' }), setSaveState() {},
       safeName: name => name,
       projectFile: async () => JSON.stringify(savedProject),
       calculationCsv: () => 'Berechnung',
@@ -79,7 +79,7 @@ test('Projektpaket enthält die vollständige Projektdatei und einen PDF-Plan nu
       planPdfBytes: async includePdf => Uint8Array.from([includePdf ? 1 : 0]),
       RohrRunnerZip: { create },
       download: async data => { archive = data; return true; },
-      toast: message => { throw new Error(message); }
+      notifyError: message => { throw new Error(message); }
     };
     runInNewContext(`${exportFunction}\nglobalThis.runExport=exportProject`, sandbox);
     await sandbox.runExport();
