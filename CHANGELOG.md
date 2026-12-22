@@ -1,5 +1,35 @@
 # Änderungsprotokoll
 
+# 1.3.0 — Verlässlichere Eingaben, Rückgängig und Projektspeicher
+
+**Geändertes Verhalten**
+
+- Neue Projekte starten mit 20 K Sauggasüberhitzung, davon 7 K Nutzüberhitzung am Verdampfer. Nur die Nutzüberhitzung zählt als Nutzkälte und bestimmt den Massenstrom. Projekte ohne diese Angabe behalten ihre bisherigen Werte.
+- Leere Pflichtfelder gelten als fehlende Angabe statt als Null. Vor der Berechnung nennt eine Prüfliste alle Mängel und springt zur betroffenen Stelle.
+- Ist die Verlustgrenze einer Flüssigkeitsleitung allein wegen des Höhenunterschieds nicht erreichbar, wird sie nur nach Reibung ausgelegt und die Ursache genannt.
+- Beim Kältemittelwechsel bleiben eigene Werte erhalten; nur beim Wechsel auf oder von R744 werden Verflüssigung und Auslegungsdruck ersetzt.
+- Beim Ändern einer Rohrgröße lassen sich die übrigen Größen beibehalten.
+- Im Kälteträgermodus wird die Steigleitungslänge des Kältemittelkreises nicht mehr angezeigt; senkrechte Längen dort als „Zus. Rohrleitung“ eintragen.
+
+**Bedienung**
+
+- Rückgängig umfasst auch Einstellungen, Maßstab, Projektname und Planwechsel; abgebrochene Leitungen hinterlassen nichts.
+- Fangbereich in Bildschirmpixeln mit sichtbarem Fangpunkt, ausblendbares Raster und Übersicht der Tastenkürzel („?“).
+- Ergebnistabelle passt in jede Breite der Seitenleiste; Listen sind einklappbar und folgen der Auswahl im Plan. Fehlermeldungen bleiben bis zum Schließen sichtbar.
+- Hinweis auf den kleinsten Einzelbetrieb je Steigleitung, ohne Einfluss auf die Bewertung.
+
+**Projekte und Pläne**
+
+- Pläne ohne Netz werden gespeichert, Änderungen aus einem zweiten Fenster erkannt. Der Import bietet Ersetzen oder Kopie an.
+- Das Datenbankformat ist neu: Nach dem ersten Start kann eine ältere Fassung im selben Browserprofil die Projekte nicht mehr öffnen. `.rohrrunner`-Dateien bleiben austauschbar.
+- PDF.js 6.5.438 mit Unterstützung für Pläne mit JBIG2- und JPEG-2000-Bildern.
+
+**Technik**
+
+- Content Security Policy, abschaltbare Update-Prüfung und kleinerer Offline-Speicher.
+- Webversion wird erst nach Format-, Solver- und Browserprüfungen veröffentlicht; Quelltext formatiert und in Module aufgeteilt.
+- Versionsanzeigen und Desktop-Metadaten auf 1.3.0 synchronisiert; PWA-Cache erneuert.
+
 # 1.2.9 — Editor, Wiederherstellung und Bedienung
 
 - Leitungsverläufe bleiben bei Knotenbewegungen erhalten; Löschen und Rückgängig behandeln Verbindungen gezielt.
