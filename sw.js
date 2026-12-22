@@ -1,4 +1,6 @@
-const CACHE_NAME = 'rohrrunner-pwa-v47-release-1-2-9';
+// Prüfwert der Bibliotheken unter vendor/, siehe scripts/vendor-hash.mjs.
+const VENDOR_HASH = 'e2d264456d';
+const CACHE_NAME = `rohrrunner-pwa-v47-release-1-2-9-${VENDOR_HASH}`;
 // Nicht enthalten: worker-bundle.js (nur für den Direktstart über file://) und coolprop.wasm
 // (steckt bereits in coolprop-local.js). Beide zusammen wären rund 22 MB.
 const APP_SHELL = [
@@ -29,6 +31,7 @@ const APP_SHELL = [
   './data/fluid-references.json',
   './vendor/pdfjs/pdf.min.js',
   './vendor/pdfjs/pdf.worker.min.js',
+  './vendor/pdfjs/pdf.decoders.js',
   './vendor/pdf-lib/pdf-lib.min.js',
   './vendor/coolprop/coolprop-local.js',
   './vendor/fonts/NotoSans-Regular.woff2',

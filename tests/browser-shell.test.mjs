@@ -146,7 +146,7 @@ test('Projekt- und PDF-Import haben Größen- und Komplexitätsgrenzen', async (
   assert.match(app,/if\(bytes\.byteLength>MAX_PDF_BYTES\)throw new Error/);
   const load=app.slice(app.indexOf('async function preparePdfDocument('),app.indexOf("  $('openPdf')")).trim();
   const old={destroy:()=>{}},next={getPage:async()=>({getViewport:()=>({width:12000,height:800})}),destroy(){this.destroyed=true}};
-  const ctx={MAX_PDF_BYTES:25*1024*1024,window:{pdfjsLib:{}},pdfjsLib:{getDocument:()=>({promise:Promise.resolve(next)})},pdf:old,pdfBytes:new ArrayBuffer(1),pdfName:'alt.pdf'};
+  const ctx={MAX_PDF_BYTES:25*1024*1024,setTimeout,window:{pdfjsLib:{}},location:{protocol:'https:'},PdfDecoderFactory:class{},pdfjsLib:{getDocument:()=>({promise:Promise.resolve(next),destroy:()=>{next.destroyed=true}})},pdf:old,pdfBytes:new ArrayBuffer(1),pdfName:'alt.pdf'};
   const loadPdf=runInNewContext(`(()=>{${load};return loadPdfBytes})()`,ctx);
   await assert.rejects(loadPdf(new ArrayBuffer(10)),/PDF-Seite überschreitet/);
   assert.equal(ctx.pdf,old);assert.equal(ctx.pdfName,'alt.pdf');assert.equal(next.destroyed,true);
@@ -236,6 +236,37 @@ test('Lokaler Server liefert nur öffentliche Anwendungsdateien aus', async t =>
   assert.equal(await get('/.git/config'),403);assert.equal(await get('/package.json'),403);
   assert.equal(await get('/node_modules/.package-lock.json'),403);
   assert.equal(await get('/src%2f..%2f.git%2fconfig'),403);
+});
+
+test('Starter erkennt laufende Server und belegte Ports', async t => {
+  const freePort=async()=>{const probe=createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const {port}=probe.address();await new Promise(resolve=>probe.close(resolve));return port};
+  const launch=port=>{const child=spawn(process.execPath,['scripts/start.mjs'],{cwd:root,env:{...process.env,ROHRRUNNER_PORT:String(port),ROHRRUNNER_NO_BROWSER:'1'}});let output='';for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{output+=chunk});
+    t.after(()=>child.kill());return {child,text:async pattern=>{for(let i=0;i<60&&!pattern.test(output);i++)await new Promise(resolve=>setTimeout(resolve,50));return output},code:new Promise(resolve=>child.once('exit',resolve))}};
+  const port=await freePort(),first=launch(port);
+  assert.match(await first.text(/Strg\+C/),/Zum Beenden Strg\+C/);
+  const response=await fetch(`http://127.0.0.1:${port}/`);
+  assert.match(response.headers.get('content-security-policy'),/default-src 'self'.*object-src 'none'/);
+  const second=launch(port);assert.equal(await second.code,0);assert.match(await second.text(/läuft/),/läuft bereits/);
+  const foreign=createServer(socket=>socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'));await new Promise(resolve=>foreign.listen(0,'127.0.0.1',resolve));t.after(()=>foreign.close());
+  const third=launch(foreign.address().port);assert.equal(await third.code,1);assert.match(await third.text(/belegt/),/anderes Programm belegt/);
+});
+
+test('Webversion enthält Richtlinie und keine ungenutzten Großdateien', async () => {
+  const {policy}=await import('../scripts/csp.mjs'),html=read('index.html'),script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const {createHash}=await import('node:crypto');
+  assert.ok(policy.includes(`'sha256-${createHash('sha256').update(script).digest('base64')}'`),'Inline-Skript ist über seinen Hash erlaubt');
+  assert.doesNotMatch(policy,/script-src[^;]*unsafe-inline/);
+  const workflow=read('.github/workflows/pages.yml');
+  assert.match(workflow,/build:\n    needs: test/);
+  for(const command of ['format:check','test:all','review-audit.mjs','test:browser'])assert.ok(workflow.includes(command),command);
+});
+
+test('Update-Prüfung lässt sich dauerhaft abschalten', () => {
+  const calls=[],stored={'rohrrunner.updateCheck.v1':'0'},toggle={},notice={querySelector:()=>({})};
+  runInNewContext(read('src/update-check.js'),{document:{querySelector:()=>({textContent:'Version 1.0.0'}),getElementById:id=>id==='updateCheck'?toggle:notice},
+    localStorage:{getItem:key=>stored[key]??null,setItem:(key,value)=>{stored[key]=value}},fetch:async url=>{calls.push(url);return {ok:false}},AbortController,setTimeout,clearTimeout,window:{},navigator:{},console});
+  assert.equal(calls.length,0);assert.equal(toggle.checked,false);
+  toggle.checked=true;toggle.onchange();assert.equal(calls.length,1);assert.equal(stored['rohrrunner.updateCheck.v1'],'1');
 });
 
 test('SL prüfen erscheint nur bei betroffener oder bereits angepasster Steigleitung', () => {
@@ -500,6 +531,11 @@ test('PWA cached ausschließlich App-Dateien und keine Fehlerseiten', async () =
   await new Promise(resolve=>setImmediate(resolve));assert.equal(saved.length,2);
 });
 
+test('Offline-Cache wechselt mit jeder Änderung an den Bibliotheken', async () => {
+  const {vendorHash}=await import('../scripts/vendor-hash.mjs');
+  assert.equal(read('sw.js').match(/VENDOR_HASH = '([^']*)'/)[1],vendorHash(),'node scripts/vendor-hash.mjs --write ausführen');
+});
+
 test('PWA-Aktivierung löscht nur alte RohrRunner-Caches', async () => {
   const listeners={},deleted=[];
   const self={registration:{scope:'http://127.0.0.1:4173/'},location:{origin:'http://127.0.0.1:4173'},clients:{claim:async()=>{}},addEventListener:(type,handler)=>listeners[type]=handler};
@@ -617,12 +653,12 @@ test('browser shell ships local calculation assets and workflow controls', () =>
   for(const fluid of ['R513A','R448A','R744','R134A','R404A','R407C','R449A','R452A']) assert.ok(html.includes(fluid),`Kältemittel-Auswahl: ${fluid}`);
   assert.ok(html.includes('id="refrigerantModelNote"')&&app.includes("$('refrigerantModelNote').classList.toggle"),'new model fluids show the local-data limitation');
   assert.ok(app.includes("location.protocol==='file:'")&&app.includes("new Blob([window.RohrRunnerWorkerBundle]"),'file:// starts the bundled Blob worker');
-  assert.ok(app.includes('window.__TAURI__?.core?.invoke')&&app.includes("invoke('save_export_file'")&&app.includes('Array.from(bytes)'),'desktop exports use the native save dialog');
+  assert.ok(app.includes('window.__TAURI__?.core?.invoke')&&app.includes("invoke('save_export_file'")&&app.includes("invoke('save_export_file',bytes,{headers:"),'desktop exports use the native save dialog');
   assert.match(tauriConfig, /"withGlobalTauri": true/);
   assert.ok(tauriLib.includes('tauri_plugin_dialog')&&tauriLib.includes('blocking_save_file')&&tauriLib.includes('generate_handler![save_export_file, open_release_page]'),'Tauri registers the native export command');
   assert.ok(thermo.includes("new URL('../vendor/coolprop/coolprop-local.js', scriptBase)"));
-  assert.ok(launcher.includes('scripts\\serve.mjs')&&launcher.includes('http://127.0.0.1:%ROHRRUNNER_PORT%/'),'Windows launcher starts the server and opens the browser');
-  assert.ok(linuxLauncher.includes('#!/usr/bin/env bash')&&linuxLauncher.includes('scripts/serve.mjs')&&linuxLauncher.includes('xdg-open'),'Linux launcher starts the server and opens the browser');
+  assert.ok(launcher.includes('scripts\\start.mjs'),'Windows launcher starts the server and opens the browser');
+  assert.ok(linuxLauncher.includes('#!/usr/bin/env bash')&&linuxLauncher.includes('scripts/start.mjs')&&read('scripts/start.mjs').includes('xdg-open'),'Linux launcher starts the server and opens the browser');
   assert.ok(read('scripts/build-worker-bundle.mjs').includes('src/worker-bundle.js'),'worker bundle can be regenerated from local sources');
   assert.ok(read('src/worker-bundle.js').includes('window.RohrRunnerWorkerBundle = '),'generated standalone worker bundle exists');
   for(const fluid of ['R134A','R404A','R407C','R449A','R452A']) assert.ok(read('src/worker-bundle.js').includes(fluid),`offline worker: ${fluid}`);

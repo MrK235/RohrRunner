@@ -15,18 +15,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        check:
+          - npm run format:check
+          - npm run test:all
+          - node scripts/review-audit.mjs
+          - ROHRRUNNER_BROWSER=chrome npm run test:browser
+          - ROHRRUNNER_BROWSER=firefox npm run test:browser
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+      - name: Node.js einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: npm-Abhängigkeiten installieren
+        run: npm ci
+      - name: Prüfung ausführen
+        run: ${{ matrix.check }}
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
+      - name: Node.js einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Pages konfigurieren
         uses: actions/configure-pages@v5
       - name: Webanwendung vorbereiten
-        run: |
-          mkdir -p site
-          cp index.html manifest.webmanifest sw.js site/
-          cp -R src data icons vendor site/
+        run: node scripts/prepare-web.mjs
       - name: Pages-Artefakt hochladen
         uses: actions/upload-pages-artifact@v3
         with:

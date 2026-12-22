@@ -3896,6 +3896,18 @@
       }
     });
   }
+  function loadScript(path) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = new URL(path, appScriptUrl).href;
+      script.onload = () => {
+        script.remove();
+        resolve();
+      };
+      script.onerror = () => reject(new Error(`${path} konnte nicht geladen werden.`));
+      document.head.append(script);
+    });
+  }
   async function ensureWorker() {
     if (workerUnavailable || typeof Worker === 'undefined') return null;
     if (worker) return worker;
@@ -3904,17 +3916,8 @@
       try {
         if (location.protocol === 'file:') {
           if (!workerSourceLoading)
-            workerSourceLoading = new Promise((resolve, reject) => {
-              const script = document.createElement('script');
-              script.src = new URL('worker-bundle.js', appScriptUrl).href;
-              script.onload = () => {
-                script.remove();
-                typeof window.RohrRunnerWorkerBundle === 'string'
-                  ? resolve()
-                  : reject(new Error('Worker-Bundle fehlt.'));
-              };
-              script.onerror = () => reject(new Error('Worker-Bundle konnte nicht geladen werden.'));
-              document.head.append(script);
+            workerSourceLoading = loadScript('worker-bundle.js').then(() => {
+              if (typeof window.RohrRunnerWorkerBundle !== 'string') throw new Error('Worker-Bundle fehlt.');
             });
           if (!workerUrl) {
             await workerSourceLoading;
@@ -4397,14 +4400,11 @@
     const invoke = window.__TAURI__?.core?.invoke;
     if (typeof invoke === 'function') {
       const bytes = content instanceof Uint8Array ? content : new TextEncoder().encode(String(content));
-      const extension = name.match(/\.([^.]+)$/)?.[1]?.toLowerCase() || 'bin',
-        filterName = extension.toUpperCase();
+      const extension = name.match(/\.([^.]+)$/)?.[1]?.toLowerCase() || 'bin';
       try {
-        const saved = await invoke('save_export_file', {
-          defaultName: name,
-          filterName,
-          extension,
-          data: Array.from(bytes)
+        // Rohdaten statt JSON-Zahlenliste: bei großen Plänen ein Vielfaches weniger Speicher.
+        const saved = await invoke('save_export_file', bytes, {
+          headers: {'x-default-name': encodeURIComponent(name), 'x-extension': encodeURIComponent(extension)}
         });
         return saved !== null;
       } catch (error) {
@@ -5363,15 +5363,33 @@
       if (pdfRenderTask === task) pdfRenderTask = null;
     }
   }
+  // Liefert PDF.js die Bilddecoder aus dem mitgelieferten Skript, sobald eine PDF sie braucht.
+  class PdfDecoderFactory {
+    async fetch({kind, filename}) {
+      if (kind !== 'wasmUrl') throw new Error(`PDF-Zusatzdaten nicht verfügbar: ${filename}`);
+      if (!window.RohrRunnerPdfDecoders) await loadScript('../vendor/pdfjs/pdf.decoders.js');
+      const data = window.RohrRunnerPdfDecoders?.[filename];
+      if (!data) throw new Error(`PDF-Decoder fehlt: ${filename}`);
+      return fromBase64(data);
+    }
+  }
   async function preparePdfDocument(bytes) {
     if (bytes.byteLength > MAX_PDF_BYTES) throw new Error('PDF ist zu groß (maximal 25 MiB).');
     if (!window.pdfjsLib) throw new Error('PDF.js konnte nicht geladen werden.');
+    // Unter file:// darf der Browser keinen Worker starten; PDF.js nutzt dann das geladene Skript direkt.
+    if (location.protocol === 'file:' && !window.pdfjsWorker) await loadScript('../vendor/pdfjs/pdf.worker.min.js');
     const nextBytes = bytes.slice(0),
-      nextPdf = await pdfjsLib.getDocument({
-        data: new Uint8Array(nextBytes.slice(0)),
-        isEvalSupported: false,
-        enableScripting: false
-      }).promise;
+      task = pdfjsLib.getDocument({data: new Uint8Array(nextBytes.slice(0)), BinaryDataFactory: PdfDecoderFactory}),
+      nextPdf = await Promise.race([
+        task.promise,
+        new Promise((resolve, reject) =>
+          setTimeout(
+            () => reject(new Error('Der PDF-Dienst antwortet nicht. Seite neu laden und erneut versuchen.')),
+            30000
+          )
+        )
+      ]);
+    nextPdf.destroy = () => task.destroy();
     try {
       const page = await nextPdf.getPage(1),
         viewport = page.getViewport({scale: 1});
