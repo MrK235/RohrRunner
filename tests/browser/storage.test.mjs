@@ -23,17 +23,7 @@ const loadPlan = (app, name, width, height) => app.page.evaluate(async (fileName
 }, name, width, height).then(() => app.page.waitForFunction(label => document.getElementById('pageLabel').textContent.startsWith(label), { timeout: 10000 }, name));
 const reopen = async (app, name) => {
   await app.page.reload({ waitUntil: 'load' });
-  await app.click('#welcomeProjects');
-  await app.page.waitForSelector('.project-row');
-  const found = await app.page.$$eval('.project-row', (rows, title) => {
-    const row = rows.find(item => item.querySelector('b').textContent.startsWith(title));
-    row?.querySelector('[data-project-action="open"]').click();
-    return Boolean(row);
-  }, name);
-  assert.ok(found, `Projekt ${name} fehlt in der Liste`);
-  await app.page.waitForFunction(() => !document.getElementById('projectsDialog').open).catch(async error => {
-    throw new Error(`${name} wurde nicht geöffnet: ${await app.text('#toastText')} ${app.errors.join(' | ')}`, { cause: error });
-  });
+  await app.openProject(name);
 };
 
 test('Speichern im Browser', { concurrency: parallel(4) }, async t => {

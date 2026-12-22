@@ -90,6 +90,21 @@ export async function openApp(session, { width = 1440, height = 900 } = {}) {
       await page.keyboard.type(String(value));
       await page.keyboard.press('Tab');
     },
+    // Öffnet ein Projekt aus der Liste des Startbildschirms. Die Liste wird beim Öffnen des Dialogs neu
+    // gezeichnet; Suchen und Klicken müssen deshalb in einem Schritt geschehen.
+    async openProject(name = '') {
+      await app.click('#welcomeProjects');
+      await page.waitForSelector('.project-row');
+      const found = await page.evaluate(title => {
+        const row = [...document.querySelectorAll('.project-row')].find(item => item.querySelector('b').textContent.startsWith(title));
+        row?.querySelector('[data-project-action="open"]').click();
+        return Boolean(row);
+      }, name);
+      assert.ok(found, `Projekt ${name} fehlt in der Liste`);
+      await page.waitForFunction(() => !document.getElementById('projectsDialog').open).catch(async error => {
+        throw new Error(`Projekt ${name} wurde nicht geöffnet: ${await app.text('#toastText')} ${errors.join(' | ')}`, { cause: error });
+      });
+    },
     // Stamm mit zwei Kühlstellen, 0,05 m je Planpunkt.
     async sample() {
       await app.newProject();
