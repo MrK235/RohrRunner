@@ -280,16 +280,15 @@ test('Update-Prüfung lässt sich dauerhaft abschalten', () => {
   toggle.checked=true;toggle.onchange();assert.equal(calls.length,1);assert.equal(stored['rohrrunner.updateCheck.v1'],'1');
 });
 
-test('SL prüfen erscheint nur bei betroffener oder bereits angepasster Steigleitung', () => {
+test('SL prüfen erscheint bei jeder berechneten Saugleitung mit Steigleitung, auch ohne Warnung', () => {
   const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function showRiserButton('),app.indexOf('  function riserSuccess(')).trim();
   const visible=runInNewContext(`(${source})`,{riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
-  const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},result={issues:[]};
-  assert.equal(visible(edge,result),false);
-  result.issues=[{type:'oil-return',edgeId:'other'}];assert.equal(visible(edge,result),false);
-  result.issues=[{type:'velocity',edgeId:'e'}];assert.equal(visible(edge,result),false);
-  result.issues=[{type:'oil-return',edgeId:'e'}];assert.equal(visible(edge,result),true);
-  result.issues=[];edge.riserSizeId='18x1';assert.equal(visible(edge,result),true);
-  edge.pipeRiser=false;assert.equal(visible(edge,result),false);
+  const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},result={rows:[{edgeId:'e',type:'suction'}],issues:[]};
+  assert.equal(visible(edge,result),true);
+  assert.equal(visible(edge,{rows:[{edgeId:'other',type:'suction'},{edgeId:'e',type:'liquid'}],issues:[]}),false);
+  assert.equal(visible(edge,null),false);
+  edge.pipeRiserLengthM=0;assert.equal(visible(edge,result),false);
+  edge.pipeRiserLengthM=2;edge.pipeRiser=false;assert.equal(visible(edge,result),false);
   assert.match(app,/riserButton\.hidden=!showRiserButton\(edge,result\)/);
   assert.match(app,/showRiserButton\(edge,project\.lastResult\)/);
   assert.match(read('src/style.css'),/\.riser-open\[hidden\]\{display:none\}/);

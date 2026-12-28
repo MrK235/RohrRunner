@@ -120,6 +120,23 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.setting('mode', 'refrigerant');
       assert.equal(await lengths(), withRiser);
     }),
+    sub('Steigleitung ohne Warnung im Ergebnis prüfen und übernehmen', async app => {
+      await app.sample();
+      await app.setting('minVelocityMS', '0,1');
+      await app.click('#tabTerminals');
+      await app.click('.edge-card [data-edge-riser="enabled"]');
+      await app.field('.edge-card [data-edge-riser="length"]', '4');
+      await app.calculate();
+      await app.click('#tabResults');
+      assert.equal(await app.count('.riser-open:not([hidden])'), 1);
+      await app.click('.riser-open:not([hidden])');
+      assert.equal(await app.count('#riserDialog[open] #riserPreview.ok'), 1, 'keine Ölrückführungswarnung');
+      await app.click('#riserCheck');
+      await app.page.waitForFunction(() => !document.getElementById('riserApply').disabled);
+      await app.click('#riserApply');
+      assert.equal(await app.count('#riserDialog[open]'), 0);
+      assert.equal(await app.count('.riser-open.success:not([hidden])'), 1);
+    }),
     sub('manuelle Kälteträgergröße behält die automatische Größe als Vergleich', async app => {
       await app.sample();
       await app.setting('mode', 'secondary');

@@ -2589,9 +2589,7 @@
   }
   function showRiserButton(edge, result) {
     return (
-      riserLengthFor(edge) > 0 &&
-      (Boolean(edge.riserSizeId) ||
-        result?.issues?.some(issue => issue.type === 'oil-return' && issue.edgeId === edge.id))
+      riserLengthFor(edge) > 0 && Boolean(result?.rows?.some(row => row.type === 'suction' && row.edgeId === edge.id))
     );
   }
   function riserSuccess(edge, result) {
