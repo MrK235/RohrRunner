@@ -335,6 +335,7 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .tool .icon{width:20px;height:20px;vertical-align:top}.tool-pipe circle{fill:currentColor}
 .icon-button .icon{width:16px;height:16px}.icon-button{display:inline-flex;align-items:center}
 .secondary .icon,.export-csv .icon,.dialog-actions .icon{width:14px;height:14px}.secondary{display:inline-flex;align-items:center;gap:5px}
+.secondary[hidden]{display:none}
 .icon-only{display:inline-grid;place-items:center}.icon-only .icon{width:16px;height:16px}
 .welcome-action-icon .icon{width:18px;height:18px}.welcome-action i .icon{width:16px;height:16px}
 .tool small{max-width:100%;white-space:normal;text-align:center;line-height:1.1;font-size:var(--fs-2xs)}.tool{height:auto;min-height:49px;padding:4px 0}
