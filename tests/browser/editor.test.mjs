@@ -140,6 +140,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.count('#riserDialog[open]'), 1);
       await checked();
       assert.equal(await app.count('#riserPreview.ok'), 1);
+      assert.equal(await app.count('#riserCalcBadge.valid'), 1);
       const before = await app.text('#riserPreview');
       const smaller = await app.page.$eval('#riserSize', select => select.options[select.selectedIndex - 1].value);
       await app.page.select('#riserSize', smaller);

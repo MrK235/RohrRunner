@@ -500,7 +500,7 @@ test('Steigleitung prüft mit Laufstatus und übernimmt erst nach gesondertem Kl
   const app=compactSource('src/app.js'),source=app.slice(app.indexOf('async function checkRiserDialog('),app.indexOf('  function resultEdgeOrder(')).trim();
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},project={edges:[edge],lastResult:{rows:[]},resultStale:false,calibration:1};
   let closed=0;const dialog={_runId:0,dataset:{edgeId:'e'},open:true,close(){closed++;this.open=false}},size={value:'18x1'},length={value:'3,5'},applyButton={disabled:true},preview={},badge={},pending=[],candidates=[];
-  const result={valid:true,rows:[{edgeId:'e',type:'suction'}]},jobs=new Map();let saved=0,shown=0,now=100,tick;
+  const result={valid:true,rows:[{edgeId:'e',type:'suction'}],issues:[]},jobs=new Map();let saved=0,shown=0,now=100,tick;
   const ctx={project,$:id=>({riserDialog:dialog,riserSize:size,riserLength:length,riserApply:applyButton,riserPreview:preview,riserCalcBadge:badge})[id],Editor:{parseDecimal:v=>Number(v.replace(',','.'))},
     projectForCalculation:()=>({edges:[{id:'e'}]}),settingsFromUI:()=>({}),RohrStoffdaten:{load:()=>{throw Error('Worker erwartet')}},
     RohrRunnerEngine:{},RohrKatalog:{},remember:()=>saved++,showResult:()=>shown++,updateLengthDisplays:()=>{},renderRiserPreview:()=>{},
@@ -519,7 +519,10 @@ test('Steigleitung prüft mit Laufstatus und übernimmt erst nach gesondertem Kl
   assert.equal(saved,1);assert.equal(shown,1);assert.equal(applyButton.disabled,true);assert.equal(closed,1);
   apply();assert.equal(saved,1);
   dialog.open=true;const repeat=check();await new Promise(resolve=>setImmediate(resolve));
-  jobs.get(candidates[2].id).callback({...result,valid:false});await repeat;
+  jobs.get(candidates[2].id).callback({...result,valid:false,issues:[{type:'suction',edgeIds:['e']},{type:'oil-return',edgeId:'andere'}]});await repeat;
+  assert.match(badge.className,/valid/,'Mängel an anderer Stelle färben die Steigleitung nicht');
+  const low=check();await new Promise(resolve=>setImmediate(resolve));
+  jobs.get(candidates[3].id).callback({...result,valid:false,issues:[{type:'oil-return',edgeId:'e'}]});await low;
   assert.match(badge.className,/warning/);assert.match(badge.innerHTML,/PRÜFUNG ABGESCHLOSSEN/);
   assert.equal(saved,1);
 });

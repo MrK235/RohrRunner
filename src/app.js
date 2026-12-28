@@ -3326,7 +3326,9 @@
       dialog._checked = {edgeId: edge.id, sizeId, length, result, settings};
       renderRiserPreview(result, edge.id);
       $('riserApply').disabled = false;
-      badge.className = `badge riser-calc-badge ${result.valid ? 'valid' : 'warning'}`;
+      // Bewertet wird diese Steigleitung; den Stand des ganzen Netzes zeigt das Hauptfenster.
+      const low = result.issues.some(issue => issue.type === 'oil-return' && issue.edgeId === edge.id);
+      badge.className = `badge riser-calc-badge ${low ? 'warning' : 'valid'}`;
       badge.innerHTML = '<i></i><span>PRÜFUNG ABGESCHLOSSEN</span>';
       return result;
     } catch (error) {
@@ -3357,9 +3359,6 @@
     project.settings = checked.settings;
     showResult(checked.result, 0);
     updateLengthDisplays();
-    renderRiserPreview(checked.result, edge.id);
-    $('riserCalcBadge').className = `badge riser-calc-badge ${checked.result.valid ? 'valid' : 'warning'}`;
-    $('riserCalcBadge').innerHTML = '<i></i><span>ÜBERNOMMEN</span>';
     dialog.close();
   }
   function resultEdgeOrder() {
