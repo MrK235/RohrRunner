@@ -238,6 +238,57 @@ test('Umweg erhält manuell gesetzte Ecken und einen teilbelegten geraden Anschl
   assertGeometry(cxt.project);
 });
 
+test('Wegsuche findet freie Zwischenräume, wenn alle bisherigen Umwege belegt sind',()=>{
+  for(const vertical of [false,true])for(const reverse of [false,true]){
+    const make=(id,x,y)=>vertical?node(id,y,x):node(id,x,y);
+    const a=make('a',0,0),b=make('b',100,100),nodes=[a,b],edges=[];
+    const obstacle=(x1,y1,x2,y2)=>{const u=make(`n${nodes.length}`,x1,y1),v=make(`n${nodes.length+1}`,x2,y2);nodes.push(u,v);edges.push(line(`e${edges.length}`,u,v));};
+    obstacle(0,0,30,0);obstacle(70,100,100,100);
+    for(const n of [-25,25,50,75,125]){obstacle(-25,n,125,n);obstacle(n,-25,n,125)}
+    const {context:cxt}=drawingHarness({nodes,edges});
+    const from=reverse?b:a,to=reverse?a:b;
+    const route=topologyEditor.finishPipeRoute([from],to,vertical?'y':'x',cxt.project);
+    assert.ok(route.length>3,JSON.stringify(route));
+    assert.equal(cxt.addConnection(from.id,to.id,route),true,JSON.stringify(route));
+    assertGeometry(cxt.project);
+    assert.equal(cxt.project.edges.length,edges.length+1);
+  }
+});
+
+test('Wegsuche bewahrt eine verschachtelte Vorgabe und findet mehr als drei neue Ecken',()=>{
+  const coordinates=[[-50,-50],[50,-50],[50,50],[-40,50],[-40,-40],[40,-40],[40,40],[-30,40],[-30,-30],[30,-30],[30,30],[-20,30],[-20,-20],[20,-20],[20,20],[-10,20],[-10,-10],[10,-10],[10,10],[0,10],[0,0]];
+  const points=coordinates.map(([x,y])=>({x,y})),a=node('a',-50,-50),b=node('b',100,0);
+  const {context:cxt}=drawingHarness({nodes:[a,b],edges:[]});
+  const route=topologyEditor.finishPipeRoute(points,b,'x',cxt.project);
+  assert.deepEqual(JSON.parse(JSON.stringify(route.slice(0,points.length))),points);
+  assert.ok(route.length>points.length+3);
+  for(let i=1;i<route.length;i++)for(let j=i+2;j<route.length;j++){
+    assert.equal(topologyEditor.segmentIntersection(route[i-1],route[i],route[j-1],route[j]),null);
+  }
+  assert.equal(cxt.addConnection(a.id,b.id,route),true);
+  assertGeometry(cxt.project);
+});
+
+test('Vollständig belegter Anschluss bleibt ohne erfundene Verbindung',()=>{
+  const a=node('a',0,0),b=node('b',100,100),nodes=[a,b],edges=[];
+  for(const [x,y] of [[-20,0],[20,0],[0,-20],[0,20]]){
+    const n=node(`n${nodes.length}`,x,y);nodes.push(n);edges.push(line(`e${edges.length}`,a,n));
+  }
+  const {context:cxt}=drawingHarness({nodes,edges});
+  const route=topologyEditor.finishPipeRoute([a],b,'x',cxt.project),before=JSON.stringify(cxt.project);
+  assert.equal(cxt.addConnection(a.id,b.id,route),false);
+  assert.equal(JSON.stringify(cxt.project),before);
+});
+
+test('Selbstkreuzung wird beim Abschluss atomar abgewiesen',()=>{
+  const a=node('a',0,0),b=node('b',50,-20);
+  const {context:cxt,messages}=drawingHarness({nodes:[a,b],edges:[]});
+  const route=[a,{x:100,y:0},{x:100,y:50},{x:50,y:50},b],before=JSON.stringify(cxt.project);
+  assert.equal(cxt.addConnection(a.id,b.id,route),false);
+  assert.equal(JSON.stringify(cxt.project),before);
+  assert.match(messages[0],/kreuzt oder überlappt sich selbst/);
+});
+
 test('Anschlussreparatur nutzt bekannte Knoten-IDs und lässt größere Abweichungen stehen',()=>{
   const a=node('a',0,0),b=node('b',51,0),c=node('c',100,50);
   const network={nodes:[a,b,c],edges:[{...line('small',a,b),points:[a,{x:50,y:0}]},{...line('large',b,c),points:[b,{x:51,y:40},{x:100,y:40}]}]};

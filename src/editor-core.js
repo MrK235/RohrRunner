@@ -53,8 +53,20 @@
     return dedupe(route);
   }
 
-  // Keep committed corners; search a small set of orthogonal detours when
-  // neither of the direct approaches avoids existing pipes.
+  function selfConflict(route) {
+    for(let i=2;i<route.length;i++){
+      const a=route[i-2],b=route[i-1],c=route[i];
+      if(pointOnSegment(c,a,b) || pointOnSegment(a,b,c)) return true;
+    }
+    for(let i=1;i<route.length;i++)for(let j=i+2;j<route.length;j++){
+      const a=route[i-1],b=route[i],c=route[j-1],d=route[j];
+      if(segmentIntersection(a,b,c,d) || pointOnSegment(a,c,d) || pointOnSegment(b,c,d) ||
+         pointOnSegment(c,a,b) || pointOnSegment(d,a,b)) return true;
+    }
+    return false;
+  }
+
+  // Keep committed corners; try simple detours before searching a coordinate grid.
   function finishPipeRoute(points, target, axis, network) {
     const preferred = finishOrthogonal(points, target, axis);
     const last = points.at(-1);
@@ -70,8 +82,8 @@
         Math.min(Math.max(p[along],q[along]),Math.max(r[along],t[along]))-
         Math.max(Math.min(p[along],q[along]),Math.min(r[along],t[along]))>EPSILON);
     })));
-    if (!overlaps(preferred)) return preferred;
-    if (!overlaps(alternative)) return alternative;
+    if (!overlaps(preferred) && !selfConflict(preferred)) return preferred;
+    if (!overlaps(alternative) && !selfConflict(alternative)) return alternative;
 
     // A completely duplicated straight pipe is an explicit duplicate, not a
     // request to invent a parallel connection between the same endpoints.
@@ -84,17 +96,7 @@
     const xs=coordinates(last.x,target.x),ys=coordinates(last.y,target.y),candidates=[];
     const add = bends => {
       const route=dedupe([...points,...bends,target]);
-      if (!isOrthogonal(route) || overlaps(route)) return;
-      // Avoid retracing or crossing the already drawn part of this same pipe.
-      for(let i=2;i<route.length;i++){
-        const a=route[i-2],b=route[i-1],c=route[i];
-        if(pointOnSegment(c,a,b) || pointOnSegment(a,b,c)) return;
-      }
-      for(let i=1;i<route.length;i++)for(let j=i+2;j<route.length;j++){
-        const a=route[i-1],b=route[i],c=route[j-1],d=route[j];
-        if(segmentIntersection(a,b,c,d) || pointOnSegment(a,c,d) || pointOnSegment(b,c,d) ||
-           pointOnSegment(c,a,b) || pointOnSegment(d,a,b)) return;
-      }
+      if (!isOrthogonal(route) || overlaps(route) || selfConflict(route)) return;
       const length=route.slice(1).reduce((sum,p,i)=>sum+Math.abs(p.x-route[i].x)+Math.abs(p.y-route[i].y),0);
       candidates.push({route,length});
     };
@@ -105,7 +107,81 @@
       add([{x:last.x,y},{x,y},{x,y:target.y}]);
     }
     candidates.sort((a,b)=>a.length-b.length || a.route.length-b.route.length);
-    return candidates[0]?.route || preferred;
+    if(candidates.length)return candidates[0].route;
+    if(overlaps(points))return preferred;
+
+    // Pipes only block collinear overlap; perpendicular crossings remain free.
+    // Midpoints between pipe coordinates provide additional free routing lanes.
+    const coordinatesFor = key => {
+      const values=[last[key],target[key]];
+      for(const path of paths)for(const point of path||[])if(point && Number.isFinite(point[key]))values.push(Number(point[key]));
+      for(const point of points)values.push(Number(point[key]));
+      const sorted=[...new Set(values)].sort((a,b)=>a-b),lanes=[...sorted,sorted[0]-step,sorted.at(-1)+step];
+      for(let i=1;i<sorted.length;i++)if(sorted[i]-sorted[i-1]>EPSILON*4)lanes.push((sorted[i]+sorted[i-1])/2);
+      return [...new Set(lanes)].sort((a,b)=>a-b);
+    };
+    const gridX=coordinatesFor('x'),gridY=coordinatesFor('y');
+    // Keep interactive preview responsive on exceptionally large drawings.
+    if(gridX.length*gridY.length>100000)return preferred;
+    const vertical=gridX.map(()=>[]),horizontal=gridY.map(()=>[]);
+    const indexSegment=(grid,buckets,fixed,lo,hi)=>{
+      let left=0,right=grid.length;
+      while(left<right){const mid=(left+right)>>1;if(grid[mid]<fixed-EPSILON)left=mid+1;else right=mid}
+      for(let i=left;i<grid.length&&grid[i]<=fixed+EPSILON;i++)buckets[i].push([lo,hi]);
+    };
+    for(const path of paths)for(let i=1;i<(path?.length||0);i++){
+      const a=path[i-1],b=path[i];if(!a||!b)continue;
+      if(Math.abs(a.x-b.x)<=EPSILON&&Math.abs(a.y-b.y)>EPSILON)indexSegment(gridX,vertical,a.x,Math.min(a.y,b.y),Math.max(a.y,b.y));
+      if(Math.abs(a.y-b.y)<=EPSILON&&Math.abs(a.x-b.x)>EPSILON)indexSegment(gridY,horizontal,a.y,Math.min(a.x,b.x),Math.max(a.x,b.x));
+    }
+    const startX=gridX.indexOf(Number(last.x)),startY=gridY.indexOf(Number(last.y));
+    const goalX=gridX.indexOf(Number(target.x)),goalY=gridY.indexOf(Number(target.y));
+    const heap=[],best=new Map();
+    const compare=(a,b)=>a.score-b.score || a.bends-b.bends;
+    const push=item=>{let i=heap.push(item)-1;while(i){const p=(i-1)>>1;if(compare(heap[p],item)<=0)break;heap[i]=heap[p];i=p}heap[i]=item};
+    const pop=()=>{const first=heap[0],item=heap.pop();if(heap.length){let i=0;while(i*2+1<heap.length){let child=i*2+1;if(child+1<heap.length&&compare(heap[child+1],heap[child])<0)child++;if(compare(item,heap[child])<=0)break;heap[i]=heap[child];i=child}heap[i]=item}return first};
+    const keyOf=(x,y,d)=>`${x},${y},${d}`;
+    const crossesPrefix=(a,b)=>points.slice(1).some((end,i)=>{
+      const start=points[i],intersection=segmentIntersection(a,b,start,end);
+      if(intersection && !(close(a,last)&&close(intersection,last)))return true;
+      if(pointOnSegment(start,a,b)&&!(close(a,last)&&close(start,last)))return true;
+      if(pointOnSegment(end,a,b)&&!(close(a,last)&&close(end,last)))return true;
+      if(pointOnSegment(b,start,end)&&!close(b,last))return true;
+      // Collinear departure back along the committed segment is retracing.
+      return pointOnSegment(a,start,end)&&pointOnSegment(b,start,end)&&!close(a,b);
+    });
+    const start={x:startX,y:startY,dir:2,length:0,bends:0,score:Math.abs(last.x-target.x)+Math.abs(last.y-target.y),previous:null};
+    best.set(keyOf(start.x,start.y,start.dir),start);push(start);
+    let visited=0;
+    while(heap.length && visited++<12000){
+      const current=pop();
+      if(best.get(keyOf(current.x,current.y,current.dir))!==current)continue;
+      if(current.x===goalX&&current.y===goalY){
+        const tail=[];for(let item=current;item.previous;item=item.previous)tail.push({x:gridX[item.x],y:gridY[item.y]});
+        tail.reverse();
+        const compressed=[];
+        for(const point of [clonePoint(last),...tail]){
+          while(compressed.length>=2){const a=compressed.at(-2),b=compressed.at(-1);if((a.x===b.x&&b.x===point.x)||(a.y===b.y&&b.y===point.y))compressed.pop();else break}
+          compressed.push(point);
+        }
+        add(compressed.slice(1,-1));
+        return candidates[0]?.route || preferred;
+      }
+      for(const [dx,dy,dir] of [[1,0,0],[-1,0,0],[0,1,1],[0,-1,1]]){
+        const x=current.x+dx,y=current.y+dy;
+        if(x<0||y<0||x>=gridX.length||y>=gridY.length)continue;
+        const a={x:gridX[current.x],y:gridY[current.y]},b={x:gridX[x],y:gridY[y]};
+        const blocked=(dir===0?horizontal[current.y]:vertical[current.x]).some(([lo,hi])=>
+          Math.min(dir===0?Math.max(a.x,b.x):Math.max(a.y,b.y),hi)-
+          Math.max(dir===0?Math.min(a.x,b.x):Math.min(a.y,b.y),lo)>EPSILON);
+        if(blocked||crossesPrefix(a,b))continue;
+        const length=current.length+Math.abs(a.x-b.x)+Math.abs(a.y-b.y),bends=current.bends+(current.dir!==2&&current.dir!==dir?1:0),key=keyOf(x,y,dir),old=best.get(key);
+        if(old&&(old.length<length-EPSILON || Math.abs(old.length-length)<=EPSILON&&old.bends<=bends))continue;
+        const item={x,y,dir,length,bends,score:length+Math.abs(b.x-target.x)+Math.abs(b.y-target.y),previous:current};
+        best.set(key,item);push(item);
+      }
+    }
+    return preferred;
   }
 
   function dedupe(points) {
@@ -428,7 +504,7 @@
     orthogonalPath,
     chooseAxis,
     commitCorner,
-    finishOrthogonal, finishPipeRoute,
+    finishOrthogonal, finishPipeRoute, selfConflict,
     dedupe,
     isOrthogonal,
     pointOnSegment,
