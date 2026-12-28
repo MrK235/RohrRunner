@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   // state: project, renderViewport, pdfPage, hasPlan, currentResult, version
-  // tools: sourceBytes, edgePoints, layoutLabels, format, calculationRows, materialRows, settingText
+  // tools: sourceBytes, edgePoints, riserMarkers, layoutLabels, format, calculationRows, materialRows, settingText
   async function create(state, tools) {
     if (!root.PDFLib) throw new Error('PDF-Erstellung ist nicht verfügbar.');
     const {project, renderViewport, pdfPage, version} = state,
@@ -149,60 +149,18 @@
           });
         }
       }
-      // Eine Steigleitung ist einer Strecke zugeordnet, nicht einem bestimmten Planpunkt.
-      // Die Markierung sitzt daher auf dieser Strecke und behauptet keine exakte Einbauposition.
-      const riserMarkers = [];
-      if (project.settings?.mode !== 'secondary') {
-        const segments = project.edges.flatMap(edge => {
-          const points = edgePoints(edge).map(conv);
-          return points.slice(1).map((b, index) => ({edgeId: edge.id, a: points[index], b}));
+      // Dieselbe Lage wie im Rohrschema der Oberfläche
+      const riserMarkers = project.settings?.mode === 'secondary' ? [] : tools.riserMarkers();
+      for (const marker of riserMarkers) {
+        const p = conv(marker);
+        page.drawCircle({x: p.x, y: p.y, size: 6, color: white, borderColor: pipe, borderWidth: 1});
+        page.drawText('S', {
+          x: p.x - bold.widthOfTextAtSize('S', 7) / 2,
+          y: p.y - 2.5,
+          size: 7,
+          font: bold,
+          color: pipe
         });
-        for (const edge of project.edges.filter(item => item.pipeRiser)) {
-          const pts = edgePoints(edge).map(conv),
-            candidates = [];
-          for (let i = 1; i < pts.length; i++) {
-            const a = pts[i - 1],
-              b = pts[i],
-              length = Math.hypot(b.x - a.x, b.y - a.y);
-            for (const fraction of [0.5, 0.25, 0.75]) {
-              const p = {x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction};
-              let clearance = Math.min(
-                length * Math.min(fraction, 1 - fraction),
-                ...project.nodes.map(node => {
-                  const n = conv(node);
-                  return Math.hypot(p.x - n.x, p.y - n.y);
-                }),
-                ...riserMarkers.map(other => Math.hypot(p.x - other.x, p.y - other.y))
-              );
-              for (const other of segments) {
-                if (other.edgeId === edge.id) continue;
-                const dx = other.b.x - other.a.x,
-                  dy = other.b.y - other.a.y;
-                const fraction = Math.max(
-                  0,
-                  Math.min(1, ((p.x - other.a.x) * dx + (p.y - other.a.y) * dy) / (dx * dx + dy * dy || 1))
-                );
-                clearance = Math.min(
-                  clearance,
-                  Math.hypot(p.x - other.a.x - fraction * dx, p.y - other.a.y - fraction * dy)
-                );
-              }
-              candidates.push({p, clearance});
-            }
-          }
-          candidates.sort((a, b) => b.clearance - a.clearance);
-          if (!candidates.length) continue;
-          const p = candidates[0].p;
-          riserMarkers.push(p);
-          page.drawCircle({x: p.x, y: p.y, size: 6, color: white, borderColor: pipe, borderWidth: 1});
-          page.drawText('S', {
-            x: p.x - bold.widthOfTextAtSize('S', 7) / 2,
-            y: p.y - 2.5,
-            size: 7,
-            font: bold,
-            color: pipe
-          });
-        }
       }
       // Beschriftungen mit dem Layout der Oberfläche, gerechnet im Maßstab des Blatts
       const layout = layoutLabels(s, {

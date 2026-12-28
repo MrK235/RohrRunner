@@ -120,22 +120,59 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.setting('mode', 'refrigerant');
       assert.equal(await lengths(), withRiser);
     }),
-    sub('Steigleitung ohne Warnung im Ergebnis prüfen und übernehmen', async app => {
+    sub('Steigleitung wird mit der Berechnung geprüft, im Plan markiert und im Dialog automatisch nachgerechnet', async app => {
       await app.sample();
       await app.setting('minVelocityMS', '0,1');
       await app.click('#tabTerminals');
       await app.click('.edge-card [data-edge-riser="enabled"]');
       await app.field('.edge-card [data-edge-riser="length"]', '4');
+      const checked = () => app.page.waitForFunction(() => !document.getElementById('riserApply').disabled),
+        marker = () => app.page.$eval('#network .riser-marker', item => item.classList.contains('success'));
+      assert.equal(await marker(), false, 'vor der Berechnung orange');
+      await app.click('#network .riser-marker');
+      assert.equal(await app.count('#riserDialog[open]'), 0, 'ohne Ergebnis kein Dialog');
       await app.calculate();
       await app.click('#tabResults');
-      assert.equal(await app.count('.riser-open:not([hidden])'), 1);
+      assert.equal(await app.text('.riser-open.success:not([hidden])'), 'Steigleitung OK');
+      assert.equal(await marker(), true);
+      // Aus dem Plan öffnen: rechnet ohne weiteren Klick, auch nach neuer Größe und Länge
+      await app.click('#network .riser-marker');
+      assert.equal(await app.count('#riserDialog[open]'), 1);
+      await checked();
+      assert.equal(await app.count('#riserPreview.ok'), 1);
+      const before = await app.text('#riserPreview');
+      const smaller = await app.page.$eval('#riserSize', select => select.options[select.selectedIndex - 1].value);
+      await app.page.select('#riserSize', smaller);
+      await checked();
+      assert.notEqual(await app.text('#riserPreview'), before);
+      await app.page.$eval('#riserLength', input => input.select());
+      await app.page.keyboard.type('0');
+      await app.page.waitForSelector('#riserPreview.limit');
+      assert.equal(await app.page.$eval('#riserApply', button => button.disabled), true);
+      await app.page.$eval('#riserLength', input => input.select());
+      await app.page.keyboard.type('3');
+      await checked();
+      await app.click('#riserDialog .dialog-actions [data-close]');
+      assert.equal(await app.value('.edge-card [data-edge-riser="length"]'), '4', 'Abbrechen ändert nichts');
       await app.click('.riser-open:not([hidden])');
-      assert.equal(await app.count('#riserDialog[open] #riserPreview.ok'), 1, 'keine Ölrückführungswarnung');
-      await app.click('#riserCheck');
-      await app.page.waitForFunction(() => !document.getElementById('riserApply').disabled);
+      await checked();
+      await app.page.select('#riserSize', smaller);
+      await checked();
       await app.click('#riserApply');
       assert.equal(await app.count('#riserDialog[open]'), 0);
-      assert.equal(await app.count('.riser-open.success:not([hidden])'), 1);
+      await app.click('#network .riser-marker');
+      await checked();
+      assert.equal(await app.value('#riserSize'), smaller);
+      await app.click('#riserDialog .dialog-actions [data-close]');
+      // Änderung am Netz macht das Ergebnis alt, die nächste Berechnung prüft erneut
+      await app.setting('minVelocityMS', '30');
+      assert.equal(await marker(), false);
+      await app.calculate();
+      assert.equal(await marker(), false);
+      await app.click('#tabResults');
+      assert.equal(await app.text('.riser-open:not(.success):not([hidden])'), 'Steigleitung prüfen');
+      await app.setting('mode', 'secondary');
+      assert.equal(await app.count('#network .riser-marker'), 0);
     }),
     sub('Steigleitungswarnung steht einmal an der Rohrstrecke, nicht an den Kühlstellen dahinter', async app => {
       await app.sample();

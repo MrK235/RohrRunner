@@ -280,7 +280,7 @@ test('Update-Prüfung lässt sich dauerhaft abschalten', () => {
   toggle.checked=true;toggle.onchange();assert.equal(calls.length,1);assert.equal(stored['rohrrunner.updateCheck.v1'],'1');
 });
 
-test('SL prüfen erscheint bei jeder berechneten Saugleitung mit Steigleitung, auch ohne Warnung', () => {
+test('Steigleitungsbutton erscheint bei jeder berechneten Saugleitung mit Steigleitung, auch ohne Warnung', () => {
   const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function showRiserButton('),app.indexOf('  function riserSuccess(')).trim();
   const visible=runInNewContext(`(${source})`,{riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},result={rows:[{edgeId:'e',type:'suction'}],issues:[]};
@@ -289,13 +289,13 @@ test('SL prüfen erscheint bei jeder berechneten Saugleitung mit Steigleitung, a
   assert.equal(visible(edge,null),false);
   edge.pipeRiserLengthM=0;assert.equal(visible(edge,result),false);
   edge.pipeRiserLengthM=2;edge.pipeRiser=false;assert.equal(visible(edge,result),false);
-  assert.match(app,/riserButton\.hidden=!showRiserButton\(edge,result\)/);
-  assert.match(app,/showRiserButton\(edge,project\.lastResult\)/);
+  assert.match(app,/setRiserButton\(riserButton,edge,result\)/);
+  assert.match(app,/setRiserButton\(button,edge,project\.lastResult\)/);
   assert.match(read('src/style.css'),/\.riser-open\[hidden\]\{display:none\}/);
 });
 
-test('SL prüfen wird nur für übernommene, aktuell erfolgreiche Steigleitung grün', () => {
-  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function riserSuccess('),app.indexOf('  function syncRiserButtons(')).trim();
+test('Steigleitung ist ohne gesonderte Prüfung grün, wenn das aktuelle Ergebnis die Mindestgeschwindigkeit einhält', () => {
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function riserSuccess('),app.indexOf('  const riserLabel=')).trim();
   const project={resultStale:false},success=runInNewContext(`(${source})`,{project,riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2,riserSizeId:'18x1'};
   const result={rows:[{edgeId:'e',type:'suction',riserSizeId:'18x1',riserLengthM:2}],issues:[]};
@@ -303,20 +303,21 @@ test('SL prüfen wird nur für übernommene, aktuell erfolgreiche Steigleitung g
   result.issues=[{type:'oil-return',edgeId:'e'}];assert.equal(success(edge,result),false);
   result.issues=[];project.resultStale=true;assert.equal(success(edge,result),false);
   project.resultStale=false;edge.pipeRiserLengthM=3;assert.equal(success(edge,result),false);
-  edge.pipeRiserLengthM=2;delete edge.riserSizeId;assert.equal(success(edge,result),false);
-  assert.match(app,/riserButton\.classList\.toggle\('success',riserSuccess\(edge,result\)\)/);
+  edge.pipeRiserLengthM=2;edge.riserSizeId='15x1';assert.equal(success(edge,result),false,'andere Größe als berechnet');
+  delete edge.riserSizeId;assert.equal(success(edge,result),true,'automatische Größe');
+  assert.equal(success(edge,null),false);assert.equal(success(edge,{rows:[],issues:[]}),false);
+  assert.match(app,/riserLabel=ok=>\(?ok\?'Steigleitung OK':'Steigleitung prüfen'/);
   assert.match(app,/syncRiserButtons\(\);drawNetwork\(\);scheduleSave\(\)/);
   assert.match(read('src/style.css'),/\.riser-open\.success\{/);
 });
 
-test('Rohrstrecken zeigen Gesamtlänge und nur normale Geschwindigkeiten samt SL-prüfen-Button', () => {
+test('Rohrstrecken zeigen Gesamtlänge und nur normale Geschwindigkeiten samt Steigleitungsbutton', () => {
   const app=compactSource('src/app.js');
   const result=app.slice(app.indexOf('function showResult('),app.indexOf('const endpoints=document.createElement',app.indexOf('function showResult(')));
   assert.match(result,/unitNode\(format\(sl\?\.lengthM\?\?fl\?\.lengthM,1\),'m'\)/);
   assert.match(result,/<span>Länge<\/span>/);
   assert.match(result,/velocity\.innerHTML=`<span class=\"\$\{velocityState\}\">SL \$\{format\(sl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span><span>FL \$\{format\(fl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span>`/);
   assert.doesNotMatch(result,/riserVelocityMinMS|\+ ↑/);
-  assert.match(result,/riserButton\.textContent='SL prüfen'/);
   assert.match(read('src/style.css'),/\.riser-open\{[^}]*margin:6px 2px 0 0/);
 });
 
@@ -489,20 +490,18 @@ test('Steigleitungsdialog zeigt ausschließlich relevante Geschwindigkeiten und 
   assert.doesNotMatch(preview.innerHTML,/0\.42|Steigleitung.*m<\/strong>/);
   result.issues=[{type:'oil-return',edgeId:'e',severity:'check'}];render(result,'e');
   assert.match(preview.className,/check/);
-  assert.match(html,/id="riserCheck"/);
+  assert.doesNotMatch(html,/riserCheck/);
   assert.match(html,/id="riserLength"/);
   assert.match(html,/id="riserApply"[^>]*disabled/);
   assert.match(html,/id="riserCalcBadge"/);
-  assert.match(app,/\$\('riserCheck'\)\.addEventListener\('click',\(\)=>checkRiserDialog\(\)\)/);
-  assert.doesNotMatch(app,/\$\('riserSize'\)\.addEventListener\('change',\(\)=>checkRiserDialog\(\)\)/);
 });
 
 test('Steigleitung prüft mit Laufstatus und übernimmt erst nach gesondertem Klick', async () => {
   const app=compactSource('src/app.js'),source=app.slice(app.indexOf('async function checkRiserDialog('),app.indexOf('  function resultEdgeOrder(')).trim();
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},project={edges:[edge],lastResult:{rows:[]},resultStale:false,calibration:1};
-  let closed=0;const dialog={_runId:0,dataset:{edgeId:'e'},open:true,close(){closed++;this.open=false}},size={value:'18x1'},length={value:'3,5'},button={disabled:false},applyButton={disabled:true},preview={},badge={},pending=[],candidates=[];
+  let closed=0;const dialog={_runId:0,dataset:{edgeId:'e'},open:true,close(){closed++;this.open=false}},size={value:'18x1'},length={value:'3,5'},applyButton={disabled:true},preview={},badge={},pending=[],candidates=[];
   const result={valid:true,rows:[{edgeId:'e',type:'suction'}]},jobs=new Map();let saved=0,shown=0,now=100,tick;
-  const ctx={project,$:id=>({riserDialog:dialog,riserSize:size,riserLength:length,riserCheck:button,riserApply:applyButton,riserPreview:preview,riserCalcBadge:badge})[id],Editor:{parseDecimal:v=>Number(v.replace(',','.'))},
+  const ctx={project,$:id=>({riserDialog:dialog,riserSize:size,riserLength:length,riserApply:applyButton,riserPreview:preview,riserCalcBadge:badge})[id],Editor:{parseDecimal:v=>Number(v.replace(',','.'))},
     projectForCalculation:()=>({edges:[{id:'e'}]}),settingsFromUI:()=>({}),RohrStoffdaten:{load:()=>{throw Error('Worker erwartet')}},
     RohrRunnerEngine:{},RohrKatalog:{},remember:()=>saved++,showResult:()=>shown++,updateLengthDisplays:()=>{},renderRiserPreview:()=>{},
     ensureWorker:async()=>({postMessage:payload=>candidates.push(payload)}),pending:jobs,

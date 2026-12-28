@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
+import '../src/editor-core.js';
 
 const pdfSource=readFileSync(new URL('../src/plan-pdf.js',import.meta.url),'utf8');
-const exportPlan = (context, background) => context.window.RohrRunnerPlanPdf.create({project:context.project,renderViewport:context.renderViewport,pdfPage:context.pdfPage,hasPlan:background,currentResult:context.project.lastResult,version:''},{sourceBytes:context.projectPdfBytes,edgePoints:context.edgePoints,layoutLabels:(scale,bounds)=>context.layoutNetworkLabels(bounds),format:context.format,calculationRows:context.calculationRows});
+const exportPlan = (context, background) => context.window.RohrRunnerPlanPdf.create({project:context.project,renderViewport:context.renderViewport,pdfPage:context.pdfPage,hasPlan:background,currentResult:context.project.lastResult,version:''},{sourceBytes:context.projectPdfBytes,edgePoints:context.edgePoints,riserMarkers:()=>[],layoutLabels:(scale,bounds)=>context.layoutNetworkLabels(bounds),format:context.format,calculationRows:context.calculationRows});
 
 // Aufbereitete Rohrstreckenzeilen wie aus csv-export.js.
 const pipeRows=lines=>[['Rohrstrecken (von der Kühlstelle zum Start)'],['Nr.','Von','Nach','Länge [m]','davon Zusatzlänge [m]','davon Steigleitung [m]','Saugleitung','Druckverlust SL [K]','Steigleitung Rohr','Steigleitung min. Geschwindigkeit [m/s]','Status'],...lines];
@@ -65,7 +66,7 @@ test('Gesamtbericht enthält Vorgaben, Ergebnisse und Material; Steigleitung ist
     const context = createContext({window: {PDFLib}});
     runInContext(pdfSource, context);
     await context.window.RohrRunnerPlanPdf.create({project, currentResult: current ? project.lastResult : null}, {
-      edgePoints: item => item.points, format: (number, digits) => Number(number).toFixed(digits),
+      edgePoints: item => item.points, riserMarkers: () => globalThis.RohrRunnerEditor.riserMarkers(project, item => item.points), format: (number, digits) => Number(number).toFixed(digits),
       layoutLabels: () => ({annotations: [], nodeLabels: new Map(), dimensionEntries: []}),
       calculationRows: () => {calls++; return [['Auslegungsvorgaben'], ['Parameter', 'Wert', 'Einheit'], ['Verdampfung', '-10', '°C'], [], ...pipeRows([['1', 'Kühlstelle', 'Start', '9,00', '2,00', '4,00', '16×1 mm', '0,12', '15×1 mm', '7,30', 'OK']]), [], ['Hinweise'], ['Bewertung', 'Meldung'], ['Kritisch', 'Testmeldung']]},
       materialRows: () => {calls++; return [['Materialliste'], ['Pos.', 'Gruppe', 'Größe', 'Menge', 'Einheit'], ['1', 'Rohrleitung', '16×1 mm', '4,0', 'm'], ['2', 'Rohrleitung', '15×1 mm', '5,0', 'm'], [], ['Summen je Gruppe'], ['Gruppe', 'Menge', 'Einheit'], ['Rohrleitung', '9,0', 'm']]}

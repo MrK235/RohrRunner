@@ -830,8 +830,48 @@
     return {nodes: remainingNodes, edges};
   }
 
+  // Eine Steigleitung ist einer Strecke zugeordnet, nicht einem bestimmten Planpunkt.
+  // Die Markierung sitzt daher auf dieser Strecke, möglichst frei von Knoten, anderen Leitungen
+  // und Markierungen, und behauptet keine exakte Einbauposition.
+  function riserMarkers({nodes, edges}, edgePoints) {
+    const markers = [],
+      risers = edges.filter(edge => edge.pipeRiser);
+    if (!risers.length) return markers;
+    const segments = edges.flatMap(edge => {
+      const points = edgePoints(edge);
+      return points.slice(1).map((b, index) => ({edgeId: edge.id, a: points[index], b}));
+    });
+    for (const edge of risers) {
+      let best = null;
+      for (const {edgeId, a, b} of segments) {
+        if (edgeId !== edge.id) continue;
+        const length = Math.hypot(b.x - a.x, b.y - a.y);
+        for (const fraction of [0.5, 0.25, 0.75]) {
+          const p = {x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction};
+          let clearance = length * Math.min(fraction, 1 - fraction);
+          for (const other of [...nodes, ...markers])
+            clearance = Math.min(clearance, Math.hypot(p.x - other.x, p.y - other.y));
+          for (const other of segments) {
+            if (other.edgeId === edge.id) continue;
+            const dx = other.b.x - other.a.x,
+              dy = other.b.y - other.a.y,
+              along = Math.max(
+                0,
+                Math.min(1, ((p.x - other.a.x) * dx + (p.y - other.a.y) * dy) / (dx * dx + dy * dy || 1))
+              );
+            clearance = Math.min(clearance, Math.hypot(p.x - other.a.x - along * dx, p.y - other.a.y - along * dy));
+          }
+          if (!best || clearance > best.clearance) best = {p, clearance};
+        }
+      }
+      if (best) markers.push({edgeId: edge.id, ...best.p});
+    }
+    return markers;
+  }
+
   return Object.freeze({
     EPSILON,
+    riserMarkers,
     anchorRoute,
     geometryIssues,
     repairAnchors,

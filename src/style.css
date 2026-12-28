@@ -67,6 +67,16 @@ body{min-width:0}
 
 #network .length-annotation text,#network .dimension-annotation text{fill:#173238;font-family:var(--sans);font-weight:600;paint-order:stroke;stroke:#fff;stroke-linejoin:round;pointer-events:none}
 #network .network-node .node-name-label{fill:#173238;font-family:var(--sans);font-weight:600;paint-order:stroke;stroke:#fff;stroke-linejoin:round}
+#network .riser-marker{pointer-events:none;color:#b05a00}
+#network .riser-marker.success{color:#0b7a55}
+#network .riser-marker.clickable{pointer-events:all;cursor:pointer}
+#network .riser-hit{fill:transparent;stroke:none}
+#network .riser-circle{fill:#fff;stroke:currentColor}
+#network .riser-marker text{fill:currentColor;font-family:var(--sans);font-weight:700;pointer-events:none}
+#network .riser-marker.clickable:hover .riser-circle{fill:#fdebd3}
+#network .riser-marker.success.clickable:hover .riser-circle{fill:#d5f3e6}
+#network .riser-marker:focus-visible{outline:none}
+#network .riser-marker:focus-visible .riser-hit{stroke:var(--mint);stroke-width:2px;vector-effect:non-scaling-stroke}
 #network .node-hit{fill:transparent;stroke:none;pointer-events:all}
 .stage:focus-visible{outline:2px solid var(--mint);outline-offset:-3px}
 #network .network-node:focus-visible .node-halo{stroke:var(--mint);stroke-width:3px!important}
@@ -213,7 +223,7 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .theme-toggle .theme-icon{display:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .theme-toggle[data-mode="auto"] .theme-icon-auto,.theme-toggle[data-mode="light"] .theme-icon-light,.theme-toggle[data-mode="dark"] .theme-icon-dark{display:block}
 .theme-toggle .theme-half{fill:currentColor;stroke:none}
-.riser-dialog{width:min(530px,calc(100vw - 32px));padding:24px}
+.riser-dialog{width:min(600px,calc(100vw - 32px));padding:24px}
 .riser-dialog h2{margin:11px 0 4px}
 .riser-dialog #riserCurrent{margin:0 0 12px;color:var(--label);font:var(--fs-xs) var(--mono)}
 .riser-calc-badge{min-height:35px;margin:0 auto 0 0;border:1px solid var(--line-strong);justify-content:center;gap:6px;white-space:nowrap}

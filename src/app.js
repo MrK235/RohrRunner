@@ -953,6 +953,53 @@
     group.append(label);
     parent.append(group);
   }
+  const RISER_RADIUS_PX = 8;
+  // Der Kälteträgerkreis kennt keine Steigleitungen, siehe shownRiserLength.
+  function riserMarkers() {
+    return currentSettings.mode === 'secondary' ? [] : Editor.riserMarkers(project, edgePoints);
+  }
+  function appendRiserMarker(marker) {
+    const edge = project.edges.find(item => item.id === marker.edgeId),
+      ok = riserSuccess(edge, project.lastResult),
+      name = id => project.nodes.find(node => node.id === id)?.name || id,
+      group = document.createElementNS(svgNS, 'g'),
+      title = document.createElementNS(svgNS, 'title'),
+      hit = document.createElementNS(svgNS, 'circle'),
+      circle = document.createElementNS(svgNS, 'circle'),
+      text = document.createElementNS(svgNS, 'text');
+    group.classList.add('riser-marker');
+    group.classList.toggle('success', ok);
+    group.dataset.riser = edge.id;
+    group.setAttribute('transform', `translate(${marker.x} ${marker.y})`);
+    title.textContent = riserLabel(ok);
+    hit.classList.add('riser-hit');
+    circle.classList.add('riser-circle');
+    text.textContent = 'S';
+    text.setAttribute('text-anchor', 'middle');
+    text.setAttribute('dominant-baseline', 'central');
+    group.append(title, hit, circle, text);
+    // Zeichenwerkzeuge treffen unter der Markierung weiterhin die Leitung.
+    if (tool === 'select') {
+      group.classList.add('clickable');
+      group.setAttribute('tabindex', '0');
+      group.setAttribute('role', 'button');
+      group.setAttribute('aria-label', `${riserLabel(ok)}: ${name(edge.from)} zu ${name(edge.to)}`);
+      const open = e => {
+        e.stopPropagation();
+        selection = {kind: 'edge', id: edge.id};
+        updateSelection();
+        drawNetwork();
+        openRiserDialog(edge);
+      };
+      group.addEventListener('click', open);
+      group.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        open(e);
+      });
+    }
+    net.append(group);
+  }
   function layoutNetworkLabels(bounds = null) {
     const scale = Math.max(0.001, baseScale * zoom),
       fontPx = Math.max(9.5, Math.min(14, 10.5 * Math.sqrt(zoom))),
@@ -973,6 +1020,12 @@
       const x = node.x * scale,
         y = node.y * scale,
         radius = markerRadiusPx(node.type) + 1;
+      occupied.push({left: x - radius, right: x + radius, top: y - radius, bottom: y + radius});
+    }
+    for (const marker of riserMarkers()) {
+      const x = marker.x * scale,
+        y = marker.y * scale,
+        radius = RISER_RADIUS_PX + 1;
       occupied.push({left: x - radius, right: x + radius, top: y - radius, bottom: y + radius});
     }
     const rowsByEdge = new Map();
@@ -1357,6 +1410,7 @@
         `${item.edgeId}:${item.key}`,
         item.leader
       );
+    for (const marker of riserMarkers()) appendRiserMarker(marker);
     for (const node of project.nodes) {
       const g = document.createElementNS(svgNS, 'g');
       g.setAttribute('transform', `translate(${node.x} ${node.y})`);
@@ -1450,6 +1504,13 @@
       core?.setAttribute('r', (Number(core.dataset.radius) * markerScale) / scale);
       hit?.setAttribute('r', 12 / scale);
       if (halo) halo.style.strokeWidth = (group.classList.contains('selected') ? 2 : 1.3) / scale;
+    }
+    for (const group of net.querySelectorAll('.riser-marker')) {
+      const circle = group.querySelector('.riser-circle');
+      circle.setAttribute('r', RISER_RADIUS_PX / scale);
+      circle.style.strokeWidth = `${1.6 / scale}px`;
+      group.querySelector('.riser-hit').setAttribute('r', 12 / scale);
+      group.querySelector('text').style.fontSize = `${10.5 / scale}px`;
     }
     for (const label of net.querySelectorAll('.length-annotation text,.dimension-annotation text,.node-name-label')) {
       label.style.fontSize = `${fontSize}px`;
@@ -2594,25 +2655,30 @@
       riserLengthFor(edge) > 0 && Boolean(result?.rows?.some(row => row.type === 'suction' && row.edgeId === edge.id))
     );
   }
+  // Jede Berechnung bewertet die Steigleitungen mit; grün heißt: aktuelles Ergebnis ohne Unterschreitung.
   function riserSuccess(edge, result) {
     const row = result?.rows?.find(item => item.edgeId === edge.id && item.type === 'suction');
     return Boolean(
-      edge.riserSizeId &&
+      row &&
       !project.resultStale &&
       riserLengthFor(edge) > 0 &&
-      row?.riserSizeId === edge.riserSizeId &&
+      (!edge.riserSizeId || row.riserSizeId === edge.riserSizeId) &&
       Math.abs(row.riserLengthM - riserLengthFor(edge)) < 1e-9 &&
       !result.issues.some(issue => issue.type === 'oil-return' && issue.edgeId === edge.id)
     );
+  }
+  const riserLabel = ok => (ok ? 'Steigleitung OK' : 'Steigleitung prüfen');
+  function setRiserButton(button, edge, result) {
+    const ok = Boolean(edge && riserSuccess(edge, result));
+    button.hidden = !(edge && showRiserButton(edge, result));
+    button.classList.toggle('success', ok);
+    button.textContent = riserLabel(ok);
   }
   function syncRiserButtons() {
     for (const section of document.querySelectorAll('.result-section[data-edge]')) {
       const edge = project.edges.find(item => item.id === section.dataset.edge),
         button = section.querySelector('.riser-open');
-      if (button) {
-        button.hidden = !(edge && showRiserButton(edge, project.lastResult));
-        button.classList.toggle('success', Boolean(edge && riserSuccess(edge, project.lastResult)));
-      }
+      if (button) setRiserButton(button, edge, project.lastResult);
     }
   }
   function syncResultSelection() {
@@ -3137,7 +3203,7 @@
     invalidate();
     calculate(locked);
   }
-  function renderRiserPreview(result, edgeId, stale = false) {
+  function renderRiserPreview(result, edgeId) {
     const preview = $('riserPreview'),
       row = result.rows.find(item => item.edgeId === edgeId && item.type === 'suction');
     if (!row) {
@@ -3150,50 +3216,51 @@
     const oilIssues = result.issues.filter(issue => issue.edgeId === edgeId && issue.type === 'oil-return');
     const critical = oilIssues.some(issue => issue.severity === 'critical'),
       low = oilIssues.length > 0;
-    preview.className = `riser-preview ${stale ? 'check' : critical ? 'limit' : low ? 'check' : 'ok'}`;
-    const status = stale
-      ? 'Ergebnis veraltet – bitte prüfen'
-      : critical
-        ? 'Ölrückführung: Geschwindigkeit kritisch'
-        : low
-          ? 'Ölrückführung: Mindestgeschwindigkeit unterschritten'
-          : 'Ölrückführung: Mindestgeschwindigkeit eingehalten';
-    preview.innerHTML = `<div class="riser-status">${stale ? '◇' : critical ? '!' : low ? '!' : '✓'} ${status}</div><div class="riser-metrics"><div><span>Erforderlich mindestens</span><strong>${format(Number(result.settings.minVelocityMS), 1)} <small>m/s</small></strong></div><div><span>Aktuell mindestens</span><strong>${format(row.riserVelocityMinMS, 1)} <small>m/s</small></strong></div></div>`;
+    preview.className = `riser-preview ${critical ? 'limit' : low ? 'check' : 'ok'}`;
+    const status = critical
+      ? 'Ölrückführung: Geschwindigkeit kritisch'
+      : low
+        ? 'Ölrückführung: Mindestgeschwindigkeit unterschritten'
+        : 'Ölrückführung: Mindestgeschwindigkeit eingehalten';
+    preview.innerHTML = `<div class="riser-status">${low ? '!' : '✓'} ${status}</div><div class="riser-metrics"><div><span>Erforderlich mindestens</span><strong>${format(Number(result.settings.minVelocityMS), 1)} <small>m/s</small></strong></div><div><span>Aktuell mindestens</span><strong>${format(row.riserVelocityMinMS, 1)} <small>m/s</small></strong></div></div>`;
   }
-  function openRiserDialog(edge, from, to, row) {
+  function openRiserDialog(edge) {
+    if (calculationStatusTimer !== null) return toast('Berechnung läuft noch.');
+    const result = project.lastResult,
+      row =
+        result?.mode === 'secondary'
+          ? null
+          : result?.rows?.find(item => item.edgeId === edge.id && item.type === 'suction');
+    if (!row) return toast('Bitte zuerst das Netz berechnen.');
     const dialog = $('riserDialog'),
       size = $('riserSize'),
-      options = sizeOptions();
+      relation = resultEdgeOrder().edgeNodes.get(edge.id),
+      nodeName = id => project.nodes.find(node => node.id === id)?.name || id;
     const diameter = id =>
       RohrKatalog.series.flatMap(series => series.sizes).find(item => `${item.odMm}x${item.wallMm}` === id);
     const base = diameter(row.sizeId),
-      available = options.filter(
+      available = sizeOptions().filter(
         item => base && RohrRunnerEngine.diameter(diameter(item.id)) <= RohrRunnerEngine.diameter(base) + 1e-9
       );
-    dialog._runId = (dialog._runId || 0) + 1;
     dialog.dataset.edgeId = edge.id;
-    $('riserTitle').textContent = `${from?.name || edge.from} ↔ ${to?.name || edge.to}`;
+    $('riserTitle').textContent =
+      `${nodeName(relation?.child || edge.to)} ↔ ${nodeName(relation?.parent || edge.from)}`;
     size.replaceChildren();
     for (const option of available) size.append(new Option(option.label, option.id));
-    size.value = available.some(item => item.id === edge.riserSizeId)
-      ? edge.riserSizeId
-      : row.riserSizeId || row.sizeId;
+    size.value =
+      [edge.riserSizeId, row.riserSizeId, row.sizeId].find(id => available.some(item => item.id === id)) || '';
     $('riserLength').value = String(riserLengthFor(edge));
-    $('riserCheck').disabled = false;
-    $('riserApply').disabled = true;
-    dialog._checked = null;
-    $('riserCalcBadge').className = 'badge riser-calc-badge draft hidden';
-    renderRiserPreview(project.lastResult, edge.id, project.resultStale);
+    renderRiserPreview(result, edge.id);
     dialog.showModal();
+    checkRiserDialog();
   }
   async function checkRiserDialog() {
     const dialog = $('riserDialog'),
-      token = dialog._runId + 1,
+      token = (dialog._runId || 0) + 1,
       edge = project.edges.find(item => item.id === dialog.dataset.edgeId),
       length = Editor.parseDecimal($('riserLength').value),
       sizeId = $('riserSize').value,
       preview = $('riserPreview'),
-      button = $('riserCheck'),
       badge = $('riserCalcBadge');
     dialog._runId = token;
     dialog._checked = null;
@@ -3201,6 +3268,7 @@
     if (!edge || !Number.isFinite(length) || length <= 0 || !sizeId) {
       preview.className = 'riser-preview limit';
       preview.textContent = 'Bitte eine Steigleitungslänge größer 0 m und eine Rohrgröße eingeben.';
+      badge.className = 'badge riser-calc-badge draft hidden';
       return null;
     }
     const candidate = projectForCalculation(
@@ -3215,7 +3283,6 @@
     candidateEdge.riserSizeId = sizeId;
     preview.className = 'riser-preview pending';
     preview.textContent = 'Steigleitung wird geprüft …';
-    button.disabled = true;
     const started = performance.now(),
       updateStatus = () => {
         badge.className = 'badge riser-calc-badge running';
@@ -3274,7 +3341,6 @@
       if (token === dialog._runId) {
         clearInterval(dialog._statusTimer);
         dialog._statusTimer = null;
-        button.disabled = false;
       }
     }
   }
@@ -3820,11 +3886,9 @@
       const riserButton = document.createElement('button');
       riserButton.type = 'button';
       riserButton.className = 'riser-open';
-      riserButton.textContent = 'SL prüfen';
-      riserButton.title = 'Vorgegebene Steigleitung prüfen';
-      riserButton.hidden = !showRiserButton(edge, result);
-      riserButton.classList.toggle('success', riserSuccess(edge, result));
-      riserButton.onclick = () => openRiserDialog(edge, from, to, sl);
+      riserButton.title = 'Steigleitung ansehen und ändern';
+      setRiserButton(riserButton, edge, result);
+      riserButton.onclick = () => openRiserDialog(edge);
       titleRow.append(riserButton);
       group.append(titleRow, body);
       table.append(group);
@@ -4590,29 +4654,28 @@
     }
     dialog._jobId = null;
   }
-  for (const id of ['riserSize', 'riserLength'])
-    $(id).addEventListener(id === 'riserSize' ? 'change' : 'input', () => {
-      const dialog = $('riserDialog');
-      dialog._runId = (dialog._runId || 0) + 1;
-      cancelRiserJob();
-      clearInterval(dialog._statusTimer);
-      dialog._checked = null;
-      $('riserCheck').disabled = false;
-      $('riserApply').disabled = true;
-      $('riserCalcBadge').className = 'badge riser-calc-badge draft hidden';
-      const preview = $('riserPreview');
-      preview.className = 'riser-preview pending';
-      preview.textContent = 'Eingaben geändert – bitte erneut prüfen.';
-    });
-  $('riserCheck').addEventListener('click', () => checkRiserDialog());
-  $('riserApply').addEventListener('click', applyRiserDialog);
-  $('riserDialog').addEventListener('close', () => {
+  function resetRiserCheck() {
     const dialog = $('riserDialog');
     dialog._runId = (dialog._runId || 0) + 1;
     cancelRiserJob();
     clearInterval(dialog._statusTimer);
+    clearTimeout(dialog._checkTimer);
     dialog._checked = null;
+    $('riserApply').disabled = true;
+  }
+  $('riserSize').addEventListener('change', () => {
+    resetRiserCheck();
+    checkRiserDialog();
   });
+  // Beim Tippen erst nach kurzer Pause rechnen.
+  $('riserLength').addEventListener('input', () => {
+    resetRiserCheck();
+    $('riserPreview').className = 'riser-preview pending';
+    $('riserPreview').textContent = 'Steigleitung wird geprüft …';
+    $('riserDialog')._checkTimer = setTimeout(checkRiserDialog, 350);
+  });
+  $('riserApply').addEventListener('click', applyRiserDialog);
+  $('riserDialog').addEventListener('close', resetRiserCheck);
 
   for (const button of document.querySelectorAll('[data-tool]')) button.onclick = () => setTool(button.dataset.tool);
   document.querySelectorAll('[data-setting]').forEach(el =>
@@ -5156,6 +5219,7 @@
       {
         sourceBytes: projectPdfBytes,
         edgePoints,
+        riserMarkers,
         layoutLabels: layoutLabelsAt,
         format,
         calculationRows: () => calculationCsv(true),
