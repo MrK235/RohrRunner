@@ -212,11 +212,6 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover,html[data-theme="dar
 html[data-theme="dark"] #panelCalculation .field-unit:focus-within,html[data-theme="dark"] #panelCalculation .form-grid select:focus{border-color:#54cfa9}
 html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]::-webkit-inner-spin-button,html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]::-webkit-outer-spin-button{background-color:#2b3942}
 .result-title-row .result-section-title{flex:1;width:auto}
-.riser-open{flex:none;margin:4px 0 0;border:1px solid #6b694d;border-radius:4px;background:#363224;color:var(--amber);padding:3px 6px;font-size:var(--fs-2xs);white-space:nowrap}
-.riser-open[hidden]{display:none}
-.riser-open:hover{border-color:var(--amber);background:#4a3b28}
-.riser-open.success{border-color:#378b6c;background:#1b3b31;color:#87eac2}
-.riser-open.success:hover{border-color:#68d8aa;background:#255042}
 .theme-toggle{width:34px;min-width:34px;padding:0;margin-left:8px;margin-right:-8px;display:grid;place-items:center}
 @media(max-width:1050px){.theme-toggle{margin-left:3px;margin-right:-3px}}
 .theme-toggle .theme-icon{display:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -366,7 +361,7 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 @media(max-width:1180px){.topbar{gap:16px}.top-actions{gap:6px}.top-actions .icon-button{padding:0 9px}}
 .project-label-row{gap:6px}.field-unit em{color:#7f9399}.result-table-header small,.endpoint-table-header small{color:#869aa0}.scope-note{color:#86999f}.material-section-heading .material-unit{color:#8a9da3}.canvas-hint{color:#83959b}
 .form-grid{align-items:end}
-#results[data-has-result="1"][data-stale="1"] .endpoint-result,#results[data-has-result="1"][data-stale="1"] .result-section,#results[data-has-result="1"][data-stale="1"] .secondary-summary{opacity:.5}.issue.result-stale{font-weight:600}
+#results[data-has-result="1"][data-stale="1"] .endpoint-result,#results[data-has-result="1"][data-stale="1"] .result-section,#results[data-has-result="1"][data-stale="1"] .riser-result,#results[data-has-result="1"][data-stale="1"] .secondary-summary{opacity:.5}.issue.result-stale{font-weight:600}
 .visually-hidden{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
 .inline-field-error{display:block;margin-top:3px;min-height:0;white-space:normal}
@@ -460,9 +455,26 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .result-section-title b{display:block;font-size:var(--fs-xs);line-height:1.35;overflow-wrap:anywhere}
 .result-title-row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-bottom:2px}
 .result-length{box-sizing:border-box;flex:none;padding-right:6px;text-align:right}
-/* Name und Länge teilen sich den Rest gleich, damit der Steigleitungsknopf mittig steht. */
-.result-title-row:has(.riser-open:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
-.pipe-results{margin-top:14px}
+.pipe-results,.riser-results{margin-top:14px}
+/* Arbeitsliste der Steigleitungen */
+.riser-count{margin:0 9px 0 auto;color:var(--label);font:var(--fs-xs) var(--sans)}
+.riser-count.open{color:var(--amber);font-weight:650}
+.riser-result{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 10px;width:100%;margin-bottom:5px;padding:6px 7px;border:1px solid var(--card-line);border-radius:6px;background:var(--card);color:var(--label-2);font:var(--fs-xs) var(--sans);line-height:1.35;text-align:left;cursor:pointer}
+.riser-result:hover{background:#253640}
+.riser-result:is(.check,.limit){border-color:var(--warn-line);background:var(--warn-bg)}
+.riser-result:is(.check,.limit):hover{background:#393024}
+.riser-result.selected{border-color:var(--select);box-shadow:0 0 0 1px color-mix(in srgb,var(--select) 40%,transparent),inset 3px 0 var(--select)}
+/* Auch nach einem Mausklick sichtbar: Der Fokus zeigt, wo es in der Liste weitergeht. */
+.riser-result:focus{outline:2px solid var(--mint);outline-offset:1px}
+.riser-name{color:var(--text-2);font-weight:650;overflow-wrap:anywhere}
+.riser-state{justify-self:end;padding:2px 7px;border:1px solid var(--warn-line);border-radius:4px;color:var(--amber);font-size:var(--fs-2xs);white-space:nowrap}
+.riser-state.success{border-color:#378b6c;color:var(--mint)}
+.riser-pipes,.riser-meters,.riser-speed{font-family:var(--mono)}
+.riser-meters{text-align:right;white-space:nowrap}
+.riser-speeds{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:1px 14px}
+.riser-speed{color:var(--text);white-space:nowrap}
+.riser-reason{grid-column:1/-1;color:var(--warn-text);font-weight:600}
+.riser-reason.notice{color:var(--label);font-weight:400}
 .result-group>summary{margin-bottom:6px}
 .result-metric{white-space:nowrap;font:var(--fs-xs) var(--mono);color:#c5d2d4}
 .result-metric.limit{color:var(--red);font-weight:700}
@@ -481,10 +493,6 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
   .endpoint-table-header:not(.secondary-endpoint-table *)>:first-child,.endpoint-result:not(.secondary-endpoint-result)>b{grid-column:1/-1}
 }
 @container results (max-width:330px){
-  /* Neben dem mittigen Knopf bliebe zu wenig Platz für den Namen: Er bekommt eine eigene Zeile. */
-  .result-title-row:has(.riser-open:not([hidden])){row-gap:0}
-  .result-title-row:has(.riser-open:not([hidden])) .result-section-title{grid-column:1/-1}
-  .riser-open{grid-column:2;margin-top:0}
   .secondary-endpoint-table .endpoint-table-header,.secondary-endpoint-result{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:3px}
   .secondary-endpoint-table .endpoint-table-header>:first-child,.secondary-endpoint-result>b{grid-column:1/-1}
   .endpoint-result>span,.endpoint-result .unit,.result-line-values .result-metric,.result-line-values .unit{font-size:.625rem}

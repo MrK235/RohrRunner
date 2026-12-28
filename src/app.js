@@ -335,7 +335,7 @@
     syncCsvButtons();
     if ($('results').dataset.hasResult === '1') markResultsStale();
     syncSizingResetButton();
-    syncRiserButtons();
+    syncRiserList();
     drawNetwork();
     scheduleSave();
   }
@@ -2527,7 +2527,7 @@
         riserLength.closest('label').classList.toggle('disabled', !enabled.checked);
         riserLength.value = String(Number(edge.pipeRiserLengthM) || 0);
         updateLengthDisplays();
-        syncRiserButtons();
+        syncRiserList();
         invalidate();
       };
       riserLength.onchange = () => {
@@ -2541,7 +2541,7 @@
         edge.pipeRiserLengthM = value;
         riserLength.value = String(value);
         updateLengthDisplays();
-        syncRiserButtons();
+        syncRiserList();
         invalidate();
       };
       for (const key of ['suctionDeltaZ', 'liquidDeltaZ'])
@@ -2676,7 +2676,7 @@
   function riserLengthFor(edge) {
     return edge.pipeRiser ? Math.max(0, Number(edge.pipeRiserLengthM) || 0) : 0;
   }
-  function showRiserButton(edge, result) {
+  function riserInResult(edge, result) {
     return (
       riserLengthFor(edge) > 0 && Boolean(result?.rows?.some(row => row.type === 'suction' && row.edgeId === edge.id))
     );
@@ -2700,22 +2700,140 @@
   const riserLabel = ok => (ok ? 'Steigleitung OK' : 'Steigleitung prüfen');
   const riserText = (edge, ok) => `${edge?.pipeRiserDouble ? 'S+ ' : ''}${riserLabel(ok)}`;
   const riserKind = edge => (edge.pipeRiser && edge.pipeRiserDouble ? 'doppelt' : 'ja');
-  function setRiserButton(button, edge, result) {
-    const ok = Boolean(edge && riserSuccess(edge, result));
-    button.hidden = !(edge && showRiserButton(edge, result));
-    button.classList.toggle('success', ok);
-    button.textContent = riserText(edge, ok);
+  // Zugeklappte Ergebnisgruppen bleiben zu, auch wenn die nächste Berechnung die Listen neu aufbaut.
+  const closedResultGroups = new Set();
+  function resultGroup(className, title) {
+    const group = document.createElement('details'),
+      heading = document.createElement('summary');
+    group.className = `result-group ${className}`;
+    group.open = !closedResultGroups.has(className);
+    group.addEventListener('toggle', () => {
+      if (group.open) closedResultGroups.delete(className);
+      else closedResultGroups.add(className);
+    });
+    heading.textContent = title;
+    group.append(heading);
+    return group;
   }
-  function syncRiserButtons() {
-    for (const section of document.querySelectorAll('.result-section[data-edge]')) {
-      const edge = project.edges.find(item => item.id === section.dataset.edge),
-        button = section.querySelector('.riser-open');
-      if (button) setRiserButton(button, edge, project.lastResult);
-    }
+  // Arbeitsliste der Steigleitungen: je Eintrag Rohre, Geschwindigkeiten, Status und bei Mängeln der Grund.
+  function riserEntry(edge, {edgeNodes}, result) {
+    const row = result.rows.find(item => item.edgeId === edge.id && item.type === 'suction'),
+      relation = edgeNodes.get(edge.id),
+      nodeName = id => project.nodes.find(node => node.id === id)?.name || '—',
+      stale = project.resultStale || !(row.riserLengthM > 0),
+      ok = riserSuccess(edge, result),
+      issues = result.issues.filter(issue => RISER_ISSUES.includes(issue.type) && issue.edgeId === edge.id),
+      entry = document.createElement('button'),
+      part = (className, text, parent = entry) => {
+        const element = document.createElement('span');
+        element.className = className;
+        element.textContent = text;
+        parent.append(element);
+        return element;
+      };
+    entry.type = 'button';
+    entry.dataset.riser = edge.id;
+    entry.className = `riser-result ${stale || ok ? '' : issues.some(issue => issue.severity === 'critical') ? 'limit' : 'check'}`;
+    entry.classList.toggle('selected', selection?.kind === 'edge' && selection.id === edge.id);
+    entry.title = 'Steigleitung ansehen und ändern';
+    part('riser-name', `${nodeName(relation?.child || edge.to)} ↔ ${nodeName(relation?.parent || edge.from)}`);
+    part(`riser-state ${ok ? 'success' : ''}`, stale ? 'neu berechnen' : ok ? 'OK' : 'prüfen');
+    entry.onclick = () => {
+      selection = {kind: 'edge', id: edge.id};
+      // Der Eintrag bleibt unter dem Mauszeiger stehen, statt zur Rohrstrecke zu springen.
+      revealSelection.last = edge.id;
+      updateSelection();
+      drawNetwork();
+      openRiserDialog(edge, true);
+    };
+    if (!(row.riserLengthM > 0)) return entry;
+    const size = sizeId => displaySizeLabel({...row, sizeId}).replace(/ mm$/, ''),
+      readings = riserReadings(row, result.settings),
+      flawed = ([, , rating]) => rating === 'low' || rating === 'high',
+      // Bei doppelter Ausführung zählt je Lastfall die auffällige, sonst die langsamere Leitung.
+      worst = list =>
+        list.find(flawed) || list.filter(([, value]) => typeof value === 'number').sort((x, y) => x[1] - y[1])[0],
+      values = row.riserDouble ? [worst([readings.small[0], readings.large[0]]), readings.small[1]] : readings.single;
+    part(
+      'riser-pipes',
+      row.riserDouble
+        ? `doppelt ${size(row.riserSizeId)} + ${size(row.riserLargeSizeId)} mm`
+        : `einfach ${size(row.riserSizeId)} mm`
+    );
+    part('riser-meters', `↑ ${row.riserDouble ? '2 × ' : ''}${format(row.riserLengthM, 1)} m`);
+    // Auffällige Werte stehen beim Grund darunter und nicht doppelt.
+    const shown = stale ? values : values.filter(item => !flawed(item)),
+      speeds = shown.length ? part('riser-speeds', '') : null;
+    for (const [label, value] of shown)
+      part(
+        'riser-speed',
+        typeof value === 'number' ? `${format(value, 1)} m/s` : value,
+        part('', `${label.split(' ')[0]} `, speeds)
+      );
+    if (stale) return entry;
+    for (const issue of issues) part('riser-reason', issue.detail || issue.message);
+    // Hinweise außerhalb der eingestellten Lastfälle zählen nicht zur Bewertung.
+    for (const notice of result.notices || [])
+      if (notice.type === 'part-load' && notice.edgeId === edge.id)
+        part('riser-reason notice', `Hinweis: ${notice.detail || notice.message}`);
+    return entry;
+  }
+  function riserGroup(result) {
+    if (!result?.rows || result.mode === 'secondary' || !project.edges.some(edge => riserInResult(edge, result)))
+      return null;
+    const order = resultEdgeOrder(),
+      entries = order.orderedEdges
+        .filter(edge => riserInResult(edge, result))
+        .map(edge => riserEntry(edge, order, result)),
+      open = entries.filter(entry => entry.matches('.check,.limit')).length,
+      group = resultGroup('riser-results', 'Steigleitungen'),
+      count = document.createElement('span');
+    count.className = `riser-count ${open ? 'open' : ''}`;
+    count.textContent = project.resultStale
+      ? 'neu berechnen'
+      : open
+        ? `${open} von ${entries.length} prüfen`
+        : entries.length > 1
+          ? 'alle OK'
+          : 'OK';
+    group.firstChild.append(count);
+    group.append(...entries);
+    return group;
+  }
+  // Baut die Liste nach jeder Änderung am Netz neu auf; sie steht unter den Kühlstellen.
+  function syncRiserList() {
+    const current = $('results').querySelector('.riser-results'),
+      next = $('results').dataset.hasResult === '1' ? riserGroup(project.lastResult) : null;
+    if (current && next) current.replaceWith(next);
+    else if (current) current.remove();
+    else if (next) $('results').querySelector('.endpoint-results')?.after(next);
+  }
+  function showRiserList() {
+    const group = $('results').querySelector('.riser-results');
+    if (!group) return;
+    group.open = true;
+    (group.querySelector('.riser-result:is(.check,.limit)') || group.querySelector('.riser-result')).focus();
+    group.scrollIntoView({block: 'nearest'});
+  }
+  // Nach dem Übernehmen oder Entfernen weiter zum nächsten offenen Eintrag, damit sich die Liste abarbeiten lässt.
+  // Wer inzwischen woanders arbeitet, behält seinen Fokus.
+  let riserFocus = null;
+  function focusNextRiser() {
+    const from = riserFocus;
+    riserFocus = null;
+    if (!from || (document.activeElement && document.activeElement !== document.body)) return;
+    const edges = resultEdgeOrder().orderedEdges,
+      start = edges.findIndex(edge => edge.id === from),
+      entries = [...$('results').querySelectorAll('.riser-result')],
+      entry = id => entries.find(item => item.dataset.riser === id),
+      following = [...edges.slice(start + 1), ...edges.slice(0, start + 1)].map(edge => entry(edge.id)).filter(Boolean);
+    (following.find(item => item.matches('.check,.limit')) || entry(from) || following[0])?.focus();
   }
   function syncResultSelection() {
     for (const section of document.querySelectorAll('.result-section[data-edge]'))
       section.classList.toggle('selected', selection?.kind === 'edge' && section.dataset.edge === selection.id);
+    for (const entry of document.querySelectorAll('.riser-result'))
+      entry.classList.toggle('selected', selection?.kind === 'edge' && entry.dataset.riser === selection.id);
     for (const row of document.querySelectorAll('.endpoint-result[data-node]'))
       row.classList.toggle('selected', selection?.kind === 'node' && row.dataset.node === selection.id);
     for (const row of document.querySelectorAll('.terminal-card[data-terminal-id]'))
@@ -3387,7 +3505,7 @@
       result.settings
     );
   }
-  function openRiserDialog(edge) {
+  function openRiserDialog(edge, fromList = false) {
     if (calculationStatusTimer !== null) return toast('Berechnung läuft noch.');
     const result = project.lastResult,
       row =
@@ -3426,6 +3544,7 @@
       select.value = value;
     }
     dialog._reset = false;
+    dialog._fromList = fromList;
     setRiserTab(Boolean(edge.pipeRiserDouble));
     // Geteilte Strecken haben krumme Längen; das Feld zeigt sie auf Millimeter.
     $('riserLength').value = riserLengthText(edge);
@@ -3452,6 +3571,7 @@
       locked = project.resultStale || !keepOtherSizes ? null : {rows: project.lastResult?.rows};
     if (!edge) return;
     dialog.close();
+    riserFocus = dialog._fromList ? edge.id : null;
     remember();
     const removed = history.at(-1);
     clearRiser(edge);
@@ -3610,9 +3730,10 @@
     }
     edge.pipeRiserLengthM = checked.length;
     project.settings = checked.settings;
+    dialog.close();
+    riserFocus = dialog._fromList ? edge.id : null;
     showResult(checked.result, 0);
     updateLengthDisplays();
-    dialog.close();
   }
   function resultEdgeOrder() {
     const start = project.nodes.find(node => node.type === 'start'),
@@ -3847,18 +3968,9 @@
       section.append(titleRow, body);
       table.append(section);
     }
-    const pipeGroup = document.createElement('details');
-    pipeGroup.className = 'result-group pipe-results';
-    pipeGroup.open = true;
-    const pipeHeading = document.createElement('summary');
-    pipeHeading.textContent = 'Rohrstrecken';
-    pipeGroup.append(pipeHeading, table);
-    const endpoints = document.createElement('details');
-    endpoints.className = 'endpoint-results result-group';
-    endpoints.open = true;
-    const heading = document.createElement('summary');
-    heading.textContent = 'Kühlstellen';
-    endpoints.append(heading);
+    const pipeGroup = resultGroup('pipe-results', 'Rohrstrecken'),
+      endpoints = resultGroup('endpoint-results', 'Kühlstellen');
+    pipeGroup.append(table);
     const endpointTable = document.createElement('div');
     endpointTable.className = 'secondary-endpoint-table';
     endpointTable.innerHTML =
@@ -3937,6 +4049,8 @@
     const box = $('resultNotices');
     box.replaceChildren();
     for (const notice of result.notices || []) {
+      // Die Teillast einer Steigleitung steht bei ihrem Eintrag.
+      if (notice.type === 'part-load') continue;
       const item = document.createElement('div');
       item.className = 'issue notice';
       item.textContent = notice.message;
@@ -3998,17 +4112,27 @@
     dirty = false;
     project.resultStale = false;
     $('issues').replaceChildren();
-    if (result.issues.length) {
-      $('issues').classList.remove('hidden');
-      for (const issue of result.issues) {
+    $('issues').classList.toggle('hidden', !result.issues.length);
+    const riserIssues = result.issues.filter(issue => RISER_ISSUES.includes(issue.type)),
+      pipeIssues = result.issues.filter(issue => !riserIssues.includes(issue)),
+      addIssue = (severity, message) => {
         const div = document.createElement('div');
-        div.className = 'issue ' + (issue.severity || '');
-        div.textContent = issue.message;
-        linkToPlan(div, issue);
+        div.className = `issue ${severity || ''}`;
+        div.textContent = message;
         $('issues').append(div);
-      }
-    } else {
-      $('issues').classList.add('hidden');
+        return div;
+      };
+    for (const issue of pipeIssues) linkToPlan(addIssue(issue.severity, issue.message), issue);
+    if (riserIssues.length) {
+      // Eine Zeile für alle Steigleitungen; die Gründe stehen in ihrer Liste.
+      const flawed = new Set(riserIssues.map(issue => issue.edgeId)).size,
+        total = project.edges.filter(edge => riserInResult(edge, result)).length,
+        severity = riserIssues.some(issue => issue.severity === 'critical') ? 'critical' : 'check';
+      makeActionable(
+        addIssue(severity, total > 1 ? `${flawed} von ${total} Steigleitungen prüfen` : 'Steigleitung prüfen'),
+        'Zur Liste der Steigleitungen',
+        showRiserList
+      );
     }
     renderNotices(result);
     $('calcBadge').className = `badge ${result.valid ? 'valid' : 'warning'}`;
@@ -4039,7 +4163,8 @@
       if (!rowsByEdge.has(row.edgeId)) rowsByEdge.set(row.edgeId, {});
       rowsByEdge.get(row.edgeId)[row.type] = row;
     }
-    const status = resultStatusByEdge(result),
+    // Steigleitungen haben ihre eigene Liste und färben die Rohrstrecke nicht.
+    const status = resultStatusByEdge({...result, issues: pipeIssues}),
       {edgeNodes, orderedEdges} = resultEdgeOrder(),
       table = document.createElement('div');
     table.className = 'result-table';
@@ -4120,28 +4245,13 @@
       });
       const titleRow = document.createElement('div');
       titleRow.className = 'result-title-row';
-      const riserButton = document.createElement('button');
-      riserButton.type = 'button';
-      riserButton.className = 'riser-open';
-      riserButton.title = 'Steigleitung ansehen und ändern';
-      setRiserButton(riserButton, edge, result);
-      riserButton.onclick = () => openRiserDialog(edge);
-      titleRow.append(title, riserButton, resultLength(sl?.lengthM ?? fl?.lengthM));
+      titleRow.append(title, resultLength(sl?.lengthM ?? fl?.lengthM));
       group.append(titleRow, body);
       table.append(group);
     }
-    const pipeGroup = document.createElement('details');
-    pipeGroup.className = 'result-group pipe-results';
-    pipeGroup.open = true;
-    const pipeHeading = document.createElement('summary');
-    pipeHeading.textContent = 'Rohrstrecken';
-    pipeGroup.append(pipeHeading, table);
-    const endpoints = document.createElement('details');
-    endpoints.className = 'endpoint-results result-group';
-    endpoints.open = true;
-    const heading = document.createElement('summary');
-    heading.textContent = 'Kühlstellen';
-    endpoints.append(heading);
+    const pipeGroup = resultGroup('pipe-results', 'Rohrstrecken'),
+      endpoints = resultGroup('endpoint-results', 'Kühlstellen');
+    pipeGroup.append(table);
     const endpointHeader = document.createElement('div');
     endpointHeader.className = 'endpoint-table-header';
     endpointHeader.innerHTML =
@@ -4163,9 +4273,11 @@
       endpoints.append(el);
     }
     box.append(endpoints, pipeGroup);
+    syncRiserList();
     drawNetwork();
     scheduleSave();
     setInspectorTab('panelResults');
+    focusNextRiser();
   }
   function calculateOnMainThread(job, callback) {
     (async () => {

@@ -43,7 +43,7 @@ npm run serve
 - Druckverluste, Geschwindigkeiten, Temperaturverluste und Warnungen
 - Steigleitungen der Saugleitung einfach oder doppelt: Die doppelte Ausführung teilt den Gasstrom auf eine kleine und eine große Leitung mit Ölsiphon auf und wird im Steigleitungsdialog über einen eigenen Reiter ausgelegt
 - Der Steigleitungsdialog zeichnet den Rohrverlauf mit T-Stücken, Absatznippeln, Unter- und Überbögen; Rohrgrößen und Länge werden in der Zeichnung gewählt, jede Leitung ist nach ihrem Ergebnis grün oder orange, geprüft auf Mindest- und Höchstgeschwindigkeit. Eine Steigleitung lässt sich dort zurücksetzen oder entfernen
-- Kühlstellen und Rohrstrecken in der Ergebnisansicht; Rohrstrecken von den Kühlstellen über T-Stücke bis zum Start sortiert
+- Kühlstellen, Steigleitungen und Rohrstrecken in der Ergebnisansicht. Die Liste der Steigleitungen nennt Status und Grund je Eintrag und führt nach jeder Übernahme zum nächsten offenen; Rohrstrecken von den Kühlstellen über T-Stücke bis zum Start sortiert
 - Lokale Projektverwaltung, Öffnen von `.rohrrunner`-Dateien und Projektpaketen, Berechnungs- und Material-CSV sowie Rohrnetz-PDF
 - Projektpaket als ZIP mit vollständiger `.rohrrunner`, verfügbaren CSV-Listen und Rohrnetz-PDF; bei geladenem Grundriss enthält dieses beide Pläne, ohne und mit Grundriss
 
