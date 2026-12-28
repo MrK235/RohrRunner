@@ -238,6 +238,30 @@ test('Rohrangaben an senkrechter Leitung haben Vorrang vor Kühlstellennamen', (
   }
   const limited=sandbox.layout({left:0,top:0,right:10,bottom:10});
   assert.equal(limited.dimensionEntries.length,crowdedEdges.length,'PDF-Übersicht enthält auch im Plan nicht platzierbare Größen');
+
+  const largeNodes=[],largeEdges=[],largeRows=[];
+  for(let i=0;i<80;i++){
+    const a={id:`large-a${i}`,type:'junction',name:`T-${i}`,x:100+i*7,y:400},b={id:`large-b${i}`,type:'endpoint',name:`Kühlstelle ${i}`,x:100+i*7,y:i%2?375:425};
+    largeNodes.push(a,b);
+    for(const [suffix,from,to] of [['branch',a,b],...(i?[["main",largeNodes[largeNodes.length-4],a]]:[])]){
+      const id=`${suffix}${i}`;largeEdges.push({id,from:from.id,to:to.id,points:[from,to]});largeRows.push({edgeId:id,type:'suction',sizeLabel:'15 × 1 mm',lengthM:2});
+    }
+  }
+  sandbox.project={nodes:largeNodes,edges:largeEdges,lastResult:{rows:largeRows}};sandbox.zoom=1;
+  const largePdf=sandbox.layout({left:0,top:0,right:1200,bottom:800});
+  assert.equal(largePdf.annotations.filter(item=>item.key==='dimension').length,largeEdges.length,'großes Netz passt in die verfügbare PDF-Fläche');
+});
+
+test('Zuordnungslinien liegen hinter allen Beschriftungen und Knoten',()=>{
+  const source=read('src/app.js').split('\n').find(line=>line.includes('function appendSvgLabel('));
+  const make=tag=>({tag,dataset:{},style:{},classes:new Set(),classList:{add(...names){for(const name of names)this.owner.classes.add(name)}},setAttribute(){},append(child){this.children.push(child)},children:[]});
+  const document={createElementNS:(_,tag)=>{const element=make(tag);element.classList.owner=element;return element}};
+  const node=make('node'),parent={children:[node],querySelector(){return this.children.find(item=>item===node||item.dataset.labelKey)||null},insertBefore(item,before){const index=this.children.indexOf(before);this.children.splice(index<0?this.children.length:index,0,item)},append(item){this.children.push(item)}};
+  const sandbox=createContext({document,svgNS:'svg',pdf:null,renderViewport:null});runInContext(source,sandbox);
+  sandbox.appendSvgLabel(parent,'15 mm',10,20,1,1,'dimension-annotation','a:dimension',{x:0,y:0});
+  sandbox.appendSvgLabel(parent,'18 mm',30,20,1,1,'dimension-annotation','b:dimension',{x:0,y:0});
+  assert.deepEqual(parent.children.map(item=>item.tag),['line','line','node','g','g']);
+  assert.deepEqual(parent.children.slice(0,2).map(item=>item.dataset.labelLeader),['a:dimension','b:dimension']);
 });
 
 test('Ergebnis-Nachrechnung hält alle anderen Rohrgrößen fest, ohne den Editor zu ändern', () => {
