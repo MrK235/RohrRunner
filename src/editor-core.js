@@ -53,6 +53,27 @@
     return dedupe(route);
   }
 
+  // Keep committed corners and only change the final automatic bend when it
+  // would otherwise lie on an existing pipe.
+  function finishPipeRoute(points, target, axis, network) {
+    const preferred = finishOrthogonal(points, target, axis);
+    const last = points.at(-1);
+    if (Math.abs(last.x-target.x)<=EPSILON || Math.abs(last.y-target.y)<=EPSILON) return preferred;
+    const chosen = axis || chooseAxis(last, target);
+    const alternative = finishOrthogonal(points, target, chosen === 'x' ? 'y' : 'x');
+    const paths = network.edges.map(edge => edge.points || [network.nodes.find(n=>n.id===edge.from), network.nodes.find(n=>n.id===edge.to)]);
+    const overlaps = route => route.slice(1).some((q,i) => paths.some(path => path && path.slice(1).some((t,j) => {
+      const p=route[i],r=path[j];
+      if(!p||!q||!r||!t)return false;
+      return [['x','y'],['y','x']].some(([along,fixed]) =>
+        Math.abs(p[fixed]-q[fixed])<=EPSILON && Math.abs(r[fixed]-t[fixed])<=EPSILON &&
+        Math.abs(p[fixed]-r[fixed])<=EPSILON &&
+        Math.min(Math.max(p[along],q[along]),Math.max(r[along],t[along]))-
+        Math.max(Math.min(p[along],q[along]),Math.min(r[along],t[along]))>EPSILON);
+    })));
+    return overlaps(preferred) && !overlaps(alternative) ? alternative : preferred;
+  }
+
   function dedupe(points) {
     return points.map(clonePoint).filter((point, index, all) => !index || !close(point, all[index - 1]));
   }
@@ -373,7 +394,7 @@
     orthogonalPath,
     chooseAxis,
     commitCorner,
-    finishOrthogonal,
+    finishOrthogonal, finishPipeRoute,
     dedupe,
     isOrthogonal,
     pointOnSegment,

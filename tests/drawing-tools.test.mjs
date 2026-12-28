@@ -177,6 +177,43 @@ test('Überlappende Leitungen werden atomar abgelehnt',()=>{
   const before=JSON.stringify(cxt.project);assert.equal(cxt.addConnection(c.id,d.id,[c,d]),false);assert.equal(JSON.stringify(cxt.project),before);assert.match(messages[0],/Überlappende/);
 });
 
+test('Nachträglicher Abgriff wählt bei Überlappung die freie Eckrichtung',()=>{
+  for(const reverse of [false,true])for(const vertical of [false,true]){
+    const transform=([x,y])=>vertical?[y,x]:[x,y];
+    const make=(id,xy,type)=>node(id,...transform(xy),type);
+    const a=make('a',[0,0],'start'),b=make('b',[100,0]),c=make('c',[70,50],'endpoint');
+    const {context:cxt}=drawingHarness({nodes:[a,b,c],edges:[line('main',...(reverse?[b,a]:[a,b]))]});
+    const start=reverse?c:b,target=reverse?b:c;
+    const route=topologyEditor.finishPipeRoute([start],target,vertical?'y':'x',cxt.project);
+    assert.equal(cxt.addConnection(start.id,target.id,route),true);
+    assertGeometry(cxt.project);
+    assert.equal(cxt.project.edges.length,2);
+    assert.ok(route.length===3);
+  }
+});
+
+test('Automatische Eckwahl erhält gesetzte Ecken und lehnt echte Duplikate weiter ab',()=>{
+  const a=node('a',0,0),b=node('b',100,0),c=node('c',70,50);
+  const network={nodes:[a,b,c],edges:[line('main',a,b)]};
+  const corners=[c,{x:40,y:50}];
+  const route=topologyEditor.finishPipeRoute(corners,b,'y',network);
+  assert.deepEqual(JSON.parse(JSON.stringify(route.slice(0,2))),corners.map(({x,y})=>({x,y})));
+  assert.deepEqual(JSON.parse(JSON.stringify(topologyEditor.finishPipeRoute([a],b,'x',network))),[{x:0,y:0},{x:100,y:0}]);
+});
+
+test('Kühlstelle wird nachträglich an eine bestehende Hauptleitung angeschlossen',()=>{
+  const a=node('a',0,0,'start'),b=node('b',100,0),c=node('c',70,50,'endpoint');
+  const {context:cxt}=drawingHarness({nodes:[a,b,c],edges:[line('main',a,b,{extraLengthM:8})]});
+  cxt.pipeStart=cxt.project.nodes[2];
+  const target={x:50,y:0};
+  const route=topologyEditor.finishPipeRoute([c],target,'y',cxt.project);
+  assert.equal(cxt.connectPipeToEdge(cxt.project.edges[0],target,route),true);
+  assertGeometry(cxt.project);
+  const tee=cxt.project.nodes.find(n=>n.x===50&&n.y===0);
+  assert.equal(cxt.project.edges.filter(e=>e.from===tee.id||e.to===tee.id).length,3);
+  assert.equal(cxt.project.edges.reduce((sum,e)=>sum+(e.extraLengthM||0),0),8);
+});
+
 test('Anschlussreparatur nutzt bekannte Knoten-IDs und lässt größere Abweichungen stehen',()=>{
   const a=node('a',0,0),b=node('b',51,0),c=node('c',100,50);
   const network={nodes:[a,b,c],edges:[{...line('small',a,b),points:[a,{x:50,y:0}]},{...line('large',b,c),points:[b,{x:51,y:40},{x:100,y:40}]}]};

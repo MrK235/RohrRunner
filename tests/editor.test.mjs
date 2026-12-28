@@ -53,7 +53,7 @@ test('Doppelklick auf freier Fläche beendet die Leitung mit einem T-Stück', ()
   const connections=[],project={nodes:[{id:'start',type:'start',x:0,y:0}],edges:[]};
   const sandbox={
     project,pipeStart:project.nodes[0],pipeStartSplit:false,pipePoints:[{x:0,y:0}],pipeAxis:null,selection:null,
-    Editor:{finishOrthogonal:(points,target)=>[...points,target]},routeLength:()=>40,edgeAt:()=>null,near:editor.close,
+    Editor:{finishPipeRoute:(points,target)=>[...points,target]},routeLength:()=>40,edgeAt:()=>null,near:editor.close,
     remember:()=>{},uid:()=> 'junction-1',addConnection:(from,to,route)=>connections.push({from,to,route}),
     resetPipe:()=>{},renderAll:()=>{},invalidate:()=>{},$:()=>({textContent:''}),toast:message=>{throw Error(message)}
   };
@@ -250,7 +250,7 @@ test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente
   assert.match(app, /tool==='select'&&background/);
   assert.match(app, /else if\(tool==='endpoint'\)createEndpoint\(p\)/);
   assert.match(app, /dataset\.terminalId=node\.id/);
-  assert.match(app, /preview=Editor\.finishOrthogonal\(pipePoints,pipeHover,pipeAxis\)/);
+  assert.match(app, /preview=Editor\.finishPipeRoute\(pipePoints,pipeHover,pipeAxis,project\)/);
   assert.match(app, /Leitung abgeschlossen · nächsten Startpunkt wählen/);
   assert.doesNotMatch(html, /data-tool="junction"/);
   assert.doesNotMatch(app, /tool==='junction'/);
