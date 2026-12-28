@@ -162,7 +162,7 @@ test('kleine Leitung trägt den kleinsten Einzelbetrieb allein und zählt zur Be
   assert.equal(issue.severity, 'check');
   assert.equal(issue.edgeId, 'm');
   assert.ok(issue.value < issue.limit);
-  assert.match(issue.message, /^Doppelte Steigleitung Start ↔ T-1: Läuft nur Klein/);
+  assert.match(issue.message, /^Doppelte Steigleitung T-1 ↔ Start: Läuft nur Klein/);
   // Zu große Leitungen zusammen: schon die Volllast ist zu langsam.
   const slow = context.solve(doubled({ riserSmallSizeId: '42x1.5', riserLargeSizeId: '54x1.5' })), full = slow.issues.filter(item => item.type === 'oil-return');
   assert.equal(full.length, 1);
@@ -216,7 +216,7 @@ test('vorgegebene minimale Teillast in Prozent ersetzt den kleinsten Einzelbetri
   assert.equal(single.notices.length, 0);
   assert.equal(issue.severity, 'check');
   assert.equal(issue.targetId, undefined);
-  assert.match(issue.message, /^Steigleitung Start ↔ T-1: Bei minimaler Teillast von 30 % \(7,2 kW\) sinkt die Geschwindigkeit auf 4,\d m\/s \(Mindestwert 7 m\/s\)/);
+  assert.match(issue.message, /^Steigleitung T-1 ↔ Start: Bei minimaler Teillast von 30 % \(7,2 kW\) sinkt die Geschwindigkeit auf 4,\d m\/s \(Mindestwert 7 m\/s\)/);
   assert.ok(single.model.assumptions.some(text => /kleinsten Verbundleistung von 30 % der Gesamtleistung/.test(text)));
   assert.equal(at(80).valid, true);
 });
@@ -230,7 +230,7 @@ test('Vorschlag der doppelten Steigleitung richtet sich nach der vorgegebenen Te
   };
   assert.ok(small(10) < small(25) && small(25) < small(50));
   const weak = context.solve(doubled({ riserSmallSizeId: '22x1', riserLargeSizeId: '35x1.5' }), { minPartLoadPercent: 10 });
-  assert.match(weak.issues[0].message, /^Doppelte Steigleitung Start ↔ T-1: Bei minimaler Teillast von 10 % \(2,4 kW\) erreicht die kleine Leitung allein/);
+  assert.match(weak.issues[0].message, /^Doppelte Steigleitung T-1 ↔ Start: Bei minimaler Teillast von 10 % \(2,4 kW\) erreicht die kleine Leitung allein/);
 });
 
 // 40 kW: Der Hauptstrang m trägt alles, am Zwischenstrang z hängen K2 bis K4, k1 ist ein Kühlstellenanschluss.
@@ -281,4 +281,88 @@ test('minimale Teillast wird auf ihren Bereich geprüft', () => {
   }
   assert.equal(engine.precheck(tree(), 1, { ...defaults, minPartLoadPercent: null }).length, 0);
   assert.equal(engine.precheck(tree(), 1, { ...defaults, minPartLoadPercent: 25 }).length, 0);
+});
+
+const issuesAt = (result, type) => result.issues.filter(issue => issue.type === type && issue.edgeId === 'm');
+const withRiser = extra => { const project = tree(); Object.assign(project.edges[0], extra); return project; };
+
+test('zu schnelle Steigleitung ist ein eigener Mangel, die Rohrstrecke zeigt nur ihr eigenes Rohr', () => {
+  const free = context.solve(tree()), result = context.solve(withRiser({ riserSizeId: '22x1' }), { suctionLimitK: 20 }), row = suctionRow(result);
+  const [issue, ...others] = issuesAt(result, 'riser-velocity');
+  assert.equal(others.length, 0);
+  assert.equal(result.valid, false);
+  assert.equal(issue.severity, 'critical');
+  assert.equal(issue.targetIds, undefined, 'Kühlstellen dahinter werden nicht markiert');
+  assert.equal(issue.value, row.riserVelocityMaxMS);
+  assert.ok(row.riserVelocityMaxMS > defaults.maxVelocityMS && row.riserVelocityMaxMS >= row.riserVelocityMinMS);
+  assert.match(issue.message, /^Steigleitung T-1 ↔ Start: Sauggasgeschwindigkeit [\d,]+ m\/s überschreitet 30 m\/s\.$/);
+  assert.match(issue.detail, /^Volllast [\d,]+ m\/s, über 30 m\/s$/);
+  assert.equal(issuesAt(result, 'velocity').length, 0, 'das Saugrohr selbst ist nicht zu schnell');
+  assert.ok(row.velocityMS < defaults.maxVelocityMS);
+  assert.ok(suctionRow(free).riserVelocityMaxMS <= defaults.maxVelocityMS);
+  // Umgekehrt meldet ein zu enges Saugrohr weiterhin die Rohrstrecke.
+  const narrow = tree();
+  delete narrow.edges[0].suctionRiser;
+  narrow.edges[0].thermal = { suction: { mode: 'manual', sizeId: '22x1' } };
+  const pipe = context.solve(narrow, { suctionLimitK: 20 });
+  assert.equal(issuesAt(pipe, 'velocity').length, 1);
+  assert.match(issuesAt(pipe, 'velocity')[0].message, /^Leitung T-1 ↔ Start: /);
+  assert.equal(issuesAt(pipe, 'riser-velocity').length, 0);
+});
+
+test('doppelte Steigleitung: Höchstgeschwindigkeit gilt für beide Leitungen und für die Teillast', () => {
+  // Bei Volllast sind beide Leitungen langsam genug, allein ist die kleine zu schnell.
+  const part = context.solve(doubled({ riserSmallSizeId: '15x1', riserLargeSizeId: '35x1.5' }), { minPartLoadPercent: 25 }), row = suctionRow(part);
+  const [issue, ...others] = issuesAt(part, 'riser-velocity');
+  assert.equal(others.length, 0);
+  assert.equal(part.valid, false);
+  assert.equal(issue.severity, 'check');
+  assert.ok(row.riserVelocityMaxMS <= defaults.maxVelocityMS && row.partLoadVelocityMaxMS > defaults.maxVelocityMS);
+  assert.match(issue.detail, /^Teillast \(6,0 kW\) [\d,]+ m\/s, über 30 m\/s$/);
+  assert.match(issue.message, /in der kleinen Leitung auf [\d,]+ m\/s \(Höchstwert 30 m\/s\)/);
+  assert.equal(part.notices.length, 0);
+  // Beide Leitungen zu eng: gemeldet wird die schnellere.
+  const full = context.solve(doubled({ riserSmallSizeId: '15x1', riserLargeSizeId: '18x1' }), { suctionLimitK: 20 }), fast = suctionRow(full);
+  assert.equal(issuesAt(full, 'riser-velocity')[0].severity, 'critical');
+  assert.equal(fast.riserVelocityMaxMS, Math.max(fast.riserSmallVelocityMaxMS, fast.riserLargeVelocityMaxMS));
+  assert.match(issuesAt(full, 'riser-velocity')[0].message, /\(beide Leitungen offen\)/);
+});
+
+test('Lastfälle ohne Durchfluss verfälschen die Höchstgeschwindigkeit nicht', () => {
+  for (const simultaneity of [0, 0.5]) {
+    const result = context.solve(withRiser({ riserSizeId: '28x1.5' }), { simultaneity });
+    assert.ok(result.rows.filter(row => row.riserLengthM > 0).every(row => row.riserVelocityMaxMS > 0), String(simultaneity));
+    assert.ok(result.rows.every(row => row.velocityMS > 0));
+  }
+  const branch = tree();
+  Object.assign(branch.edges[2], { suctionRiser: true, riserLengthM: 3 });
+  const row = context.solve(branch, { simultaneity: 0 }).rows.find(item => item.edgeId === 'y' && item.type === 'suction');
+  assert.ok(row.riserVelocityMaxMS > 0);
+});
+
+test('Größenvorschlag hält die Höchstgeschwindigkeit ein, wenn der Katalog es zulässt', () => {
+  const proposal = (loads, settings) => {
+    const project = doubled();
+    [project.nodes[2].coolingKW, project.nodes[3].coolingKW] = loads;
+    return context.solve(project, settings);
+  };
+  // Ohne Rücksicht auf die Höchstgeschwindigkeit lägen alle drei Vorschläge darüber.
+  for (const [loads, maxVelocityMS, fluid] of [[[20, 4], 15, 'R513A'], [[100, 10], 20, 'R513A'], [[40, 5], 20, 'R448A']]) {
+    const result = proposal(loads, { maxVelocityMS, fluid }), row = suctionRow(result);
+    assert.equal(issuesAt(result, 'riser-velocity').length, 0, `${loads} kW: ${row.riserSizeId} + ${row.riserLargeSizeId} mit ${row.riserVelocityMaxMS} / ${row.partLoadVelocityMaxMS} m/s`);
+    assert.equal(issuesAt(result, 'oil-return').length, 0, `${loads} kW`);
+  }
+  // Gibt es kein passendes Paar, bleibt es beim Vorschlag nach der Mindestgeschwindigkeit samt Meldung.
+  const none = proposal([10, 3], { maxVelocityMS: 12 });
+  assert.equal(issuesAt(none, 'riser-velocity').length, 1);
+  assert.equal(issuesAt(none, 'oil-return').length, 0);
+});
+
+test('zu niedrige Höchstgeschwindigkeit wird gemeldet statt die Berechnung abzubrechen', () => {
+  const project = tree();
+  delete project.edges[0].suctionRiser;
+  [project.nodes[2].coolingKW, project.nodes[3].coolingKW] = [60, 30];
+  const result = context.solve(project, { maxVelocityMS: 12 });
+  assert.equal(suctionRow(result).sizeId, '76.1x2', 'größte Größe des Katalogs');
+  assert.equal(issuesAt(result, 'velocity').length, 1);
 });

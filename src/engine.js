@@ -49,6 +49,11 @@
     while (places < 6 && Number(value.toFixed(places)) <= limit) places++;
     return fixed(value, places);
   }
+  function undercut(value, limit, digits) {
+    let places = digits;
+    while (places < 6 && Number(value.toFixed(places)) >= limit) places++;
+    return fixed(value, places);
+  }
   function setting(settings, key, [label, min, max] = FIELDS[key]) {
     if (isBlank(settings[key])) fail(`${label}: Bitte einen Wert eingeben.`, {field: key});
     const value = Number(settings[key]);
@@ -79,8 +84,19 @@
   }
   // Rohrgrößen einer doppelten Steigleitung für bekannte Volumenströme (m³/s). Die kleine Leitung trägt die
   // Teillast allein; die große ergänzt sie möglichst genau auf den Querschnitt einer einfachen Steigleitung,
-  // solange beide bei Volllast die Mindestgeschwindigkeit erreichen. Eine bereits gewählte Größe bleibt.
-  function pickDoubleRiser({sizes, mainSize, smallSize, largeSize, fullFlowM3S, partFlowM3S, minVelocityMS, slowest}) {
+  // solange beide bei Volllast die Mindestgeschwindigkeit erreichen. Paare unter der Höchstgeschwindigkeit haben
+  // Vorrang; gibt es keines, zählt nur die Mindestgeschwindigkeit. Eine bereits gewählte Größe bleibt.
+  function pickDoubleRiser({
+    sizes,
+    mainSize,
+    smallSize,
+    largeSize,
+    fullFlowM3S,
+    partFlowM3S,
+    minVelocityMS,
+    slowest,
+    withinMaximum
+  }) {
     const area = size => (Math.PI * diOf(size) ** 2) / 4,
       usable = sizes.filter(size => diOf(size) <= diOf(mainSize) + 1e-12),
       single = usable.filter(size => fullFlowM3S / area(size) >= minVelocityMS).at(-1) || usable[0],
@@ -91,13 +107,17 @@
             .filter(size => !largeSize || diOf(size) <= diOf(largeSize))
             .reverse();
     if (!smallSizes.length) smallSizes.push(usable[0]);
-    for (const small of smallSizes) {
-      const gap = size => Math.abs(area(small) + area(size) - area(single)),
-        fast = (largeSize ? [largeSize] : usable).filter(
-          size => diOf(size) >= diOf(small) && slowest(small, size) >= minVelocityMS
-        );
-      if (fast.length) return {small, large: fast.reduce((best, size) => (gap(size) < gap(best) ? size : best))};
-    }
+    for (const limited of [true, false])
+      for (const small of smallSizes) {
+        const gap = size => Math.abs(area(small) + area(size) - area(single)),
+          fast = (largeSize ? [largeSize] : usable).filter(
+            size =>
+              diOf(size) >= diOf(small) &&
+              slowest(small, size) >= minVelocityMS &&
+              (!limited || withinMaximum(small, size))
+          );
+        if (fast.length) return {small, large: fast.reduce((best, size) => (gap(size) < gap(best) ? size : best))};
+      }
     return {small: smallSizes.at(-1), large: largeSize || smallSizes.at(-1)};
   }
   function analyze(project, calibration) {
@@ -581,7 +601,9 @@
         maxFlow = simultaneity * total + (1 - simultaneity) * maxTerminalFlow.get(child);
       if (e.thermal?.suction?.mode !== 'manual') {
         const first = sizes.find(size => maxFlow / ((baseGas.densityKgM3 * Math.PI * diOf(size) ** 2) / 4) <= vmax);
-        if (first) selected.set(`${e.id}:suction`, first);
+        // Reicht keine Größe, beginnt die Rechnung mit der größten und meldet die Überschreitung. Mit der kleinsten
+        // liefe der Druck aus dem Gültigkeitsbereich der Stoffwerte.
+        selected.set(`${e.id}:suction`, first || sizes.at(-1));
       }
     }
     const hasRiser = edge => Boolean(edge.suctionRiser) && Number(edge.riserLengthM) > 0,
@@ -669,7 +691,9 @@
         riserVMin = Infinity,
         riserVMax = 0,
         riserSmallVMin = Infinity,
+        riserSmallVMax = 0,
         riserLargeVMin = Infinity,
+        riserLargeVMax = 0,
         latest,
         phaseRisk = false;
       for (const part of parts) {
@@ -711,7 +735,11 @@
             riserVMin = Math.min(riserVMin, velocity, secondVelocity);
             riserVMax = Math.max(riserVMax, velocity, secondVelocity);
             riserSmallVMin = Math.min(riserSmallVMin, velocity);
-            if (d2) riserLargeVMin = Math.min(riserLargeVMin, secondVelocity);
+            riserSmallVMax = Math.max(riserSmallVMax, velocity);
+            if (d2) {
+              riserLargeVMin = Math.min(riserLargeVMin, secondVelocity);
+              riserLargeVMax = Math.max(riserLargeVMax, secondVelocity);
+            }
           } else mainVMax = Math.max(mainVMax, velocity);
           const nextPressure = pressure - dp;
           if (type === 'liquid' && nextPressure <= liquidPhaseGuard) {
@@ -736,7 +764,9 @@
         riserVMin,
         riserVMax,
         riserSmallVMin,
+        riserSmallVMax,
         riserLargeVMin,
+        riserLargeVMax,
         smallOnly: Boolean(double) && smallOnly,
         pOut: pressure,
         props: latest,
@@ -1141,10 +1171,19 @@
         rho = props.densityKgM3,
         mu = props.viscosityPaS * margin,
         length = Number(edge.riserLengthM),
+        // Am Austritt ist das Gas am dünnsten und damit am schnellsten.
+        rhoOut = fluidProps('suction', line.pOut).densityKgM3,
+        velocityOf = (flow, d, density = rho) => flow / ((density * Math.PI * d * d) / 4),
         friction = (flow, d) => {
-          const velocity = flow / ((rho * Math.PI * d * d) / 4);
+          const velocity = velocityOf(flow, d);
           return ((frictionFactor((rho * velocity * d) / mu, rough, d) * length) / d) * velocity * velocity;
-        };
+        },
+        shareOf = (a, b) =>
+          splitParallelFlow(
+            m => friction(m, diOf(a)),
+            m => friction(m, diOf(b)),
+            line.flow
+          );
       const {small, large} = pickDoubleRiser({
         sizes,
         mainSize: selected.get(key),
@@ -1154,14 +1193,17 @@
         partFlowM3S: partFlow / rho,
         minVelocityMS: vmin,
         slowest: (a, b) => {
-          const share = splitParallelFlow(
-            m => friction(m, diOf(a)),
-            m => friction(m, diOf(b)),
-            line.flow
-          );
-          return Math.min(
-            (line.flow * share) / ((rho * Math.PI * diOf(a) ** 2) / 4),
-            (line.flow * (1 - share)) / ((rho * Math.PI * diOf(b) ** 2) / 4)
+          const share = shareOf(a, b);
+          return Math.min(velocityOf(line.flow * share, diOf(a)), velocityOf(line.flow * (1 - share), diOf(b)));
+        },
+        withinMaximum: (a, b) => {
+          const share = shareOf(a, b);
+          return (
+            Math.max(
+              velocityOf(partFlow, diOf(a), rhoOut),
+              velocityOf(line.flow * share, diOf(a), rhoOut),
+              velocityOf(line.flow * (1 - share), diOf(b), rhoOut)
+            ) <= vmax
           );
         }
       });
@@ -1169,7 +1211,8 @@
     }
     const issues = [],
       velocityByEdge = new Map(),
-      riserVelocityByEdge = new Map();
+      riserMinimumByEdge = new Map(),
+      riserMaximumByEdge = new Map();
     const directEdgeIds = (s, type, limit) =>
       pathTo(s.targetId).filter(id => {
         const r = s.lineResults.get(`${id}:${type}`);
@@ -1221,43 +1264,40 @@
           message: `${s.name}: Flüssigkeit erreicht die Phasengrenze.${heightHint}`
         });
       for (const [key, r] of s.lineResults) {
-        if (key.endsWith(':suction') && r.v > vmax + 1e-6) {
-          const edgeId = key.slice(0, key.lastIndexOf(':')),
-            current = velocityByEdge.get(edgeId) || {velocity: 0, targetIds: new Set()};
-          if (r.v > current.velocity) {
-            current.velocity = r.v;
-            // Nur wenn der Höchstwert in der doppelten Steigleitung selbst auftritt, nennt die Meldung ihren Zustand.
-            current.riserState = r.riserVMax >= r.v && doubleRisers.has(edgeId) ? {smallOnly: r.smallOnly} : null;
-          }
+        if (!key.endsWith(':suction')) continue;
+        const edgeId = edgeOfKey(key),
+          // Rohrstrecke und Steigleitung haben eigene Rohrgrößen und werden getrennt bewertet.
+          velocity = hasRiser(edgeById.get(edgeId)) ? r.mainVMax : r.v;
+        if (velocity > vmax + 1e-6) {
+          const current = velocityByEdge.get(edgeId) || {velocity: 0, targetIds: new Set()};
+          current.velocity = Math.max(current.velocity, velocity);
           if (targetPath.has(edgeId)) current.targetIds.add(s.targetId);
           velocityByEdge.set(edgeId, current);
         }
-        const edge = edges.find(e => e.id === key.slice(0, key.lastIndexOf(':'))),
-          riserVelocity = r.riserVMin;
-        if (
-          key.endsWith(':suction') &&
-          targetPath.has(edge?.id) &&
-          edge?.suctionRiser &&
-          Number(edge.riserLengthM) > 0 &&
-          riserVelocity < vmin - 1e-6 &&
-          !belowPlantMinimum(edge.id, r)
-        ) {
-          if (riserVelocity < (riserVelocityByEdge.get(edge.id)?.velocity ?? Infinity))
-            riserVelocityByEdge.set(edge.id, {velocity: riserVelocity, smallOnly: r.smallOnly});
-        }
+        if (!hasRiser(edgeById.get(edgeId)) || belowPlantMinimum(edgeId, r)) continue;
+        if (r.riserVMax > (riserMaximumByEdge.get(edgeId)?.velocity ?? vmax + 1e-6))
+          riserMaximumByEdge.set(edgeId, {velocity: r.riserVMax, smallOnly: r.smallOnly});
+        if (targetPath.has(edgeId) && r.riserVMin < (riserMinimumByEdge.get(edgeId)?.velocity ?? vmin - 1e-6))
+          riserMinimumByEdge.set(edgeId, {velocity: r.riserVMin, smallOnly: r.smallOnly});
       }
     }
-    // Eine zu langsame Steigleitung ist ein Mangel der Rohrstrecke, nicht der Kühlstellen dahinter:
-    // eine Meldung je Strecke mit der kleinsten Geschwindigkeit aller Lastfälle.
-    const edgeLabel = edge =>
-        edge.label || `${graph.byId.get(edge.from)?.name || edge.from} ↔ ${graph.byId.get(edge.to)?.name || edge.to}`,
+    // Eine zu langsame oder zu schnelle Steigleitung ist ein Mangel der Rohrstrecke, nicht der Kühlstellen dahinter:
+    // je Strecke eine Meldung mit dem ungünstigsten Wert aller Lastfälle. detail ist die Kurzform ohne Namen.
+    const nodeName = id => graph.byId.get(id)?.name || id,
+      // Sauggas strömt von der Kühlstelle zum Start; so heißen die Strecken auch in den Listen.
+      edgeLabel = edge => {
+        const child = parentEdge.get(edge.from) === edge ? edge.from : edge.to;
+        return edge.label || `${nodeName(child)} ↔ ${nodeName(child === edge.from ? edge.to : edge.from)}`;
+      },
       riserName = (edge, smallOnly) =>
         doubleRisers.has(edge.id)
           ? `Doppelte Steigleitung ${edgeLabel(edge)} (${smallOnly ? 'nur kleine Leitung offen' : 'beide Leitungen offen'})`
-          : `Steigleitung ${edgeLabel(edge)}`;
-    for (const [edgeId, {velocity, smallOnly}] of riserVelocityByEdge) {
-      const edge = edgeById.get(edgeId),
-        critical = velocity < 5 - 1e-6;
+          : `Steigleitung ${edgeLabel(edge)}`,
+      fullLoad = simultaneity === 1 ? 'Volllast' : 'Auslegung',
+      belowMinimum = velocity => `${undercut(velocity, vmin, 1)} m/s, unter ${formatNumber(vmin)} m/s`,
+      aboveMaximum = velocity => `${exceeded(velocity, vmax, 1)} m/s, über ${formatNumber(vmax)} m/s`;
+    for (const [edgeId, {velocity, smallOnly}] of riserMinimumByEdge) {
+      const critical = velocity < 5 - 1e-6;
       issues.push({
         edgeId,
         type: 'oil-return',
@@ -1265,15 +1305,23 @@
         value: velocity,
         limit: vmin,
         unit: 'm/s',
-        message: `${riserName(edge, smallOnly)}: ${fixed(velocity, 1)} m/s – Ölrückführung ${critical ? 'kritisch (unter 5 m/s)' : `prüfen (unter ${formatNumber(vmin)} m/s)`}.`
+        detail: `${fullLoad} ${belowMinimum(velocity)}: Ölrückführung ${critical ? 'kritisch' : 'prüfen'}`,
+        message: `${riserName(edgeById.get(edgeId), smallOnly)}: ${undercut(velocity, vmin, 1)} m/s – Ölrückführung ${critical ? 'kritisch (unter 5 m/s)' : `prüfen (unter ${formatNumber(vmin)} m/s)`}.`
       });
     }
-    for (const [edgeId, {velocity, targetIds, riserState}] of velocityByEdge) {
-      const edge = edges.find(e => e.id === edgeId),
-        label = riserState
-          ? riserName(edge, riserState.smallOnly)
-          : edge.label ||
-            `Leitung ${graph.byId.get(edge.from)?.name || edge.from} ↔ ${graph.byId.get(edge.to)?.name || edge.to}`;
+    for (const [edgeId, {velocity, smallOnly}] of riserMaximumByEdge)
+      issues.push({
+        edgeId,
+        type: 'riser-velocity',
+        severity: 'critical',
+        value: velocity,
+        limit: vmax,
+        unit: 'm/s',
+        detail: `${fullLoad} ${aboveMaximum(velocity)}`,
+        message: `${riserName(edgeById.get(edgeId), smallOnly)}: Sauggasgeschwindigkeit ${exceeded(velocity, vmax, 1)} m/s überschreitet ${formatNumber(vmax)} m/s.`
+      });
+    for (const [edgeId, {velocity, targetIds}] of velocityByEdge) {
+      const edge = edgeById.get(edgeId);
       issues.push({
         edgeId,
         targetIds: [...targetIds],
@@ -1282,7 +1330,7 @@
         value: velocity,
         limit: vmax,
         unit: 'm/s',
-        message: `${label}: Sauggasgeschwindigkeit ${exceeded(velocity, vmax, 1)} m/s überschreitet ${formatNumber(vmax)} m/s.`
+        message: `${edge.label || `Leitung ${edgeLabel(edge)}`}: Sauggasgeschwindigkeit ${exceeded(velocity, vmax, 1)} m/s überschreitet ${formatNumber(vmax)} m/s.`
       });
     }
     const rows = [];
@@ -1300,7 +1348,9 @@
               ...runs
                 .filter(x => pathTo(x.s.targetId).includes(edge.id) && !belowPlantMinimum(edge.id, x.r) && match(x))
                 .map(x => x.r[key] ?? Infinity)
-            );
+            ),
+          fastest = (key, match = () => true) =>
+            Math.max(...runs.filter(x => !belowPlantMinimum(edge.id, x.r) && match(x)).map(x => x.r[key] ?? 0));
         const saturationKey = type === 'liquid' ? 'bubbleK' : 'dewK',
           dT = Math.abs(
             data.saturationAtPressure(f, pUp)[saturationKey] - data.saturationAtPressure(f, pDown)[saturationKey]
@@ -1315,13 +1365,16 @@
           riserLengthM: edge.suctionRiser && type === 'suction' ? Number(edge.riserLengthM) || 0 : 0,
           riserSizeId: edge.suctionRiser && type === 'suction' ? edge.riserSizeId || idOf(size) : null,
           riserVelocityMinMS: type === 'suction' && edge.suctionRiser ? slowest('riserVMin') : null,
+          riserVelocityMaxMS: type === 'suction' && hasRiser(edge) ? fastest('riserVMax') : null,
           ...(double
             ? {
                 riserDouble: true,
                 riserSizeId: idOf(double.small),
                 riserLargeSizeId: idOf(double.large),
                 riserSmallVelocityMS: slowest('riserSmallVMin', x => !x.r.smallOnly),
-                riserLargeVelocityMS: slowest('riserLargeVMin', x => !x.r.smallOnly)
+                riserSmallVelocityMaxMS: fastest('riserSmallVMax', x => !x.r.smallOnly),
+                riserLargeVelocityMS: slowest('riserLargeVMin', x => !x.r.smallOnly),
+                riserLargeVelocityMaxMS: fastest('riserLargeVMax', x => !x.r.smallOnly)
               }
             : {}),
           flowKgS: r.flow,
@@ -1329,7 +1382,8 @@
           powerKW: (r.flow * baseLift) / 1000,
           evaporationTemperatureC: data.saturationAtPressure(f, r.pIn).dewK - 273.15,
           liquidTemperatureC: liquidT - 273.15,
-          velocityMS: r.v,
+          // Ohne die Steigleitung: Deren Geschwindigkeiten stehen in den Feldern riserVelocity….
+          velocityMS: type === 'suction' && hasRiser(edge) ? r.mainVMax : r.v,
           pressureDropPa: r.drop,
           pressureDropBar: r.drop / 1e5,
           temperatureDropK: dT,
@@ -1355,14 +1409,11 @@
         row.partLoadSmallOnly = r.smallOnly;
       }
       row.partLoadVelocityMS = r.riserVMin;
+      row.partLoadVelocityMaxMS = r.riserVMax;
       row.partLoadKW = load.kW;
-      const finding = {
-          edgeId: edge.id,
-          ...(load.targetId ? {targetId: load.targetId} : {}),
-          unit: 'm/s'
-        },
+      const partLoad = `Teillast (${fixed(load.kW, 1)} kW)`,
         tooSlow = r.riserVMin < vmin - 1e-6 && row.riserVelocityMinMS >= vmin - 1e-6,
-        slow = `${fixed(r.riserVMin, 1)} m/s (Mindestwert ${formatNumber(vmin)} m/s). Ölrückführung prüfen.`;
+        slow = `${undercut(r.riserVMin, vmin, 1)} m/s (Mindestwert ${formatNumber(vmin)} m/s). Ölrückführung prüfen.`;
       if (tooSlow && (double || partLoadPercent !== null))
         issues.push({
           edgeId: edge.id,
@@ -1371,26 +1422,33 @@
           value: r.riserVMin,
           limit: vmin,
           unit: 'm/s',
+          detail: `${partLoad} ${belowMinimum(r.riserVMin)}: Ölrückführung prüfen`,
           message: double
             ? `Doppelte Steigleitung ${edgeLabel(edge)}: ${load.cause} erreicht die kleine Leitung allein ${slow}`
             : `Steigleitung ${edgeLabel(edge)}: ${load.cause} sinkt die Geschwindigkeit auf ${slow}`
         });
       else if (tooSlow)
         notices.push({
-          ...finding,
+          edgeId: edge.id,
+          ...(load.targetId ? {targetId: load.targetId} : {}),
           type: 'part-load',
           severity: 'info',
           value: r.riserVMin,
           limit: vmin,
+          unit: 'm/s',
+          detail: `${partLoad} ${belowMinimum(r.riserVMin)}: Ölrückführung prüfen`,
           message: `Teillast an ${edge.label || `Steigleitung ${edgeLabel(edge)}`}: ${load.cause} sinkt die Geschwindigkeit auf ${slow}`
         });
-      if (double && r.riserVMax > vmax + 1e-6)
-        notices.push({
-          ...finding,
-          type: 'part-load',
-          severity: 'info',
+      // Nur die kleine Leitung allein kann bei Teillast schneller sein als im Auslegungsfall.
+      if (double && r.riserVMax > vmax + 1e-6 && r.riserVMax > row.riserVelocityMaxMS + 1e-6)
+        issues.push({
+          edgeId: edge.id,
+          type: 'riser-velocity',
+          severity: 'check',
           value: r.riserVMax,
           limit: vmax,
+          unit: 'm/s',
+          detail: `${partLoad} ${aboveMaximum(r.riserVMax)}`,
           message: `Doppelte Steigleitung ${edgeLabel(edge)}: ${load.cause} steigt die Geschwindigkeit in der kleinen Leitung auf ${exceeded(r.riserVMax, vmax, 1)} m/s (Höchstwert ${formatNumber(vmax)} m/s).`
         });
     }
