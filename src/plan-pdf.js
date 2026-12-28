@@ -134,6 +134,61 @@
         });
       }
     }
+    // Eine Steigleitung ist einer Strecke zugeordnet, nicht einem bestimmten Planpunkt.
+    // Die Markierung sitzt daher auf dieser Strecke und behauptet keine exakte Einbauposition.
+    const riserMarkers = [];
+    if (project.settings?.mode !== 'secondary') {
+      const segments = project.edges.flatMap(edge => {
+        const points = edgePoints(edge).map(conv);
+        return points.slice(1).map((b, index) => ({edgeId: edge.id, a: points[index], b}));
+      });
+      for (const edge of project.edges.filter(item => item.pipeRiser)) {
+        const pts = edgePoints(edge).map(conv),
+          candidates = [];
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1],
+            b = pts[i],
+            length = Math.hypot(b.x - a.x, b.y - a.y);
+          for (const fraction of [0.5, 0.25, 0.75]) {
+            const p = {x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction};
+            let clearance = Math.min(
+              length * Math.min(fraction, 1 - fraction),
+              ...project.nodes.map(node => {
+                const n = conv(node);
+                return Math.hypot(p.x - n.x, p.y - n.y);
+              }),
+              ...riserMarkers.map(other => Math.hypot(p.x - other.x, p.y - other.y))
+            );
+            for (const other of segments) {
+              if (other.edgeId === edge.id) continue;
+              const dx = other.b.x - other.a.x,
+                dy = other.b.y - other.a.y;
+              const fraction = Math.max(
+                0,
+                Math.min(1, ((p.x - other.a.x) * dx + (p.y - other.a.y) * dy) / (dx * dx + dy * dy || 1))
+              );
+              clearance = Math.min(
+                clearance,
+                Math.hypot(p.x - other.a.x - fraction * dx, p.y - other.a.y - fraction * dy)
+              );
+            }
+            candidates.push({p, clearance});
+          }
+        }
+        candidates.sort((a, b) => b.clearance - a.clearance);
+        if (!candidates.length) continue;
+        const p = candidates[0].p;
+        riserMarkers.push(p);
+        page.drawCircle({x: p.x, y: p.y, size: 6, color: white, borderColor: pipe, borderWidth: 1});
+        page.drawText('S', {
+          x: p.x - bold.widthOfTextAtSize('S', 7) / 2,
+          y: p.y - 2.5,
+          size: 7,
+          font: bold,
+          color: pipe
+        });
+      }
+    }
     // Beschriftungen mit dem Layout der Oberfläche, gerechnet im Maßstab des Blatts
     const layout = layoutLabels(s, {
       left: box.x0 * s + area.x - ox,
@@ -219,6 +274,14 @@
     });
     page.drawText(safe('Leitung · Beschriftung SL / FL'), {x: legendX + 97, y: top - 12, size: 8, font, color: ink});
     page.drawText(safe('Länge in m · Rohrmaße in mm'), {x: legendX + 97, y: top - 23, size: 8, font, color: muted});
+    if (riserMarkers.length)
+      page.drawText(safe('S = Steigleitung auf Strecke; Lage offen'), {
+        x: legendX + 97,
+        y: top - 34,
+        size: 7,
+        font,
+        color: muted
+      });
     const paperPerUnitMm = (s * 25.4) / 72,
       ratio = project.calibration > 0 ? (project.calibration * 1000) / paperPerUnitMm : null,
       ratioText = ratio
@@ -285,6 +348,156 @@
         }
         if (line) write(line);
       }
+    }
+    // Der Bericht verwendet dieselben aufbereiteten Daten wie die CSV-Ausgaben.
+    // Er wird auch ohne aktuelle Berechnung mit den aktuellen Vorgaben ausgegeben.
+    let reportPage = null,
+      reportY = 0;
+    const newReportPage = () => {
+      reportPage = doc.addPage([pageW, pageH]);
+      reportY = pageH - margin;
+      reportPage.drawText(safe('RohrRunner · Gesamtbericht'), {
+        x: margin,
+        y: reportY - 12,
+        size: 12,
+        font: bold,
+        color: ink
+      });
+      reportY -= 32;
+    };
+    const reportLine = (text, heading = false) => {
+      const face = heading ? bold : font,
+        size = heading ? 10.5 : 9.5,
+        maxWidth = pageW - 2 * margin;
+      const content = safe(text).replace(/\s+/g, ' ').trim() || ' ';
+      let line = '';
+      const write = part => {
+        if (reportY < margin + 16) newReportPage();
+        reportPage.drawText(part, {x: margin, y: reportY, size, font: face, color: ink});
+        reportY -= heading ? 17 : 14;
+      };
+      for (const word of content.split(' ')) {
+        let rest = word;
+        while (rest) {
+          let take = rest.length;
+          while (take > 1 && face.widthOfTextAtSize((line ? line + ' ' : '') + rest.slice(0, take), size) > maxWidth)
+            take--;
+          if (line && face.widthOfTextAtSize(line + ' ' + rest.slice(0, take), size) > maxWidth) {
+            write(line);
+            line = '';
+            continue;
+          }
+          line += (line ? ' ' : '') + rest.slice(0, take);
+          rest = rest.slice(take);
+          if (rest) {
+            write(line);
+            line = '';
+          }
+        }
+      }
+      if (line) write(line);
+    };
+    const value = input =>
+      input === null || input === undefined || input === ''
+        ? '–'
+        : typeof input === 'boolean'
+          ? input
+            ? 'ja'
+            : 'nein'
+          : typeof input === 'number'
+            ? Number.isFinite(input)
+              ? input.toLocaleString('de-DE', {maximumFractionDigits: 12, useGrouping: false})
+              : '–'
+            : typeof input === 'object'
+              ? JSON.stringify(input)
+              : String(input);
+    const labels = {
+      mode: 'Berechnungsart',
+      fluid: 'Kältemittel',
+      secondaryFluid: 'Kälteträger',
+      evaporationC: 'Verdampfungstemperatur [°C]',
+      condensationC: 'Verflüssigungstemperatur [°C]',
+      superheatK: 'Sauggasüberhitzung [K]',
+      usefulSuperheatK: 'Nutzüberhitzung [K]',
+      subcoolingK: 'Unterkühlung [K]',
+      glycolConcentrationMassPercent: 'Glykolkonzentration [Masse-%]',
+      supplyTemperatureC: 'Vorlauftemperatur [°C]',
+      returnTemperatureC: 'Rücklauftemperatur [°C]',
+      secondaryPipeSeries: 'Rohrsystem',
+      suctionLimitK: 'Druckverlust Saugleitung max. [K]',
+      liquidLimitK: 'Druckverlust Flüssigkeitsleitung max. [K]',
+      maxVelocityMS: 'Sauggasgeschwindigkeit max. [m/s]',
+      minVelocityMS: 'Steigleitung Mindestgeschwindigkeit [m/s]',
+      secondaryMaxVelocityMS: 'Kälteträgergeschwindigkeit max. [m/s]',
+      secondaryPressureLimitKPa: 'Druckverlust ungünstigster Kreis max. [kPa]',
+      simultaneity: 'Gleichzeitigkeit',
+      designPressureBar: 'Auslegungsdruck [bar Ü]',
+      roughnessMicroM: 'Rohrrauheit [µm]',
+      secondaryRoughnessMicroM: 'Rohrrauheit Kälteträger [µm]',
+      fittingsFactor: 'Reibungszuschlag',
+      viscosityMarginPercent: 'Viskositätszuschlag [%]'
+    };
+    newReportPage();
+    reportLine(`Projekt: ${project.name || 'Rohrnetz'} · Stand: ${stamp}`, true);
+    reportLine('Technische Vorbemessung; die Ergebnisse sind vor Ausführung fachlich zu prüfen.');
+    reportLine('Die S-Markierung kennzeichnet die zugeordnete Rohrstrecke, nicht die genaue Lage der Steigleitung.');
+    reportLine('Aktuelle Projektvorgaben', true);
+    reportLine(`Maßstab [m pro Planpunkt]: ${value(project.calibration)}`);
+    for (const [key, setting] of Object.entries(project.settings || {}))
+      reportLine(`${labels[key] || key}: ${value(setting)}`);
+    reportLine('Kühlstellen und Rohrstreckenvorgaben', true);
+    if (project.settings?.mode === 'secondary' && project.edges.some(edge => edge.pipeRiser))
+      reportLine('Gespeicherte Steigleitungen werden im Kälteträgerkreis nicht berücksichtigt.');
+    for (const node of project.nodes.filter(item => item.type === 'endpoint'))
+      reportLine(`${node.name || node.id}: Leistung ${value(node.coolingKW)} kW`);
+    const nodesById = new Map(project.nodes.map(node => [node.id, node]));
+    for (const edge of project.edges) {
+      const from = nodesById.get(edge.from),
+        to = nodesById.get(edge.to),
+        sl = edge.thermal?.suction || {},
+        fl = edge.thermal?.liquid || {};
+      reportLine(
+        `${from?.name || edge.from} – ${to?.name || edge.to}: Zusatzlänge ${value(edge.extraLengthM || 0)} m; Einzelwiderstand ${value(edge.zeta || 0)}; Steigleitung ${edge.pipeRiser ? 'ja' : 'nein'}${edge.pipeRiser ? `, Länge ${value(edge.pipeRiserLengthM || 0)} m, Größe ${value(edge.riserSizeId || 'automatisch')}` : ''}; SL-Höhendifferenz ${value(sl.deltaZ || 0)} m, Auswahl ${value(sl.mode || 'auto')} ${value(sl.sizeId || '')}; FL-Höhendifferenz ${value(fl.deltaZ || 0)} m, Auswahl ${value(fl.mode || 'auto')} ${value(fl.sizeId || '')}.`
+      );
+    }
+    const printRows = rows => {
+      let headers = null;
+      for (const cells of rows || []) {
+        if (!cells.length || cells.every(cell => cell === '')) {
+          headers = null;
+          continue;
+        }
+        if (cells.length === 1) {
+          reportLine(cells[0], true);
+          headers = null;
+          continue;
+        }
+        if (['Parameter', 'Kennwert', 'Kühlstelle', 'Nr.', 'Bewertung', 'Pos.', 'Gruppe'].includes(cells[0])) {
+          headers = cells;
+          continue;
+        }
+        const cleaned = cells.map(cell => String(cell ?? '').replace(/^'(?=[\s\u0000-\u001f]*[=+\-@])/, ''));
+        reportLine(
+          headers && headers.length === cells.length
+            ? cleaned
+                .map((cell, index) => (cell ? `${headers[index]}: ${cell}` : ''))
+                .filter(Boolean)
+                .join(' · ')
+            : cleaned.filter(Boolean).join(' · ')
+        );
+      }
+    };
+    if (state.currentResult) {
+      reportLine('Berechnungsergebnisse', true);
+      const calculation = tools.calculationRows?.();
+      if (calculation) printRows(calculation);
+      else reportLine('Berechnungsergebnisse sind nicht verfügbar.');
+      reportLine('Materialliste', true);
+      const materials = tools.materialRows?.();
+      if (materials) printRows(materials);
+      else reportLine('Keine Materialpositionen vorhanden.');
+    } else {
+      reportLine('Keine aktuelle Berechnung. Für Ergebnisse und Materialliste das Netz neu berechnen.', true);
     }
     return await doc.save();
   }

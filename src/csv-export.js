@@ -66,10 +66,10 @@
         }
       },
       csvSeriesName = id => csvSeries(id)?.label || id || '';
-    function calculationCsv() {
+    function calculationCsv(raw = false) {
       const project = getProject();
       if (!project.lastResult || project.resultStale) return null;
-      if (project.lastResult.mode === 'secondary') return secondaryCalculationCsv(project.lastResult);
+      if (project.lastResult.mode === 'secondary') return secondaryCalculationCsv(project.lastResult, raw);
       const result = project.lastResult,
         settings = result.settings || {},
         issues = result.issues || [],
@@ -231,9 +231,9 @@
           ? [[], ['Annahmen'], ...result.model.assumptions.map(text => [csvSafeLabel(text)])]
           : [])
       ];
-      return csvText(rows);
+      return raw ? rows : csvText(rows);
     }
-    function secondaryCalculationCsv(result) {
+    function secondaryCalculationCsv(result, raw = false) {
       const project = getProject();
       const s = result.secondary || {},
         settings = result.settings || {},
@@ -329,9 +329,9 @@
         ]);
       });
       rows.push([], ...csvIssues(issues));
-      return csvText(rows);
+      return raw ? rows : csvText(rows);
     }
-    function materialCsv() {
+    function materialCsv(raw = false) {
       const project = getProject();
       if (!project.lastResult || project.resultStale) return null;
       const items = [],
@@ -393,7 +393,7 @@
           ];
         })
       ];
-      return csvText(rows);
+      return raw ? rows : csvText(rows);
     }
     return {calculationCsv, materialCsv};
   }

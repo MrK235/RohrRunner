@@ -36,7 +36,44 @@ test('Plan-PDF wird mit der eingebundenen PDF-Bibliothek erzeugt und geöffnet',
     Object.assign(context,{window:{PDFLib},project:{name:'Test',nodes,edges:[edge],settings:{},lastResult:{totalCoolingKW:2}},renderViewport:{width:1200,height:800},pdfPage:background?{rotate:0,view:[0,0,1200,800]}:null,pdfBytes:background?sourceBytes:null,projectPdfBytes:async()=>sourceBytes,baseScale:1,zoom:1,dirty:false,edgePoints:item=>item.points,layoutNetworkLabels:()=>({annotations:[],nodeLabels:new Map(),dimensionEntries:[{edge,text:'16×1 / 10×1 mm'}]}),format:n=>String(n),document:{querySelector:()=>null}});
     runInContext(pdfSource,context);
     const bytes=await exportPlan(context,background),opened=await PDFLib.PDFDocument.load(bytes);
-    assert.equal(opened.getPageCount(),2);
+    assert.equal(opened.getPageCount(),3);
     assert.equal(opened.getTitle(),'Test · Rohrnetz');
+  }
+});
+
+test('Gesamtbericht enthält Vorgaben, Ergebnisse und Material; Steigleitung ist der Strecke zugeordnet', async () => {
+  for (const current of [true, false]) {
+    const pages = [], font = {widthOfTextAtSize: (text, size) => text.length * size * .5};
+    const doc = {addPage(size) { const page = {size, text: [], circles: [], drawText(text, options) {this.text.push({text, ...options})}, drawLine() {}, drawRectangle() {}, drawCircle(options) {this.circles.push(options)}, drawPage() {}}; pages.push(page); return page; }, embedFont: async () => font, setTitle() {}, setCreator() {}, setProducer() {}, save: async () => new Uint8Array([1])};
+    const PDFLib = {PDFDocument: {create: async () => doc}, StandardFonts: {Helvetica: 'regular', HelveticaBold: 'bold'}, rgb: (...values) => values};
+    const a = {id: 'a', name: 'Start', type: 'start', x: 0, y: 0}, b = {id: 'b', name: 'Kühlstelle', type: 'endpoint', x: 100, y: 0, coolingKW: 3};
+    const edge = {id: 'e', from: 'a', to: 'b', points: [a, b], pipeRiser: true, pipeRiserLengthM: 4, extraLengthM: 2, zeta: 1.5, thermal: {suction: {mode: 'manual', sizeId: '16x1', deltaZ: 3}, liquid: {mode: 'auto', deltaZ: -2}}};
+    const c = {id: 'c', name: 'C', type: 'junction', x: 50, y: -40}, d = {id: 'd', name: 'D', type: 'junction', x: 50, y: 40};
+    const project = {name: 'Synthetisches Netz', calibration: .00005, nodes: [a, b, c, d], edges: [edge, {id: 'cross', from: 'c', to: 'd', points: [c, d]}], settings: {mode: 'refrigerant', evaporationC: -10, roughnessMicroM: 1.5}, lastResult: {totalCoolingKW: 3}};
+    let calls = 0;
+    const context = createContext({window: {PDFLib}});
+    runInContext(pdfSource, context);
+    await context.window.RohrRunnerPlanPdf.create({project, currentResult: current ? project.lastResult : null}, {
+      edgePoints: item => item.points, format: (number, digits) => Number(number).toFixed(digits),
+      layoutLabels: () => ({annotations: [], nodeLabels: new Map(), dimensionEntries: []}),
+      calculationRows: () => {calls++; return [['Auslegungsvorgaben'], ['Parameter', 'Wert', 'Einheit'], ['Verdampfung', '-10', '°C'], [], ['Leitungen'], ['Nr.', 'Rohrgröße', 'Druckverlust'], ['1', '16×1 mm', '0,12 bar']]},
+      materialRows: () => {calls++; return [['Materialliste'], ['Pos.', 'Gruppe', 'Größe', 'Menge', 'Einheit'], ['1', 'Rohrleitung', '16×1 mm', '4,0', 'm']]}
+    }, false);
+    assert.ok(pages[0].text.some(item => item.text === 'S'));
+    assert.ok(pages[0].text.some(item => item.text.includes('Steigleitung auf Strecke; Lage offen')));
+    assert.ok(Math.abs(pages[0].circles.find(circle => circle.borderWidth === 1).x - pages[0].size[0] / 2) > 1, 'Markierung weicht der Kreuzung aus');
+    const report = pages.slice(1).flatMap(page => page.text.map(item => item.text));
+    assert.ok(report.some(text => text.includes('Steigleitung ja') && text.includes('4 m')));
+    assert.ok(report.some(text => text.includes('Rohrrauheit')));
+    assert.ok(report.some(text => text.includes('0,00005')));
+    if (current) {
+      assert.equal(calls, 2);
+      assert.ok(report.some(text => text.includes('Druckverlust: 0,12 bar')));
+      assert.ok(report.some(text => text.includes('Gruppe: Rohrleitung') && text.includes('Menge: 4,0')));
+    } else {
+      assert.equal(calls, 0);
+      assert.ok(report.some(text => text.includes('Keine aktuelle Berechnung')));
+      assert.ok(!report.some(text => text.includes('0,12 bar')));
+    }
   }
 });

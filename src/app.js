@@ -5155,7 +5155,14 @@
         currentResult: !project.resultStale && !dirty ? project.lastResult : null,
         version: appVersion()
       },
-      {sourceBytes: projectPdfBytes, edgePoints, layoutLabels: layoutLabelsAt, format},
+      {
+        sourceBytes: projectPdfBytes,
+        edgePoints,
+        layoutLabels: layoutLabelsAt,
+        format,
+        calculationRows: () => calculationCsv(true),
+        materialRows: () => materialCsv(true)
+      },
       withPdf
     );
   $('exportPlanPdf').onclick = async () => {
