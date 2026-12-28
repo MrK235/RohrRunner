@@ -5159,7 +5159,9 @@
         layoutLabels: layoutLabelsAt,
         format,
         calculationRows: () => calculationCsv(true),
-        materialRows: () => materialCsv(true)
+        materialRows: () => materialCsv(true),
+        settingText: key =>
+          document.querySelector(`select[data-setting="${key}"]`)?.selectedOptions[0]?.textContent.trim()
       },
       withPdf
     );

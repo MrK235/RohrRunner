@@ -85,19 +85,20 @@ test('PDF und Direktstart', { concurrency: parallel(3) }, async t => {
         return text;
       });
       const pages = await exportedPages();
-      assert.match(pages[0], /S = Steigleitung auf Strecke/);
-      const report = pages.slice(1).join(' ');
+      assert.match(pages.at(-1), /S = Steigleitung auf Strecke/);
+      const report = pages.slice(0, -1).join(' ');
       assert.match(report, /Gesamtbericht/);
-      assert.match(report, /Steigleitung ja/);
-      assert.match(report, /Berechnungsergebnisse/);
+      assert.match(report, /Steigleitungen/);
+      assert.match(report, /Ergebnisübersicht/);
       assert.match(report, /Materialliste/);
-      assert.match(report, /Rohrgröße|Saugleitung/);
+      assert.match(report, /Saugleitung \(SL\)/);
+      assert.match(report, new RegExp(`Seite ${pages.length - 1} von ${pages.length}`));
       await app.setting('mode', 'secondary');
       await app.calculate();
       const secondary = await exportedPages();
-      assert.doesNotMatch(secondary[0], /S = Steigleitung auf Strecke/);
-      assert.match(secondary.slice(1).join(' '), /Steigleitungen werden im Kälteträgerkreis nicht berücksichtigt/);
-      assert.match(secondary.slice(1).join(' '), /Materialliste/);
+      assert.doesNotMatch(secondary.at(-1), /S = Steigleitung auf Strecke/);
+      assert.match(secondary.slice(0, -1).join(' '), /Steigleitungen werden im Kälteträgerkreis nicht berücksichtigt/);
+      assert.match(secondary.slice(0, -1).join(' '), /Materialliste/);
     }),
     flow(direct, t, 'Direktstart über file:// rechnet und zeigt Pläne', async app => {
       await app.sample();
