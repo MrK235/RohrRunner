@@ -6,7 +6,7 @@ Diese Datei hält reproduzierbare Defekte und für Nutzende sichtbare Einschrän
 
 Der [Code Review vom 26. November 2026](docs/reviews/2026-11-26/REVIEW.md) untersucht Version **1.2.5** (`2d36441`). Der [Folgebericht](docs/reviews/2026-11-26/FOLLOWUP.md) hält die Korrekturen und verbleibenden Prüflücken fest. Die Version blieb unverändert.
 
-Der [Code Review vom 22. Dezember 2026](docs/reviews/2026-12-22/REVIEW.md) untersucht Version **1.2.9** (`20aba2d`) einschließlich UI/UX und nennt die Befunde N01–N20 sowie mögliche Erweiterungen. Der [Folgebericht](docs/reviews/2026-12-22/FOLLOWUP.md) hält die Umsetzung fest; N01 und N03–N21 sind bearbeitet.
+Der [Code Review vom 22. Dezember 2026](docs/reviews/2026-12-22/REVIEW.md) untersucht Version **1.2.9** (`6b8b499`) einschließlich UI/UX und nennt die Befunde N01–N20 sowie mögliche Erweiterungen. Der [Folgebericht](docs/reviews/2026-12-22/FOLLOWUP.md) hält die Umsetzung fest; N01 und N03–N21 sind bearbeitet.
 
 | ID | Priorität | Befund | Vorläufige Umgehung |
 | --- | --- | --- | --- |
@@ -21,6 +21,8 @@ R04 ist laut [zweitem Folgebericht](docs/reviews/2026-11-26/FOLLOWUP-2.md) umges
 | PWA-Cache | Die PWA wird beim ersten Aufruf über HTTPS oder localhost installiert und cached anschließend die lokalen Laufzeitdateien. | Vor der ersten erfolgreichen Cache-Installation ist der Offline-Betrieb noch nicht verfügbar. |
 | Direktstart mit `file://` | Die App versucht einen Blob-Worker aus dem eingebetteten Bundle; bei blockiertem Worker fällt sie auf den Hauptthread zurück. | Im Rückfall kann die Oberfläche bei umfangreichen Netzen blockieren. Der Direktstart ist in Firefox getestet, in anderen Browsern nicht. |
 | Mehrseitige Pläne | Es wird Seite 1 der gewählten PDF angezeigt und verwendet. | Weitere PDF-Seiten müssen separat bereitgestellt werden; Seitenwechsel ist nicht implementiert. |
+| Gedrehte Pläne | Eine PDF-Seite mit Drehung wird angezeigt, im Rohrnetz-PDF aber nicht unterlegt. | Das Rohrnetz-PDF enthält dann nur den Plan ohne Grundriss und einen Hinweis. |
+| Zeichen im Rohrnetz-PDF | Die eingebaute PDF-Schrift kennt nur westeuropäische Zeichen. | Andere lateinische Buchstaben verlieren ihr Zusatzzeichen, weitere Schriften werden zu Fragezeichen. CSV und Oberfläche sind nicht betroffen. |
 | Browser-Speicher | IndexedDB speichert Projekte einschließlich PDF lokal im verwendeten Browserprofil. | Browserdaten können durch Nutzende oder Browserverwaltung gelöscht werden; für Austausch und externe Sicherung `.rohrrunner` exportieren. |
 | Tastaturbedienung | Knoten und Strecken können über die fokussierbare Zeichenfläche und die SVG-Elemente aktiviert werden. | Freies Verschieben vorhandener Netzobjekte erfolgt weiterhin per Pointer; diese Bearbeitung ist nicht vollständig per Tastatur möglich. |
 | R744 | Nur unterkritische Fälle; transkritische Verflüssigung wird abgewiesen. | Druckgas-/Gaskühlerseite ist nicht implementiert. |

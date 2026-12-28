@@ -293,7 +293,7 @@
           csvIssueState(issues, issue => issue.targetId === end.id)
         ]),
         [],
-        ['Leitungen'],
+        ['Leitungen (Von und Nach in Fließrichtung)'],
         [
           'Nr.',
           'Von',
@@ -309,14 +309,26 @@
           'Status'
         ]
       ];
-      result.rows.forEach((row, index) => {
-        const edge = project.edges.find(item => item.id === row.edgeId),
-          from = nodesById.get(edge?.from),
-          to = nodesById.get(edge?.to);
+      // Reihenfolge wie in der Ergebnisansicht. Die Zeichenrichtung einer Leitung sagt nichts über den Durchfluss:
+      // Der Vorlauf fließt vom Start zur Kühlstelle, der Rücklauf zurück.
+      const {edgeNodes, orderedEdges} = resultEdgeOrder(),
+        edgesById = new Map(project.edges.map(edge => [edge.id, edge])),
+        position = new Map(orderedEdges.map((edge, index) => [edge.id, index])),
+        lines = [...result.rows].sort(
+          (a, b) =>
+            (position.get(a.edgeId) ?? Infinity) - (position.get(b.edgeId) ?? Infinity) ||
+            (a.type === 'suction' ? 0 : 1) - (b.type === 'suction' ? 0 : 1)
+        );
+      lines.forEach((row, index) => {
+        const edge = edgesById.get(row.edgeId),
+          relation = edgeNodes.get(row.edgeId),
+          near = relation?.parent || edge?.from,
+          far = relation?.child || edge?.to,
+          [from, to] = row.type === 'suction' ? [near, far] : [far, near];
         rows.push([
           String(index + 1),
-          csvSafeLabel(from?.name || edge?.from || ''),
-          csvSafeLabel(to?.name || edge?.to || ''),
+          csvSafeLabel(nodesById.get(from)?.name || from || ''),
+          csvSafeLabel(nodesById.get(to)?.name || to || ''),
           row.type === 'suction' ? 'Vorlauf' : 'Rücklauf',
           displaySizeLabel(row),
           csvNumber(row.lengthM),

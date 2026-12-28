@@ -76,7 +76,7 @@ test('Ergebnis- und Material-Hover gelten in beiden Designmodi einheitlich', () 
   assert.doesNotMatch(light,/\.material-row:hover/);
 });
 
-test('Designschalter sitzt zwischen Sichern und Fensterrand mit ausgeglichenen Abständen', () => {
+test('Designschalter sitzt zwischen Exportieren und Fensterrand mit ausgeglichenen Abständen', () => {
   const style=read('src/style.css'),html=read('index.html');
   assert.match(html,/id="exportProject"[\s\S]*id="themeToggle"/);
   assert.match(style,/\.theme-toggle\{[^}]*margin-left:8px;margin-right:-8px/);
@@ -127,7 +127,23 @@ test('Veraltete Ergebnisse werden nicht exportiert und CSV-Namen sind keine Form
   assert.match(api.materialCsv(),/"1";"'=GRUPPE\(\)";"'\+FORMEL\(\)";"2";"m"/);assert.match(api.materialCsv(),/"Summen je Gruppe"[\s\S]*"'=GRUPPE\(\)";"2,0";"m"/);
   project.resultStale=true;assert.equal(api.calculationCsv(),null);assert.equal(api.materialCsv(),null);
   assert.match(app,/,calculation=calculationCsv\(\),materials=materialCsv\(\)/);
-  assert.match(app,/\$\('exportCsv'\)\.classList\.add\('hidden'\);\$\('exportMaterialsCsv'\)\.classList\.add\('hidden'\)/);
+  const sync=app.slice(app.indexOf('function syncCsvButtons('),app.indexOf('  const safeName=')).trim(),buttons={exportCsv:{},exportMaterialsCsv:{}};
+  const state=candidate=>{runInNewContext(`${sync};syncCsvButtons()`,{project:candidate,$:id=>buttons[id]});return [buttons.exportCsv,buttons.exportMaterialsCsv]};
+  for(const button of state({}))assert.ok(button.disabled&&/zuerst das Netz berechnen/.test(button.title));
+  for(const button of state({lastResult:{},resultStale:true}))assert.ok(button.disabled&&/veraltet/.test(button.title));
+  for(const button of state({lastResult:{},resultStale:false}))assert.ok(!button.disabled&&/exportieren$/.test(button.title));
+});
+
+test('Kälteträger-CSV folgt der Ergebnisansicht und nennt Strecken in Fließrichtung', () => {
+  const root={};runInNewContext(read('src/csv-export.js'),{window:root});
+  const nodes=[{id:'s',name:'Start'},{id:'t',name:'T-1'},{id:'k1',name:'K1'},{id:'k2',name:'K2'}];
+  // Der zweite Abzweig ist von der Kühlstelle aus gezeichnet.
+  const edges=[{id:'main',from:'s',to:'t'},{id:'a',from:'t',to:'k1'},{id:'b',from:'k2',to:'t'}];
+  const rows=edges.flatMap(edge=>['suction','liquid'].map(type=>({edgeId:edge.id,type,lengthM:1})));
+  const api=root.RohrRunnerCsv.create({getProject:()=>({name:'Netz',nodes,edges,lastResult:{mode:'secondary',secondary:{},settings:{},rows}}),catalog:{series:[]},version:()=>'',displaySizeLabel:()=>'',terminalRouteLength:()=>1,materialsElement:()=>null,
+    resultEdgeOrder:()=>({orderedEdges:[edges[1],edges[2],edges[0]],edgeNodes:new Map([['main',{parent:'s',child:'t'}],['a',{parent:'t',child:'k1'}],['b',{parent:'t',child:'k2'}]])})});
+  const lines=api.calculationCsv(true),start=lines.findIndex(row=>row[0]==='Nr.');
+  assert.deepEqual([...lines.slice(start+1,start+7)].map(row=>row.slice(0,4).join(' ')),['1 T-1 K1 Vorlauf','2 K1 T-1 Rücklauf','3 T-1 K2 Vorlauf','4 K2 T-1 Rücklauf','5 Start T-1 Vorlauf','6 T-1 Start Rücklauf']);
 });
 
 test('CSV stuft Grenzverstöße in beiden Betriebsarten gleich ein', () => {
@@ -153,7 +169,7 @@ test('Projekt- und PDF-Import haben Größen- und Komplexitätsgrenzen', async (
   const pdf=app.slice(app.indexOf('async function importPdfFile('),app.indexOf('  stage.addEventListener(\'dragover\'')).trim();
   const importPdf=runInNewContext(`(${pdf})`,{MAX_PDF_BYTES:25*1024*1024});
   await assert.rejects(importPdf({size:25*1024*1024+1,arrayBuffer:()=>{throw new Error('PDF wurde geladen')}}),/PDF ist zu groß/);
-  assert.match(app,/if\(file\.size>MAX_PROJECT_BYTES\)throw Error/);
+  assert.match(app,/if\(file\.size>\(packed\?MAX_PACKAGE_BYTES:MAX_PROJECT_BYTES\)\)throw Error/);
   assert.match(app,/if\(bytes\.byteLength>MAX_PDF_BYTES\)throw new Error/);
   const load=app.slice(app.indexOf('async function preparePdfDocument('),app.indexOf("  $('openPdf')")).trim();
   const old={destroy:()=>{}},next={getPage:async()=>({getViewport:()=>({width:12000,height:800})}),destroy(){this.destroyed=true}};
@@ -173,7 +189,7 @@ const switchHarness=(app,overrides={})=>{
     store:{get:async id=>id==='new'?{id:'new',settings:{},nodes:[],edges:[],revision:4}:null},revisions:new Map(),channel:null,windowId:'w',clearConflict(){},uid:()=>'pdf-1',currentPdfState:()=>({}),persistProject:async()=>{},
     canvas:{},zoomFrame:0,migrateTerminalRisers:()=>{},defaults:{},document:{querySelector:()=>null},renderAll:()=>{},updateScale:()=>{},fitSurface:()=>{},
     settingsFromUI:()=>({}),showResult:()=>{},clearResultsView:()=>{nodes.results.dataset.hasResult='';nodes.results.innerHTML='Berechnung starten'},
-    invalidate:()=>{},localStorage:{setItem:()=>{}},notifyError:message=>{ctx.error=message},updateHistoryButtons:()=>{},setProjectName:name=>{nodes.projectName.value=name},applySettingsToUI:()=>{},releasePdfStates:()=>{},...overrides};
+    invalidate:()=>{},syncCsvButtons:()=>{},localStorage:{setItem:()=>{}},notifyError:message=>{ctx.error=message},updateHistoryButtons:()=>{},setProjectName:name=>{nodes.projectName.value=name},applySettingsToUI:()=>{},releasePdfStates:()=>{},...overrides};
   const api=runInNewContext(`(()=>{let project={id:'old',nodes:[1],edges:[]},runId=3,calculationStatusTimer=1,history=['old'],future=['old'],selection={id:'old'},multiSelection=new Set(),projectHasBeenSaved=true,worker=null,pdfRenderTask=null,pdf=ctxPdf,pdfPage=null,pdfBytes=null,renderViewport=null,pdfName='alt.pdf',pdfKey=null,pdfId=0,pdfStates=new Map(),zoom=2,zoomTarget=2,pan={x:5,y:5},panTarget={x:5,y:5};${stop};${open};return {activateProject,switchProject,state:()=>({project,runId,history,future,selection,pdf,pdfName,zoomTarget})}})()`,{...ctx,ctxPdf:overrides.ctxPdf||null});
   return {api,ctx,nodes};
 };
@@ -185,7 +201,7 @@ test('Projektwechsel verwirft laufende Berechnungen und Undo aus anderen Projekt
   assert.equal(state.history.length,0);assert.equal(state.future.length,0);assert.equal(state.selection,null);
   assert.equal(ctx.pending.size,0);assert.equal(nodes.calculate.disabled,false);
   assert.equal(nodes.results.dataset.hasResult,'');assert.match(nodes.results.innerHTML,/Berechnung starten/);
-  assert.match(app,/validateProjectImport\(data\)\}catch\(err\)\{notifyError\('Projektdatei ungültig: /);
+  assert.match(app,/data=await readProjectFile\(file\)\}catch\(err\)\{notifyError\('Projekt konnte nicht geöffnet werden: /);
   assert.match(app,/await switchProject\(next,\{saved:replace,bytes:data\.pdfBase64/);
 });
 

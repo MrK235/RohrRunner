@@ -88,3 +88,25 @@ test('Gesamtbericht enthält Vorgaben, Ergebnisse und Material; Steigleitung ist
     }
   }
 });
+
+test('Plan-PDF benennt gedrehte Grundrisse, Kälteträger und fremde Buchstaben richtig', async () => {
+  const texts = async ({ rotate = 0, hasPlan = false, mode = 'refrigerant', name = 'Netz' }) => {
+    const pages = [], winAnsi = /^[\u0020-\u007e\u00a0-\u00ff–—„“”‚‘’•…€ŠšŽžŒœŸƒˆ˜†‡‰‹›™]*$/;
+    const font = { widthOfTextAtSize: (text, size) => { if (!winAnsi.test(text)) throw new Error('WinAnsi'); return text.length * size * .5; } };
+    const page = () => { const item = { text: [], drawText(text) { font.widthOfTextAtSize(text, 1); this.text.push(text); }, drawLine() {}, drawRectangle() {}, drawCircle() {}, drawPage() {} }; return item; };
+    const doc = { addPage() { const item = page(); pages.push(item); return item; }, insertPage(index) { const item = page(); pages.splice(index, 0, item); return item; }, embedFont: async () => font, setTitle() {}, setCreator() {}, setProducer() {}, embedPage: async () => ({}), save: async () => new Uint8Array([1]) };
+    const context = createContext({ window: { PDFLib: { PDFDocument: { create: async () => doc, load: async () => ({ getPage: () => ({}) }) }, StandardFonts: {}, rgb: () => 0 } } });
+    runInContext(pdfSource, context);
+    await context.window.RohrRunnerPlanPdf.create({ project: { name, nodes: [{ id: 'a', name: 'Start', type: 'start', x: 1, y: 1 }], edges: [], settings: { mode } }, renderViewport: { width: 100, height: 100 }, pdfPage: { rotate, view: [0, 0, 100, 100] }, hasPlan, currentResult: null, version: '' },
+      { sourceBytes: async () => null, edgePoints: () => [], riserMarkers: () => [], layoutLabels: () => ({ annotations: [], nodeLabels: new Map() }), format: String, settingText: key => ({ secondaryFluid: 'Wasser', fluid: 'R134a' })[key] });
+    return pages.map(item => item.text);
+  };
+  const upright = await texts({ hasPlan: true }), rotated = await texts({ hasPlan: true, rotate: 90 });
+  assert.equal(upright.length, 3); assert.ok(upright.at(-1).some(text => text.startsWith('Rohrnetz mit Grundriss')));
+  assert.equal(rotated.length, 2); assert.ok(!rotated.flat().some(text => text.includes('mit Grundriss')));
+  assert.ok(rotated.at(-1).some(text => text.includes('ohne Grundriss ausgegeben')));
+  assert.ok(upright.at(-1).includes('Leitung · Beschriftung SL / FL')); assert.ok(upright.at(-1).includes('Rohrnetz · Kältemittel R134a') || upright.flat().some(text => text.includes('Kältemittel R134a')));
+  const secondary = await texts({ mode: 'secondary' });
+  assert.ok(secondary.at(-1).includes('Leitung · Beschriftung VL / RL')); assert.ok(secondary.at(-1).includes('Rohrnetz · Kälteträgerkreis · Wasser'));
+  assert.ok((await texts({ name: 'Łódź Çeşme ≥ 5 北' })).at(-1).includes('Lódz Çesme >= 5 ?'));
+});

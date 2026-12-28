@@ -223,7 +223,7 @@ if (process.argv.includes('--stress')) {
       $: id => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); },
       performance, setInterval: () => 1, clearInterval() {}, setTool() {}, settingsFromUI: () => ({ ...base }),
       projectForCalculation: () => network(), ensureWorker: async () => ({ postMessage() {} }),
-      hideToast() {}, setCalculating() {}, syncSizingResetButton() {}, syncRiserButtons() {}, drawNetwork() {}, scheduleSave() {},
+      hideToast() {}, setCalculating() {}, syncSizingResetButton() {}, syncRiserButtons() {}, syncCsvButtons() {}, drawNetwork() {}, scheduleSave() {},
       showResult: result => { c.accepted = result; c.project.resultStale = false; }, accepted: null });
     runInContext(sourceFunction('abortWorkerJobs') + '\n' + sourceFunction('calculate') + '\n' + sourceFunction('invalidate'), c);
     c.calculate(); await Promise.resolve();
@@ -281,13 +281,14 @@ if (process.argv.includes('--stress')) {
     assert.ok(!('ec:suction' in status) && !('ec:liquid' in status), 'Unbeteiligter Kreis C wurde markiert.');
     const scope = {}; runInContext(read('src/csv-export.js'), createContext({ window: scope }));
     const csvOf = lastResult => scope.RohrRunnerCsv.create({ getProject: () => ({ ...net, name: 'Synthetisch', lastResult }), catalog, version: () => '',
-      displaySizeLabel: row => row.sizeId }).calculationCsv();
+      displaySizeLabel: row => row.sizeId, resultEdgeOrder: () => ({ orderedEdges: net.edges, edgeNodes: new Map() }) }).calculationCsv();
     const lines = csvOf(result).split('\r\n').map(line => line.replace(/^﻿/, '').split(';').map(cell => cell.replace(/^"|"$/g, '')));
     const pipeHeader = lines.findIndex(line => line[0] === 'Nr.'), pipeRows = lines.slice(pipeHeader + 1).filter(line => /^\d+$/.test(line[0]));
     const csvStatus = Object.fromEntries(pipeRows.map(line => [`${line[1]}>${line[2]}:${line[3]}`, line.at(-1)]));
     const flagged = Object.entries(csvStatus).filter(([, value]) => value && value !== 'OK' && value !== 'ok').map(([key]) => key).sort();
     const endRows = lines.slice(lines.findIndex(line => line[0] === 'Kühlstelle') + 1).filter(line => ['A', 'B', 'C'].includes(line[0]));
-    const label = { s: 'Start', j: 'j', a: 'A', b: 'B', c: 'C' }, keyOf = id => { const edge = net.edges.find(e => e.id === id.split(':')[0]); return `${label[edge.from]}>${label[edge.to]}:${id.endsWith(':suction') ? 'Vorlauf' : 'Rücklauf'}`; };
+    const label = { s: 'Start', j: 'j', a: 'A', b: 'B', c: 'C' }, // Die CSV nennt Strecken in Fließrichtung: Der Rücklauf läuft hier gegen die Zeichenrichtung.
+      keyOf = id => { const edge = net.edges.find(e => e.id === id.split(':')[0]); return id.endsWith(':suction') ? `${label[edge.from]}>${label[edge.to]}:Vorlauf` : `${label[edge.to]}>${label[edge.from]}:Rücklauf`; };
     assert.deepEqual(flagged, Object.keys(status).map(keyOf).sort(), 'CSV und Tabelle markieren unterschiedliche Leitungen.');
     assert.deepEqual(endRows.map(line => [line[0], line.at(-1) !== 'OK']), [['A', true], ['B', true], ['C', false]]);
     const onlyVelocity = engine.calculate(net, 1, { ...settings, secondaryPressureLimitKPa: 500 }, data, catalog);

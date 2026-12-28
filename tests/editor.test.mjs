@@ -228,7 +228,7 @@ test('Rohrangaben an senkrechter Leitung haben Vorrang vor Kühlstellennamen', (
   const sandbox = {
     baseScale: 1, zoom: 1, dirty: false,
     project: { nodes: [{ id: 's', type: 'start', name: 'Verbund', x: 100, y: 20 }, { id: 'e1', type: 'endpoint', name: 'Kühlstelle A', x: 100, y: 140 }, { id: 'e2', type: 'endpoint', name: 'Kühlstelle B', x: 230, y: 90 }], edges: [edge], lastResult: { rows: [{ edgeId: 'e', type: 'suction', sizeLabel: '16 × 1 mm', lengthM: 12 }, { edgeId: 'e', type: 'liquid', sizeLabel: '10 × 1 mm', lengthM: 12 }] } },
-    edgePoints: item => item.points, markerRadiusPx: () => 5, riserMarkers: () => [], RISER_RADIUS_PX: 8, labelWidth: text => text.length * 7,
+    edgePoints: item => item.points, markerRadiusPx: () => 5, riserMarkers: () => [], edgeLengthM: () => null, RISER_RADIUS_PX: 8, labelWidth: text => text.length * 7,
     format: (value, digits) => value.toFixed(digits),
     RohrKatalog: { series: [{ id: 'k65-inch-120bar', sizes: [{ odMm: 19.05, wallMm: 1.19, inch: '3/4' }, { odMm: 34.92, wallMm: 2.17, inch: '1 3/8' }] }] },
     RohrRunnerEngine: { sizeLabel: size => `${size.inch.replace(/\s+/g, '-')}"` },
@@ -364,7 +364,8 @@ test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente
   assert.doesNotMatch(app, /\$\('startBlank'\)/);
   assert.match(app, /function createStart\(point\).*name:'Start'.*setTool\('endpoint'\)/);
   assert.doesNotMatch(app, /showSaveFilePicker|prepareProjectDownload/);
-  assert.match(app, /async function exportProject\(\)\{try\{project\.name=.*?files=\[\{name:`\$\{base\}\.rohrrunner`,data:await projectFile\(\)\}/);
+  assert.match(app, /async function projectPackage\(\)\{project\.name=.*?files=\[\{name:`\$\{base\}\.rohrrunner`,data:await projectFile\(\)\}/);
+  assert.match(app, /exportProject=\(\)=>exportFile\('Projektpaket','-projektpaket\.zip','application\/zip',projectPackage\)/);
   assert.match(app, /document\.body\.append\(a\);a\.click\(\)/);
   assert.doesNotMatch(html, /id="saveDialog"/);
   assert.match(html, /id="confirmDialog"/);

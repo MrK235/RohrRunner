@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { compactSource } from './helpers/source.mjs';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { deflateRawSync } from 'node:zlib';
 
-const context = { window: {}, TextEncoder, Uint8Array, Uint32Array, DataView, Error };
+const context = { window: {}, TextEncoder, TextDecoder, Uint8Array, Uint32Array, DataView, Error, TypeError, Blob, DecompressionStream };
 runInNewContext(readFileSync(new URL('../src/zip.js', import.meta.url), 'utf8'), context);
-const create = context.window.RohrRunnerZip.create;
+const { create, isArchive, extract } = context.window.RohrRunnerZip;
 
 function unzipStored(archive) {
   const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
@@ -63,26 +64,23 @@ test('ZIP-Archiv unterstützt eine leere Dateiliste und begrenzt unzulässige Ei
 
 test('Projektpaket enthält die vollständige Projektdatei und genau ein Rohrnetz-PDF', async () => {
   const app = compactSource('src/app.js');
-  const exportFunction = app.match(/  async function exportProject\(\)\{[^\n]*\}/)?.[0];
+  const exportFunction = app.match(/  async function projectPackage\(\)\{[^\n]*\}/)?.[0];
   assert.ok(exportFunction, 'ZIP-Exportfunktion vorhanden');
   for (const withPdf of [false, true]) {
     const savedProject = { version: 1, name: 'Testnetz', nodes: [], edges: [], lastResult: { valid: true }, pdfBase64: withPdf ? 'JVBERi0=' : null };
-    let archive;
     const sandbox = {
       project: { name: 'Testnetz' },
-      $: () => ({ value: 'Testnetz' }), setSaveState() {},
+      $: () => ({ value: 'Testnetz' }),
       safeName: name => name,
       projectFile: async () => JSON.stringify(savedProject),
       calculationCsv: () => 'Berechnung',
       materialCsv: () => 'Material',
       pdfBytes: withPdf ? new Uint8Array([1]).buffer : null,
       planPdfBytes: async () => Uint8Array.from([7]),
-      RohrRunnerZip: { create },
-      download: async data => { archive = data; return true; },
-      notifyError: message => { throw new Error(message); }
+      RohrRunnerZip: { create }
     };
-    runInNewContext(`${exportFunction}\nglobalThis.runExport=exportProject`, sandbox);
-    await sandbox.runExport();
+    runInNewContext(`${exportFunction}\nglobalThis.runExport=projectPackage`, sandbox);
+    const archive = await sandbox.runExport();
     const files = unzipStored(archive);
     assert.deepEqual(JSON.parse(new TextDecoder().decode(files.get('Testnetz.rohrrunner'))), savedProject);
     assert.ok(files.has('Testnetz-berechnung.csv'));
@@ -91,4 +89,34 @@ test('Projektpaket enthält die vollständige Projektdatei und genau ein Rohrnet
     assert.equal([...files.keys()].filter(name => name.endsWith('.pdf')).length, 1, 'beide Pläne stehen in einem PDF');
     assert.equal([...files.get('Testnetz-rohrnetz.pdf')][0], 7);
   }
+});
+
+// Packt den ersten Eintrag eines gespeicherten Archivs um, wie es ein Dateimanager täte.
+function deflated(name, text, declared = null) {
+  const packed = deflateRawSync(Buffer.from(text)), archive = create([{ name, data: packed }]), view = new DataView(archive.buffer);
+  let end = archive.length - 22;
+  while (view.getUint32(end, true) !== 0x06054b50) end--;
+  const central = view.getUint32(end + 16, true), plain = new DataView(create([{ name, data: text }]).buffer);
+  view.setUint16(8, 8, true); view.setUint16(central + 10, 8, true);
+  view.setUint32(central + 16, plain.getUint32(14, true), true);
+  view.setUint32(central + 24, declared ?? Buffer.byteLength(text), true);
+  return archive;
+}
+
+test('Projektdatei lässt sich aus einem gespeicherten oder komprimierten Projektpaket lesen', async () => {
+  const text = `{"name":"Kühlraum","fill":"${'x'.repeat(5000)}"}`, read = async (archive, limit = 1e6) => new TextDecoder().decode(await extract(archive, '.rohrrunner', limit));
+  const stored = create([{ name: 'a-rohrnetz.pdf', data: 'PDF' }, { name: 'a.rohrrunner', data: text }]);
+  assert.ok(isArchive(stored)); assert.ok(!isArchive(new TextEncoder().encode(text)));
+  assert.equal(await read(stored), text);
+  assert.equal(await read(deflated('a.rohrrunner', text)), text);
+  assert.equal(await read(create([{ name: '__MACOSX/._a.rohrrunner', data: 'x' }, { name: 'a.rohrrunner', data: text }])), text);
+  await assert.rejects(read(create([{ name: 'a.pdf', data: 'x' }])), /enthält keine \.rohrrunner-Datei/);
+  await assert.rejects(read(create([{ name: 'a.rohrrunner', data: 'x' }, { name: 'b.rohrrunner', data: 'y' }])), /mehrere/);
+  await assert.rejects(read(stored, 100), /zu groß/);
+  await assert.rejects(read(deflated('a.rohrrunner', text, 10), 100), /zu groß/, 'falsche Größenangabe umgeht die Grenze nicht');
+  await assert.rejects(read(stored.slice(0, -30)), /beschädigt/);
+  const damaged = stored.slice(); damaged[damaged.length - 400] ^= 1;
+  await assert.rejects(read(damaged), /beschädigt/);
+  const broken = deflated('a.rohrrunner', text); broken[45] ^= 255; broken[46] ^= 255;
+  await assert.rejects(read(broken), /beschädigt/);
 });

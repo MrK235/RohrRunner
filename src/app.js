@@ -325,8 +325,7 @@
     $('calcBadge').className = 'badge draft';
     $('calcBadge').innerHTML = '<i></i> ENTWURF';
     $('calcBadge').title = '';
-    $('exportCsv').classList.add('hidden');
-    $('exportMaterialsCsv').classList.add('hidden');
+    syncCsvButtons();
     if ($('results').dataset.hasResult === '1') markResultsStale();
     syncSizingResetButton();
     syncRiserButtons();
@@ -496,8 +495,7 @@
     $('resultNotices').classList.add('hidden');
     $('calculationError').replaceChildren();
     $('calculationError').classList.add('hidden');
-    $('exportCsv').classList.add('hidden');
-    $('exportMaterialsCsv').classList.add('hidden');
+    syncCsvButtons();
   }
   function startEmpty() {
     project = fresh();
@@ -548,7 +546,7 @@
           for (const [action, label] of [
             ['open', 'Öffnen'],
             ['snapshot', 'Stand sichern'],
-            ['download', 'Herunterladen'],
+            ['export', 'Exportieren'],
             ['rename', 'Umbenennen'],
             ['delete', 'Löschen']
           ]) {
@@ -558,7 +556,7 @@
             button.dataset.projectAction = action;
             button.dataset.projectId = record.id;
             button.textContent = label;
-            if (action === 'download') button.title = 'Nur die .rohrrunner-Projektdatei herunterladen';
+            if (action === 'export') button.title = 'Nur die .rohrrunner-Projektdatei exportieren';
             actions.append(button);
           }
           row.append(info, actions);
@@ -1052,15 +1050,7 @@
           : [suction && shortSize(suction), liquid && shortSize(liquid)].filter(Boolean).join(' / ') +
             (suction || liquid ? ' mm' : ''),
         measured = rows.suction?.lengthM ?? rows.liquid?.lengthM,
-        length = Number.isFinite(measured)
-          ? measured
-          : project.calibration > 0
-            ? points
-                .slice(1)
-                .reduce((sum, p, i) => sum + Math.abs(p.x - points[i].x) + Math.abs(p.y - points[i].y), 0) *
-                project.calibration +
-              Math.max(0, Number(edge.extraLengthM) || 0)
-            : null,
+        length = Number.isFinite(measured) ? measured : edgeLengthM(edge),
         lengthText = Number.isFinite(length) ? `${format(length, 1)} m` : '';
       const segments = points
         .slice(1)
@@ -2306,18 +2296,7 @@
       const edge = project.edges.find(item => item.id === card.dataset.edgeCard),
         label = card.querySelector('.terminal-card-length strong');
       if (!edge || !label) continue;
-      const points = edgePoints(edge),
-        length =
-          project.calibration > 0
-            ? points
-                .slice(1)
-                .reduce(
-                  (sum, point, index) =>
-                    sum +
-                    (Math.abs(point.x - points[index].x) + Math.abs(point.y - points[index].y)) * project.calibration,
-                  Math.max(0, Number(edge.extraLengthM) || 0) + shownRiserLength(edge)
-                )
-            : null;
+      const length = edgeLengthM(edge);
       label.textContent = length === null ? '—' : `${format(length, 1)} m`;
     }
   }
@@ -2485,7 +2464,7 @@
       const state = edgeStatus.get(`${edge.id}:suction`);
       if (state) card.classList.add(state);
       card.innerHTML =
-        '<div class="edge-card-head"><b></b><span class="terminal-card-length">Länge <strong></strong></span></div><div class="edge-card-grid"><label>Zus. Rohrleitung<span class="field-unit"><input data-edge-field="extraLengthM" type="number" min="0" step="0.1" inputmode="decimal"><em>m</em></span></label><div class="terminal-riser edge-riser"><span>Steigleitung</span><input data-edge-riser="enabled" type="checkbox" aria-label="Steigleitung an Rohrstrecke: ja"><span>ja</span></div><label class="terminal-riser-length edge-riser-length">Länge<span class="field-unit"><input data-edge-riser="length" type="number" min="0" step="0.1" inputmode="decimal" aria-label="Steigleitungslänge der Rohrstrecke in Metern"><em>m</em></span></label></div><details class="edge-card-details"><summary>Weitere Rohrdaten</summary><div class="form-grid"><label class="edge-suction-size">Saugrohr<select data-edge-field="suctionSize"></select></label><label class="edge-liquid-size">Flüssigkeitsrohr<select data-edge-field="liquidSize"></select></label><label>SL-Höhendifferenz<span class="field-unit"><input data-edge-field="suctionDeltaZ" type="number" step="0.1"><em>m</em></span></label><label>FL-Höhendifferenz<span class="field-unit"><input data-edge-field="liquidDeltaZ" type="number" step="0.1"><em>m</em></span></label><label>Einzelwiderstand Σζ<span class="field-unit"><input data-edge-field="zeta" type="number" min="0" step="0.1"><em>—</em></span></label></div><p class="edge-note">Höhendifferenz mit Vorzeichen in Fließrichtung; SL zum Start.</p></details>';
+        '<div class="edge-card-head"><b></b><span class="terminal-card-length">Länge <strong></strong></span></div><div class="edge-card-grid"><label>Zus. Rohrleitung<span class="field-unit"><input data-edge-field="extraLengthM" type="number" min="0" step="0.1" inputmode="decimal"><em>m</em></span></label><label class="terminal-riser edge-riser"><span>Steigleitung</span><input data-edge-riser="enabled" type="checkbox" aria-label="Steigleitung an Rohrstrecke: ja"><span>ja</span></label><label class="terminal-riser-length edge-riser-length">Länge<span class="field-unit"><input data-edge-riser="length" type="number" min="0" step="0.1" inputmode="decimal" aria-label="Steigleitungslänge der Rohrstrecke in Metern"><em>m</em></span></label></div><details class="edge-card-details"><summary>Weitere Rohrdaten</summary><div class="form-grid"><label class="edge-suction-size">Saugrohr<select data-edge-field="suctionSize"></select></label><label class="edge-liquid-size">Flüssigkeitsrohr<select data-edge-field="liquidSize"></select></label><label>SL-Höhendifferenz<span class="field-unit"><input data-edge-field="suctionDeltaZ" type="number" step="0.1"><em>m</em></span></label><label>FL-Höhendifferenz<span class="field-unit"><input data-edge-field="liquidDeltaZ" type="number" step="0.1"><em>m</em></span></label><label>Einzelwiderstand Σζ<span class="field-unit"><input data-edge-field="zeta" type="number" min="0" step="0.1"><em>—</em></span></label></div><p class="edge-note">Höhendifferenz mit Vorzeichen in Fließrichtung; SL zum Start.</p></details>';
       card.querySelector('.edge-card-head b').textContent = `${from} ↔ ${to}`;
       card
         .querySelectorAll('.edge-riser,.edge-riser-length')
@@ -2532,18 +2511,7 @@
         card.querySelector('.edge-suction-size').firstChild.textContent = 'Vorlauf';
         card.querySelector('.edge-liquid-size').firstChild.textContent = 'Rücklauf';
       }
-      const points = edgePoints(edge),
-        length =
-          project.calibration > 0
-            ? points
-                .slice(1)
-                .reduce(
-                  (sum, point, index) =>
-                    sum +
-                    (Math.abs(point.x - points[index].x) + Math.abs(point.y - points[index].y)) * project.calibration,
-                  Math.max(0, Number(edge.extraLengthM) || 0) + shownRiserLength(edge)
-                )
-            : null;
+      const length = edgeLengthM(edge);
       card.querySelector('.terminal-card-length strong').textContent = length === null ? '—' : `${format(length, 1)} m`;
       for (const field of card.querySelectorAll('[data-edge-field]')) {
         const key = field.dataset.edgeField;
@@ -2646,6 +2614,18 @@
   // der eingetragene Wert bleibt für den Kältemittelkreis erhalten.
   function shownRiserLength(edge) {
     return currentSettings.mode === 'secondary' ? 0 : riserLengthFor(edge);
+  }
+  // Länge einer Rohrstrecke aus Zeichnung, Zusatz- und Steigleitung; null ohne Maßstab.
+  function edgeLengthM(edge) {
+    if (!(project.calibration > 0)) return null;
+    const points = edgePoints(edge);
+    return points
+      .slice(1)
+      .reduce(
+        (sum, point, index) =>
+          sum + (Math.abs(point.x - points[index].x) + Math.abs(point.y - points[index].y)) * project.calibration,
+        Math.max(0, Number(edge.extraLengthM) || 0) + shownRiserLength(edge)
+      );
   }
   function riserLengthFor(edge) {
     return edge.pipeRiser ? Math.max(0, Number(edge.pipeRiserLengthM) || 0) : 0;
@@ -3525,7 +3505,7 @@
           ]
         : []),
       [
-        'Druckverlust kritischer Kreis',
+        'Druckverlust ungünstigster Kreis',
         `${format(result.secondary.worstCircuitPressureDropKPa, 1)} / ${format(result.secondary.pressureDropLimitKPa, 1)} kPa`
       ]
     ];
@@ -3767,13 +3747,12 @@
     const box = $('results');
     box.replaceChildren();
     project.lastResult = result;
+    syncCsvButtons();
     renderEdges();
     renderMaterialList(result);
     syncSizingResetButton();
     if (result.mode === 'secondary') {
       renderSecondaryResult(result, box);
-      $('exportCsv').classList.remove('hidden');
-      $('exportMaterialsCsv').classList.remove('hidden');
       if (!RohrStoffdaten.secondaryInfo(result.secondary.fluid).manufacturer)
         $('secondaryFreezeNote').textContent =
           `Gefrierpunkt des Stoffdatenmodells: ${format(result.secondary.freezeTemperatureC, 1)} °C. Handelsinhibitoren, Rohrdruckgrenzen und konkrete Werkstofffreigaben sind nicht geprüft.`;
@@ -3912,8 +3891,6 @@
       endpoints.append(el);
     }
     box.append(endpoints, pipeGroup);
-    $('exportCsv').classList.remove('hidden');
-    $('exportMaterialsCsv').classList.remove('hidden');
     drawNetwork();
     scheduleSave();
     setInspectorTab('panelResults');
@@ -4098,8 +4075,7 @@
       '<div class="result-placeholder"><span>◌</span><p>Berechnung zurückgesetzt. Netz bei Bedarf neu berechnen.</p></div>';
     $('materials').innerHTML =
       '<div class="result-placeholder"><span>◌</span><p>Nach der Berechnung erscheinen hier die summierten Materialgrößen.</p></div>';
-    $('exportCsv').classList.add('hidden');
-    $('exportMaterialsCsv').classList.add('hidden');
+    syncCsvButtons();
     renderEdges();
     invalidate();
     setInspectorTab('panelCalculation');
@@ -4123,29 +4099,43 @@
     terminalRouteLength,
     materialsElement: () => $('materials')
   });
-  async function exportCsv() {
-    const csv = calculationCsv();
-    if (csv) await download(csv, `${safeName(project.name)}-berechnung.csv`, 'text/csv;charset=utf-8');
+  // Gemeinsamer Ablauf aller Exporte: erzeugen, ausgeben, einheitlich melden. Der Speicherstatus bleibt
+  // davon unberührt, denn ein Export ersetzt nicht das Speichern des Projekts.
+  let exportRunning = false;
+  async function exportFile(label, suffix, type, build, baseName) {
+    if (exportRunning) return false;
+    exportRunning = true;
+    try {
+      const content = await build();
+      if (!content) throw new Error('Zuerst das Netz berechnen.');
+      const name = safeName(baseName ?? project.name) + suffix,
+        outcome = await download(content, name, type);
+      if (outcome) toast(`${label} ${outcome}: ${name}`);
+      return Boolean(outcome);
+    } catch (error) {
+      notifyError(`${label} konnte nicht exportiert werden: ${error?.message || error}`);
+      return false;
+    } finally {
+      exportRunning = false;
+    }
   }
-  async function exportMaterialCsv() {
-    const csv = materialCsv();
-    if (csv) await download(csv, `${safeName(project.name)}-materialliste.csv`, 'text/csv;charset=utf-8');
-  }
+  const exportCsv = () =>
+    exportFile('Berechnungs-CSV', '-berechnung.csv', 'text/csv;charset=utf-8', () => calculationCsv());
+  const exportMaterialCsv = () =>
+    exportFile('Material-CSV', '-materialliste.csv', 'text/csv;charset=utf-8', () => materialCsv());
+  const exportPlanPdf = () => exportFile('Rohrnetz-PDF', '-rohrnetz.pdf', 'application/pdf', () => planPdfBytes());
+  const exportProject = () => exportFile('Projektpaket', '-projektpaket.zip', 'application/zip', projectPackage);
+  // Liefert, was mit der Datei geschehen ist, oder '' bei Abbruch im Speicherdialog.
   async function download(content, name, type) {
     const invoke = window.__TAURI__?.core?.invoke;
     if (typeof invoke === 'function') {
       const bytes = content instanceof Uint8Array ? content : new TextEncoder().encode(String(content));
       const extension = name.match(/\.([^.]+)$/)?.[1]?.toLowerCase() || 'bin';
-      try {
-        // Rohdaten statt JSON-Zahlenliste: bei großen Plänen ein Vielfaches weniger Speicher.
-        const saved = await invoke('save_export_file', bytes, {
-          headers: {'x-default-name': encodeURIComponent(name), 'x-extension': encodeURIComponent(extension)}
-        });
-        return saved !== null;
-      } catch (error) {
-        notifyError('Datei konnte nicht gespeichert werden: ' + (error?.message || error));
-        return false;
-      }
+      // Rohdaten statt JSON-Zahlenliste: bei großen Plänen ein Vielfaches weniger Speicher.
+      const saved = await invoke('save_export_file', bytes, {
+        headers: {'x-default-name': encodeURIComponent(name), 'x-extension': encodeURIComponent(extension)}
+      });
+      return saved === null ? '' : 'gespeichert';
     }
     const blob = new Blob([content], {type}),
       url = URL.createObjectURL(blob),
@@ -4159,7 +4149,22 @@
       a.remove();
       URL.revokeObjectURL(url);
     }, 60000);
-    return true;
+    return 'wird heruntergeladen';
+  }
+  // Ohne aktuelles Ergebnis bleiben die CSV-Schaltflächen sichtbar, aber gesperrt, und nennen den Grund.
+  function syncCsvButtons() {
+    const reason = !project.lastResult
+      ? 'zuerst das Netz berechnen'
+      : project.resultStale
+        ? 'Ergebnis veraltet, zuerst neu berechnen'
+        : '';
+    for (const [id, label] of [
+      ['exportCsv', 'Berechnung als CSV exportieren'],
+      ['exportMaterialsCsv', 'Materialliste als CSV exportieren']
+    ]) {
+      $(id).disabled = Boolean(reason);
+      $(id).title = reason ? `${label} · ${reason}` : label;
+    }
   }
   const safeName = name => (name || 'RohrRunner').replace(/[\\/:*?"<>|]+/g, '-');
   const toBase64 = bytes => {
@@ -4168,7 +4173,8 @@
     return btoa(binary);
   };
   const MAX_PDF_BYTES = 25 * 1024 * 1024,
-    MAX_PROJECT_BYTES = 50 * 1024 * 1024;
+    MAX_PROJECT_BYTES = 50 * 1024 * 1024,
+    MAX_PACKAGE_BYTES = 100 * 1024 * 1024;
   function validateProjectImport(data) {
     if (
       !data ||
@@ -4262,22 +4268,16 @@
       2
     );
   }
-  async function exportProject() {
-    try {
-      project.name = $('projectName').value.trim() || 'Neues Rohrnetz';
-      const base = safeName(project.name),
-        files = [{name: `${base}.rohrrunner`, data: await projectFile()}],
-        calculation = calculationCsv(),
-        materials = materialCsv();
-      if (calculation) files.push({name: `${base}-berechnung.csv`, data: calculation});
-      if (materials) files.push({name: `${base}-materialliste.csv`, data: materials});
-      files.push({name: `${base}-rohrnetz.pdf`, data: await planPdfBytes()});
-      const archive = RohrRunnerZip.create(files);
-      if (await download(archive, `${base}-projektpaket.zip`, 'application/zip'))
-        setSaveState('saved', 'Projektpaket erstellt');
-    } catch (error) {
-      notifyError('Projektpaket konnte nicht erstellt werden: ' + (error?.message || error));
-    }
+  async function projectPackage() {
+    project.name = $('projectName').value.trim() || 'Neues Rohrnetz';
+    const base = safeName(project.name),
+      files = [{name: `${base}.rohrrunner`, data: await projectFile()}],
+      calculation = calculationCsv(),
+      materials = materialCsv();
+    if (calculation) files.push({name: `${base}-berechnung.csv`, data: calculation});
+    if (materials) files.push({name: `${base}-materialliste.csv`, data: materials});
+    files.push({name: `${base}-rohrnetz.pdf`, data: await planPdfBytes()});
+    return RohrRunnerZip.create(files);
   }
   async function resetProject(skipConfirm = false) {
     if (
@@ -4345,8 +4345,7 @@
     $('results').dataset.hasResult = '';
     $('results').innerHTML =
       '<div class="result-placeholder"><span>◌</span><p>Berechnung starten, um Rohrgrößen und Druckverluste zu ermitteln.</p></div>';
-    $('exportCsv').classList.add('hidden');
-    $('exportMaterialsCsv').classList.add('hidden');
+    syncCsvButtons();
     $('materials').innerHTML =
       '<div class="result-placeholder"><span>◌</span><p>Nach der Berechnung erscheinen hier die summierten Materialgrößen.</p></div>';
     $('pdfCanvas').width = 1;
@@ -4370,20 +4369,43 @@
     const file = e.target.files[0];
     if (!file) return;
     e.target.value = '';
+    await openProjectFile(file);
+  };
+  // Liest eine .rohrrunner-Datei; aus einem exportierten Projektpaket wird die enthaltene Projektdatei genommen.
+  async function readProjectFile(file) {
+    const packed = RohrRunnerZip.isArchive(new Uint8Array(await file.slice(0, 4).arrayBuffer()));
+    if (file.size > (packed ? MAX_PACKAGE_BYTES : MAX_PROJECT_BYTES))
+      throw Error(
+        packed ? 'Projektpaket ist zu groß (maximal 100 MiB).' : 'Projektdatei ist zu groß (maximal 50 MiB).'
+      );
+    const text = packed
+      ? new TextDecoder().decode(
+          await RohrRunnerZip.extract(new Uint8Array(await file.arrayBuffer()), '.rohrrunner', MAX_PROJECT_BYTES)
+        )
+      : await file.text();
     let data;
     try {
-      if (file.size > MAX_PROJECT_BYTES) throw Error('Projektdatei ist zu groß (maximal 50 MiB).');
-      data = JSON.parse(await file.text());
-      validateProjectImport(data);
+      data = JSON.parse(text);
+    } catch {
+      throw Error('Die Datei ist keine RohrRunner-Projektdatei.');
+    }
+    validateProjectImport(data);
+    return data;
+  }
+  // Liefert true, wenn das Projekt geöffnet wurde.
+  async function openProjectFile(file) {
+    let data;
+    try {
+      data = await readProjectFile(file);
     } catch (err) {
-      notifyError('Projektdatei ungültig: ' + (err.message || 'Datei konnte nicht gelesen werden.'));
-      return;
+      notifyError('Projekt konnte nicht geöffnet werden: ' + (err.message || 'Datei konnte nicht gelesen werden.'));
+      return false;
     }
     try {
       await persistProject();
     } catch (err) {
       notifyError('Aktuelles Projekt konnte nicht gespeichert werden; Import abgebrochen. ' + (err?.message || ''));
-      return;
+      return false;
     }
     try {
       const {
@@ -4406,7 +4428,7 @@
           'Ersetzen',
           'Als Kopie'
         );
-        if (!choice) return;
+        if (!choice) return false;
         replace = choice === 'accept';
       }
       next.id = replace ? existing.id : 'rr-' + crypto.randomUUID();
@@ -4418,6 +4440,7 @@
         name: data.name || 'Importiertes Netz'
       });
       if (replace) revisions.set(next.id, existing.revision);
+      $('welcomeScreen').classList.add('welcome-hidden');
       toast(
         project.nodes.some(node => node.type === 'endpoint')
           ? 'Projekt importiert. Für aktuelle Werte neu berechnen.'
@@ -4427,10 +4450,30 @@
           ? {label: 'Netz berechnen', run: () => runCalculation()}
           : null
       );
+      return true;
     } catch (err) {
       notifyError('Import fehlgeschlagen; das bisherige Projekt bleibt geöffnet. ' + (err?.message || ''));
+      return false;
     }
-  };
+  }
+  const isPdfFile = file => file.type === 'application/pdf' || /\.pdf$/i.test(file.name),
+    isProjectFile = file => /\.(rohrrunner|rohrtanplan|zip)$/i.test(file.name);
+  // Öffnet eine abgelegte Datei als Grundriss oder Projekt; true bei Erfolg.
+  async function openDroppedFile(files) {
+    const file = [...files].find(item => isPdfFile(item) || isProjectFile(item));
+    if (!file) {
+      toast('Bitte eine PDF-Datei, eine .rohrrunner-Datei oder ein Projektpaket ablegen.');
+      return false;
+    }
+    if (!isPdfFile(file)) return openProjectFile(file);
+    try {
+      await importPdfFile(file);
+      return true;
+    } catch (error) {
+      notifyError('PDF konnte nicht geöffnet werden: ' + error.message);
+      return false;
+    }
+  }
   $('projectsButton').onclick = () => {
     $('projectsDialog').showModal();
     renderProjectList()?.then(() => $('projectList').querySelector('[data-project-action="open"]')?.focus());
@@ -4479,17 +4522,24 @@
       return;
     }
     try {
+      // Beim geöffneten Projekt gehören noch nicht gespeicherte Änderungen dazu.
+      if (id === project.id && ['snapshot', 'export'].includes(action)) await persistProject();
       const record = await store.get(id);
       if (!record) return;
       if (action === 'snapshot') {
-        if (id === project.id) await persistProject();
         await store.snapshot(id);
         renderProjectList();
         toast('Projektstand gesichert und in der Projektliste wiederherstellbar.');
         return;
       }
-      if (action === 'download') {
-        await download(storedProjectFile(record), `${safeName(record.name)}.rohrrunner`, 'application/json');
+      if (action === 'export') {
+        await exportFile(
+          'Projektdatei',
+          '.rohrrunner',
+          'application/json',
+          () => storedProjectFile(record),
+          record.name
+        );
         return;
       }
       if (action === 'save-rename') {
@@ -4520,7 +4570,7 @@
         renderProjectList();
       }
     } catch (error) {
-      toast(error.message || 'Projekt konnte nicht verwaltet werden.');
+      notifyError(error.message || 'Projekt konnte nicht verwaltet werden.');
     }
   });
   $('projectList').addEventListener('keydown', e => {
@@ -4554,6 +4604,12 @@
     syncWelcomeModal();
   };
   $('welcomeProjects').onclick = () => $('projectsButton').click();
+  $('welcomeOpen').onclick = () => {
+    const topbar = document.querySelector('.topbar');
+    topbar.inert = false;
+    $('projectFile').click();
+    syncWelcomeModal();
+  };
   $('projectList').addEventListener(
     'click',
     e => {
@@ -4601,20 +4657,9 @@
     e.preventDefault();
     e.stopPropagation();
     welcome.classList.remove('is-file-over');
-    const file = [...e.dataTransfer.files].find(
-      item => item.type === 'application/pdf' || item.name.toLowerCase().endsWith('.pdf')
-    );
-    if (!file) {
-      toast('Bitte eine PDF-Datei ablegen.');
-      return;
-    }
-    try {
-      await importPdfFile(file);
-      welcome.classList.add('welcome-hidden');
-      fitSurface();
-    } catch (error) {
-      notifyError('PDF konnte nicht geöffnet werden: ' + error.message);
-    }
+    if (!(await openDroppedFile(e.dataTransfer.files))) return;
+    welcome.classList.add('welcome-hidden');
+    fitSurface();
   });
   document.querySelectorAll('.inspector-tab').forEach((button, index, buttons) => {
     button.onclick = () => setInspectorTab(button.dataset.panel);
@@ -5049,15 +5094,7 @@
   stage.addEventListener('drop', async e => {
     e.preventDefault();
     $('dropHint').classList.add('hidden');
-    const file = [...e.dataTransfer.files].find(
-      f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
-    );
-    if (!file) return toast('Bitte eine PDF-Datei ablegen.');
-    try {
-      await importPdfFile(file);
-    } catch (error) {
-      notifyError('PDF konnte nicht geöffnet werden: ' + error.message);
-    }
+    await openDroppedFile(e.dataTransfer.files);
   });
   let pdfPage = null,
     pdfRenderVersion = 0;
@@ -5214,17 +5251,7 @@
           document.querySelector(`select[data-setting="${key}"]`)?.selectedOptions[0]?.textContent.trim()
       }
     );
-  $('exportPlanPdf').onclick = async () => {
-    try {
-      await download(
-        await planPdfBytes(),
-        `${safeName(project.name)}-rohrnetz${pdfBytes ? '-mit-grundriss' : ''}.pdf`,
-        'application/pdf'
-      );
-    } catch (error) {
-      toast(error.message || 'Plan-PDF konnte nicht erstellt werden.');
-    }
-  };
+  $('exportPlanPdf').onclick = exportPlanPdf;
   $('calibrate').onclick = () => {
     if ($('calDialog').open) $('calDialog').close('cancel');
     $('calDialog').returnValue = '';

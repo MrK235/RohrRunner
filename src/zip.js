@@ -82,5 +82,74 @@
     }
     return archive;
   }
-  window.RohrRunnerZip = {create};
+  const isArchive = bytes => bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4;
+  async function inflate(data, limit) {
+    if (typeof DecompressionStream !== 'function')
+      throw new Error('Dieser Browser kann das ZIP-Archiv nicht entpacken. Bitte zuerst selbst entpacken.');
+    const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(),
+      parts = [];
+    let size = 0;
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      size += value.length;
+      // Die Größenangabe im Archiv kann falsch sein; begrenzt wird deshalb beim Entpacken.
+      if (size > limit) {
+        reader.cancel().catch(() => {});
+        throw new Error('Datei im ZIP-Archiv ist zu groß.');
+      }
+      parts.push(value);
+    }
+    const result = new Uint8Array(size);
+    let cursor = 0;
+    for (const part of parts) {
+      result.set(part, cursor);
+      cursor += part.length;
+    }
+    return result;
+  }
+  // Liefert den Inhalt der einzigen Datei mit dieser Endung. limit begrenzt die entpackte Größe in Bytes.
+  async function extract(archive, extension, limit) {
+    const broken = () => new Error('ZIP-Archiv ist beschädigt.'),
+      view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength),
+      decoder = new TextDecoder();
+    // Das Verzeichnis steht am Ende, dahinter höchstens ein Kommentar von 65535 Bytes.
+    let end = archive.length - 22;
+    const first = Math.max(0, end - 0xffff);
+    while (end >= first && view.getUint32(end, true) !== 0x06054b50) end--;
+    if (end < first) throw broken();
+    const matches = [];
+    let offset = view.getUint32(end + 16, true);
+    for (let i = view.getUint16(end + 10, true); i > 0; i--) {
+      if (offset + 46 > archive.length || view.getUint32(offset, true) !== 0x02014b50) throw broken();
+      const nameLength = view.getUint16(offset + 28, true),
+        name = decoder.decode(archive.subarray(offset + 46, offset + 46 + nameLength));
+      // Von macOS gepackte Archive enthalten zusätzlich Begleitdateien.
+      if (name.toLowerCase().endsWith(extension) && !name.startsWith('__MACOSX/')) matches.push(offset);
+      offset += 46 + nameLength + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+    }
+    if (!matches.length) throw new Error(`Das ZIP-Archiv enthält keine ${extension}-Datei.`);
+    if (matches.length > 1) throw new Error(`Das ZIP-Archiv enthält mehrere ${extension}-Dateien.`);
+    const [entry] = matches,
+      method = view.getUint16(entry + 10, true),
+      packedSize = view.getUint32(entry + 20, true),
+      local = view.getUint32(entry + 42, true);
+    if (view.getUint16(entry + 8, true) & 1) throw new Error('Verschlüsselte ZIP-Archive werden nicht unterstützt.');
+    if (view.getUint32(entry + 24, true) > limit) throw new Error('Datei im ZIP-Archiv ist zu groß.');
+    if (local + 30 > archive.length || view.getUint32(local, true) !== 0x04034b50) throw broken();
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    if (start + packedSize > archive.length) throw broken();
+    const packed = archive.subarray(start, start + packedSize);
+    if (method !== 0 && method !== 8) throw new Error('Komprimierung des ZIP-Archivs wird nicht unterstützt.');
+    // Fehlerhafte Deflate-Daten meldet der Browser als TypeError.
+    const data =
+      method === 8
+        ? await inflate(packed, limit).catch(error => {
+            throw error instanceof TypeError ? broken() : error;
+          })
+        : packed;
+    if (crc32(data) !== view.getUint32(entry + 16, true)) throw broken();
+    return data;
+  }
+  window.RohrRunnerZip = {create, isArchive, extract};
 })();

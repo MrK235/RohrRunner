@@ -17,29 +17,48 @@
     doc.setTitle(`${project.name || 'Rohrnetz'} · Rohrnetz`);
     doc.setCreator('RohrRunner');
     doc.setProducer('RohrRunner');
-    // Helvetica kennt nur WinAnsi: Pfeile und Sonderzeichen ersetzen
-    const safeCache = new Map(),
+    // Helvetica kennt nur WinAnsi. Andere lateinische Buchstaben verlieren ihr Zusatzzeichen (ź wird z),
+    // Symbole erhalten eine lesbare Entsprechung; nur was dann noch fehlt, wird zum Fragezeichen.
+    const substitutes = {
+        '↔': '–',
+        '→': '->',
+        '↑': '^',
+        Δ: 'd',
+        '≈': '~',
+        '≤': '<=',
+        '≥': '>=',
+        '−': '-',
+        μ: 'µ',
+        '\u202f': ' ',
+        Ł: 'L',
+        ł: 'l',
+        Đ: 'D',
+        đ: 'd',
+        Ħ: 'H',
+        ħ: 'h',
+        ı: 'i',
+        ẞ: 'SS'
+      },
+      safeCache = new Map(),
+      encodable = text => {
+        try {
+          font.widthOfTextAtSize(text, 1);
+          return true;
+        } catch {
+          return false;
+        }
+      },
       safe = text =>
-        String(text ?? '')
-          .replace(/[↔]/g, '–')
-          .replace(/[→]/g, '->')
-          .replace(/[↑]/g, '^')
-          .replace(/Δ/g, 'd')
-          .replace(/≈/g, '~')
-          .split('')
-          .map(ch => {
-            if (!safeCache.has(ch)) {
-              let ok = true;
-              try {
-                font.widthOfTextAtSize(ch, 1);
-              } catch {
-                ok = false;
-              }
-              safeCache.set(ch, ok);
-            }
-            return safeCache.get(ch) ? ch : '?';
-          })
-          .join('');
+        Array.from(String(text ?? '').normalize('NFC'), ch => {
+          if (!safeCache.has(ch))
+            safeCache.set(
+              ch,
+              [substitutes[ch] ?? ch, ch.normalize('NFD').replace(/\p{M}/gu, '')].find(
+                option => option && encodable(option)
+              ) ?? '?'
+            );
+          return safeCache.get(ch);
+        }).join('');
     const ink = rgb(0.1, 0.19, 0.22),
       muted = rgb(0.36, 0.44, 0.47),
       pipe = rgb(0.02, 0.55, 0.42),
@@ -49,9 +68,17 @@
       now = new Date(),
       pad2 = n => String(n).padStart(2, '0'),
       stamp = `${pad2(now.getDate())}.${pad2(now.getMonth() + 1)}.${now.getFullYear()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-    const medium = secondary
-      ? `Kälteträgerkreis · ${result?.fluid || ''}`
-      : `Kältemittel ${result?.fluid || project.settings?.fluid || ''}`;
+    const fluidName =
+        result?.fluid ||
+        tools.settingText?.(secondary ? 'secondaryFluid' : 'fluid') ||
+        (secondary ? '' : project.settings?.fluid) ||
+        '',
+      medium = secondary
+        ? ['Kälteträgerkreis', fluidName].filter(Boolean).join(' · ')
+        : `Kältemittel ${fluidName}`.trim(),
+      // Gedrehte Seiten lassen sich nicht unterlegen; dort bleibt es bei einem Plan mit entsprechendem Hinweis.
+      withFloorPlan = Boolean(state.hasPlan && pdfPage),
+      plans = withFloorPlan && rotation === 0 ? [false, true] : [false];
     const drawPlan = async hasBackground => {
       // Ausschnitt: Begrenzungsrahmen des Netzes mit Rand, sonst ganze Zeichenfläche
       const points = [
@@ -100,34 +127,23 @@
       };
       if (hasBackground) {
         const source = await PDFDocument.load(await sourceBytes()),
-          sourcePage = source.getPage(0);
-        if (rotation === 0) {
-          const view = pdfPage.view || [0, 0, vw, vh],
-            embedded = await doc.embedPage(sourcePage, {
-              left: view[0] + box.x0,
-              right: view[0] + box.x1,
-              bottom: view[3] - box.y1,
-              top: view[3] - box.y0
-            });
-          page.drawPage(embedded, {x: ox, y: oy, width: bw * s, height: bh * s});
-        } else
-          page.drawText(safe('Hinweis: Gedrehte PDF-Seiten werden ohne Grundriss ausgegeben.'), {
-            x: margin,
-            y: pageH - margin + 6,
-            size: 7,
-            font,
-            color: muted
+          view = pdfPage.view || [0, 0, vw, vh],
+          embedded = await doc.embedPage(source.getPage(0), {
+            left: view[0] + box.x0,
+            right: view[0] + box.x1,
+            bottom: view[3] - box.y1,
+            top: view[3] - box.y0
           });
-        if (rotation === 0)
-          page.drawRectangle({
-            x: ox,
-            y: oy,
-            width: bw * s,
-            height: bh * s,
-            color: white,
-            opacity: 0.58
-          });
-      }
+        page.drawPage(embedded, {x: ox, y: oy, width: bw * s, height: bh * s});
+        page.drawRectangle({x: ox, y: oy, width: bw * s, height: bh * s, color: white, opacity: 0.58});
+      } else if (withFloorPlan && rotation !== 0)
+        page.drawText(safe('Hinweis: Gedrehte PDF-Seiten werden ohne Grundriss ausgegeben.'), {
+          x: margin,
+          y: pageH - margin + 6,
+          size: 7,
+          font,
+          color: muted
+        });
       page.drawRectangle({
         x: ox,
         y: oy,
@@ -237,7 +253,13 @@
         thickness: 2.4,
         color: pipe
       });
-      page.drawText(safe('Leitung · Beschriftung SL / FL'), {x: legendX + 97, y: top - 12, size: 8, font, color: ink});
+      page.drawText(safe(`Leitung · Beschriftung ${secondary ? 'VL / RL' : 'SL / FL'}`), {
+        x: legendX + 97,
+        y: top - 12,
+        size: 8,
+        font,
+        color: ink
+      });
       page.drawText(safe('Länge in m · Rohrmaße in mm'), {x: legendX + 97, y: top - 23, size: 8, font, color: muted});
       if (riserMarkers.length)
         page.drawText(safe('S = Steigleitung auf Strecke; Lage offen'), {
@@ -268,9 +290,6 @@
         });
       });
     };
-    // Gedrehte Seiten lassen sich nicht unterlegen; dort genügt ein Plan mit entsprechendem Hinweis.
-    const withFloorPlan = Boolean(state.hasPlan && pdfPage),
-      plans = !withFloorPlan ? [false] : rotation === 0 ? [false, true] : [true];
     for (const hasBackground of plans) await drawPlan(hasBackground);
     // Bericht in A4 hochkant vor den Plänen, mit den Farben und Linien des Plans.
     // Ergebnisse und Material stammen aus denselben aufbereiteten Zeilen wie die CSV-Ausgaben.
@@ -746,7 +765,8 @@
           ...column(lines, 'Reynolds-Zahl', 48, {head: 'Reynolds'}),
           ...column(lines, 'Status', 50, {align: 'left', state: true})
         ],
-        lines.rows
+        lines.rows,
+        'Reihenfolge von der Kühlstelle zum Start, Bezeichnung der Strecke in Fließrichtung.'
       );
     // Eingaben je Strecke nur, wo sie vom Standard abweichen; der Rest steht im Hinweis darunter.
     const nodesById = new Map(project.nodes.map(node => [node.id, node])),
