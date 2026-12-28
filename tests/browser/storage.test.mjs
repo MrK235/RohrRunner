@@ -135,7 +135,7 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       const names = () => app.page.$$eval('.project-row', rows => rows.filter(row => row.offsetHeight).map(row => row.querySelector('b').firstChild.textContent).sort());
       const search = async text => { await app.page.$eval('#projectSearch', input => { input.focus(); input.select(); }); await app.page.keyboard.press('Backspace'); await app.page.keyboard.type(text); };
       const top = () => app.page.$eval('#projectSearch', input => input.getBoundingClientRect().top);
-      await app.click('#projectsButton'); await app.page.waitForSelector('.project-row');
+      await app.projectList();
       // Die Öffnungsanimation verschiebt den Dialog kurz.
       await app.page.$eval('#projectsDialog', async dialog => { await Promise.all(dialog.getAnimations().map(animation => animation.finished)); });
       const all = await names(), start = await top();
@@ -158,8 +158,8 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.value('#projectSearch'), '');
       assert.equal(await app.count('#projectsDialog[open]'), 1, 'Escape leert zuerst die Suche');
       assert.equal((await names()).length, all.length + 1);
-      await search('süd'); await app.click('#projectsDialog .dialog-actions [data-close]'); await app.click('#projectsButton');
-      await app.page.waitForFunction(count => document.querySelectorAll('.project-row:not([hidden])').length === count, {}, all.length + 1);
+      await search('süd'); await app.click('#projectsDialog .dialog-actions [data-close]'); await app.projectList();
+      assert.equal((await names()).length, all.length + 1);
       assert.equal(await app.value('#projectSearch'), '', 'erneutes Öffnen zeigt wieder alle Projekte');
       await app.page.focus('#projectSearch'); await app.page.keyboard.press('Escape');
       assert.equal(await app.count('#projectsDialog[open]'), 0);
@@ -168,7 +168,7 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       await app.sample();
       await app.field('#projectName', 'Markt Süd');
       await saved(app);
-      await app.click('#projectsButton'); await app.page.waitForSelector('.project-row.current .project-current');
+      await app.projectList();
       await app.click('.project-row.current [data-project-action="rename"]');
       assert.equal(await app.value('.project-rename'), 'Markt Süd');
       await app.page.keyboard.press('End'); await app.page.keyboard.type(' 2'); await app.page.keyboard.press('Enter');

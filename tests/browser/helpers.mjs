@@ -94,6 +94,12 @@ export async function openApp(session, { width = 1440, height = 900 } = {}) {
       await page.keyboard.type(String(value));
       await page.keyboard.press('Tab');
     },
+    // Beim Öffnen wird die Liste neu gezeichnet; danach liegt der Fokus auf dem ersten „Öffnen“. Vorher
+    // gefundene Zeilen können bereits ersetzt sein.
+    async projectList() {
+      await app.click('#projectsButton');
+      await page.waitForFunction(() => document.activeElement?.dataset.projectAction === 'open');
+    },
     // Öffnet ein Projekt aus der Liste des Startbildschirms. Die Liste wird beim Öffnen des Dialogs neu
     // gezeichnet; Suchen und Klicken müssen deshalb in einem Schritt geschehen.
     async openProject(name = '') {

@@ -44,7 +44,7 @@ test('Export und Öffnen im Browser', { concurrency: parallel(4) }, async t => {
         assert.equal(await message(app, new RegExp(`^${label} wird heruntergeladen: `)), false);
         assert.equal(await app.text('#saveState'), 'Gespeichert');
       }
-      await app.click('#projectsButton'); await app.page.waitForSelector('.project-row');
+      await app.projectList();
       assert.equal(await exported(app, '[data-project-action="export"]'), 'Neues Rohrnetz.rohrrunner');
       assert.equal(await message(app, /^Projektdatei wird heruntergeladen: /), false);
     }),
