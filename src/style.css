@@ -224,7 +224,8 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .theme-toggle .theme-half{fill:currentColor;stroke:none}
 .riser-dialog{width:min(600px,calc(100vw - 32px));padding:24px}
 .riser-dialog h2{margin:11px 0 4px}
-.riser-dialog #riserCurrent{margin:0 0 12px;color:var(--label);font:var(--fs-xs) var(--mono)}
+.riser-tools{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;margin:0 0 10px}
+.riser-dialog #riserCurrent{flex:1 1 auto;margin:0;color:var(--label);font:var(--fs-xs) var(--mono)}
 .riser-calc-badge{min-height:35px;margin:0 auto 0 0;border:1px solid var(--line-strong);justify-content:center;gap:6px;white-space:nowrap}
 .riser-calc-badge span{font-size:var(--fs-xs);letter-spacing:.04em}
 .riser-calc-badge small{font:var(--fs-xs) var(--mono);color:#9aadb1;padding-left:7px;border-left:1px solid var(--line-strong)}
@@ -281,8 +282,9 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .riser-value strong{margin-left:auto;color:var(--heading);font:600 15px var(--mono);white-space:nowrap}
 .riser-value strong.word{color:inherit;font:inherit}
 .riser-value small{margin-left:2px;font-size:10px;font-weight:400}
-.riser-value.ok i{background:var(--ok)}.riser-value.low i{background:var(--low)}
-.riser-value.ok strong{color:var(--ok)}.riser-value.low strong{color:var(--low)}
+/* Die Form nennt die Richtung auch ohne Farbe: Pfeil nach unten zu langsam, nach oben zu schnell. */
+.riser-value.ok i{background:var(--ok)}.riser-value:is(.low,.high) i{width:9px;height:8px;margin:0 -1px;border-radius:0;background:var(--low);clip-path:polygon(0 0,100% 0,50% 100%)}.riser-value.high i{clip-path:polygon(50% 0,100% 100%,0 100%)}
+.riser-value.ok strong{color:var(--ok)}.riser-value:is(.low,.high) strong{color:var(--low)}
 .riser-note{margin:12px 0 0!important;font-size:var(--fs-xs)!important}
 .riser-dialog .dialog-actions{margin-top:20px;flex-wrap:wrap}
 @media(max-width:640px){

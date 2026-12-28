@@ -142,7 +142,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.count('#riserPreview.ok'), 1);
       assert.equal(await app.count('#riserCalcBadge.valid'), 1);
       const before = await app.text('#riserPreview');
-      const smaller = await app.page.$eval('#riserSize', select => select.options[select.selectedIndex - 1].value);
+      const smaller = await app.page.$eval('#riserSize', select => { const auto = select.selectedOptions[0].textContent.replace(' auto', ' mm'), sizes = [...select.options]; return sizes[sizes.findIndex(option => option.textContent === auto) - 1].value; });
       await app.page.select('#riserSize', smaller);
       await checked();
       assert.notEqual(await app.text('#riserPreview'), before);
@@ -174,6 +174,57 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.text('.riser-open:not(.success):not([hidden])'), 'Steigleitung prüfen');
       await app.setting('mode', 'secondary');
       assert.equal(await app.count('#network .riser-marker'), 0);
+    }),
+    sub('Steigleitungsdialog prüft beide Grenzen, setzt zurück und entfernt', async app => {
+      await app.sample();
+      await app.click('#tabTerminals');
+      const index = await app.page.$$eval('.edge-card', cards => cards.findIndex(card => /Start/.test(card.querySelector('b').textContent)));
+      await (await app.page.$$('.edge-card [data-edge-riser="enabled"]'))[index].click();
+      await (await app.page.$$('.edge-card [data-edge-riser="length"]'))[index].click({ clickCount: 3 }); await app.page.keyboard.type('4'); await app.page.keyboard.press('Tab');
+      await app.setting('minPartLoadPercent', '100');
+      await app.calculate();
+      const checked = () => app.page.waitForFunction(() => !document.getElementById('riserApply').disabled),
+        open = async () => { await app.click('#network .riser-marker'); await checked(); },
+        success = () => app.page.$eval('#network .riser-marker', item => item.classList.contains('success'));
+      await open();
+      assert.equal(await app.text('#riserLimits'), '7,0 bis 30,0');
+      assert.equal(await app.value('#riserSize'), 'auto');
+      assert.match(await app.page.$eval('#riserSize', select => select.selectedOptions[0].textContent), /^\d+ × [\d,]+ auto$/);
+      // Unverändert übernehmen legt die Größe nicht fest.
+      await app.click('#riserApply'); await open();
+      assert.equal(await app.value('#riserSize'), 'auto');
+      await app.page.select('#riserSize', '28x1.5'); await checked();
+      assert.equal(await app.count('#riserPreview.limit .riser-value.high'), 1);
+      assert.match(await app.text('#riserStatus'), /Höchstgeschwindigkeit überschritten/);
+      assert.equal(await app.count('#riserCalcBadge.warning'), 1);
+      await app.click('#riserApply');
+      assert.equal(await success(), false, 'zu schnell ist nicht in Ordnung');
+      // Zurücksetzen gilt erst mit dem Übernehmen.
+      await open();
+      await app.page.$eval('#riserLength', input => { input.focus(); input.select(); }); await app.page.keyboard.type('6');
+      await app.click('#riserReset'); await checked();
+      assert.deepEqual([await app.value('#riserSize'), await app.value('#riserLength')], ['auto', '4']);
+      assert.equal(await app.count('#riserPreview.ok'), 1);
+      await app.click('#riserDialog .dialog-actions [data-close]'); await open();
+      assert.equal(await app.value('#riserSize'), '28x1.5', 'Abbrechen verwirft das Zurücksetzen');
+      await app.click('#riserTabDouble'); await checked();
+      await app.click('#riserReset'); await checked();
+      assert.equal(await app.page.$eval('#riserTabSingle', tab => tab.getAttribute('aria-selected')), 'true');
+      await app.click('#riserApply'); await open();
+      assert.equal(await app.value('#riserSize'), 'auto');
+      // Entfernen rechnet neu und lässt sich zurücknehmen.
+      const settled = () => app.page.waitForFunction(() => document.querySelector('#calcBadge.valid, #calcBadge.warning'));
+      await app.click('#riserRemove');
+      assert.equal(await app.count('#riserDialog[open]'), 0);
+      await settled();
+      assert.equal(await app.count('#network .riser-marker'), 0);
+      assert.equal(await app.text('#toastText'), 'Steigleitung entfernt.');
+      await app.click('#tabTerminals');
+      const field = async name => (await app.page.$$eval(`.edge-card [data-edge-riser="${name}"]`, inputs => inputs.map(input => input.type === 'checkbox' ? input.checked : input.value)))[index];
+      assert.deepEqual([await field('enabled'), await field('length')], [false, '0']);
+      await app.click('#toastAction');
+      assert.equal(await app.count('#network .riser-marker'), 1);
+      assert.deepEqual([await field('enabled'), await field('length')], [true, '4']);
     }),
     sub('Doppelte Steigleitung wird im Reiter ausgelegt und erscheint in allen Listen', async app => {
       await app.sample();
