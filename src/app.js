@@ -4220,8 +4220,7 @@
         materials = materialCsv();
       if (calculation) files.push({name: `${base}-berechnung.csv`, data: calculation});
       if (materials) files.push({name: `${base}-materialliste.csv`, data: materials});
-      files.push({name: `${base}-rohrnetz.pdf`, data: await planPdfBytes(false)});
-      if (pdfBytes) files.push({name: `${base}-rohrnetz-mit-grundriss.pdf`, data: await planPdfBytes(true)});
+      files.push({name: `${base}-rohrnetz.pdf`, data: await planPdfBytes()});
       const archive = RohrRunnerZip.create(files);
       if (await download(archive, `${base}-projektpaket.zip`, 'application/zip'))
         setSaveState('saved', 'Projektpaket erstellt');
@@ -5143,7 +5142,7 @@
       [baseScale, zoom] = saved;
     }
   }
-  const planPdfBytes = (withPdf = true) =>
+  const planPdfBytes = () =>
     RohrRunnerPlanPdf.create(
       {
         project,
@@ -5162,8 +5161,7 @@
         materialRows: () => materialCsv(true),
         settingText: key =>
           document.querySelector(`select[data-setting="${key}"]`)?.selectedOptions[0]?.textContent.trim()
-      },
-      withPdf
+      }
     );
   $('exportPlanPdf').onclick = async () => {
     try {

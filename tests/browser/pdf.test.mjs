@@ -50,7 +50,7 @@ test('PDF und Direktstart', { concurrency: parallel(3) }, async t => {
         const doc = await PDFLib.PDFDocument.load(await blobs[0].arrayBuffer());
         return { size: blobs[0].size, pages: doc.getPageCount() };
       });
-      assert.equal(exported.pages, 2);
+      assert.equal(exported.pages, 3, 'Bericht, Plan ohne und Plan mit Grundriss');
       assert.ok(exported.size > 2000);
       await app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert');
       await app.page.reload({ waitUntil: 'load' });
