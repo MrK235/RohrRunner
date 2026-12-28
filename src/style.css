@@ -408,7 +408,10 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .result-table-header span{text-align:center;white-space:nowrap}
 .result-section-title{display:block;width:100%;padding:4px 6px 3px;text-align:left}
 .result-section-title b{display:block;font-size:var(--fs-xs);line-height:1.35;overflow-wrap:anywhere}
-.result-title-row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding-right:6px;margin-bottom:2px}
+.result-title-row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-bottom:2px}
+.result-length{box-sizing:border-box;flex:none;padding-right:6px;text-align:right}
+/* Name und Länge teilen sich den Rest gleich, damit der Steigleitungsknopf mittig steht. */
+.result-title-row:has(.riser-open:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
 .pipe-results{margin-top:14px}
 .result-group>summary{margin-bottom:6px}
 .result-metric{white-space:nowrap;font:var(--fs-xs) var(--mono);color:#c5d2d4}
@@ -428,6 +431,10 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
   .endpoint-table-header:not(.secondary-endpoint-table *)>:first-child,.endpoint-result:not(.secondary-endpoint-result)>b{grid-column:1/-1}
 }
 @container results (max-width:330px){
+  /* Neben dem mittigen Knopf bliebe zu wenig Platz für den Namen: Er bekommt eine eigene Zeile. */
+  .result-title-row:has(.riser-open:not([hidden])){row-gap:0}
+  .result-title-row:has(.riser-open:not([hidden])) .result-section-title{grid-column:1/-1}
+  .riser-open{grid-column:2;margin-top:0}
   .secondary-endpoint-table .endpoint-table-header,.secondary-endpoint-result{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:3px}
   .secondary-endpoint-table .endpoint-table-header>:first-child,.secondary-endpoint-result>b{grid-column:1/-1}
   .endpoint-result>span,.endpoint-result .unit,.result-line-values .result-metric,.result-line-values .unit{font-size:.625rem}

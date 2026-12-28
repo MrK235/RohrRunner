@@ -20,8 +20,11 @@ test('Oberfläche im Browser', { concurrency: parallel(4) }, async t => {
   await Promise.all([
     ...['refrigerant', 'secondary'].map(mode => sub(`Ergebnistabelle passt in jede Leistenbreite: ${mode}`, async app => {
       await app.sample();
+      await app.click('#tabTerminals');
+      await app.click('.edge-card [data-edge-riser="enabled"]'); await app.field('.edge-card [data-edge-riser="length"]', '4');
       await app.setting('mode', mode);
       await app.calculate();
+      assert.equal(await app.count('.riser-open:not([hidden])'), mode === 'refrigerant' ? 1 : 0);
       for (const width of [300, 340, 390, 430, 490, 600]) {
         await setWidth(app, width);
         assert.deepEqual(await overflowing(app), [], `${width} px`);
@@ -30,6 +33,10 @@ test('Oberfläche im Browser', { concurrency: parallel(4) }, async t => {
           const size = line.querySelector('select').getBoundingClientRect(), values = line.querySelector('.result-line-values').getBoundingClientRect();
           return values.top >= size.bottom && Math.abs(values.left - size.left) < 1 && values.right <= size.right + 1;
         })), `${width} px: Messwerte unter der Rohrgröße`);
+        assert.ok(await app.page.$$eval('.riser-open:not([hidden])', buttons => buttons.every(button => {
+          const box = button.getBoundingClientRect(), card = button.closest('.result-section').getBoundingClientRect();
+          return Math.abs((box.left + box.right) / 2 - (card.left + card.right) / 2) < 2;
+        })), `${width} px: Steigleitungsknopf mittig`);
         assert.equal(await app.page.$eval('.result-table', element => element.scrollWidth > element.clientWidth + 1), false, `${width} px scrollt`);
       }
     })),

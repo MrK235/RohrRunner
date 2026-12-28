@@ -3869,14 +3869,13 @@
       });
       const titleRow = document.createElement('div');
       titleRow.className = 'result-title-row';
-      titleRow.append(title, resultLength(sl?.lengthM ?? fl?.lengthM));
       const riserButton = document.createElement('button');
       riserButton.type = 'button';
       riserButton.className = 'riser-open';
       riserButton.title = 'Steigleitung ansehen und ändern';
       setRiserButton(riserButton, edge, result);
       riserButton.onclick = () => openRiserDialog(edge);
-      titleRow.append(riserButton);
+      titleRow.append(title, riserButton, resultLength(sl?.lengthM ?? fl?.lengthM));
       group.append(titleRow, body);
       table.append(group);
     }

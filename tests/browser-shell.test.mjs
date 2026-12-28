@@ -314,7 +314,7 @@ test('Steigleitung ist ohne gesonderte Prüfung grün, wenn das aktuelle Ergebni
 test('Rohrstrecken zeigen Gesamtlänge und nur normale Geschwindigkeiten samt Steigleitungsbutton', () => {
   const app=compactSource('src/app.js');
   const result=app.slice(app.indexOf('function showResult('),app.indexOf('const endpoints=document.createElement',app.indexOf('function showResult(')));
-  assert.match(result,/titleRow\.append\(title,resultLength\(sl\?\.lengthM\?\?fl\?\.lengthM\)\)/);
+  assert.match(result,/titleRow\.append\(title,riserButton,resultLength\(sl\?\.lengthM\?\?fl\?\.lengthM\)\)/);
   assert.match(result,/resultLine\(selectFor\('suction',sl\),\[\[format\(sl\?\.temperatureDropK,2\),'K',dropState\('suction'\)\],\[format\(sl\?\.velocityMS,1\),'m\/s',velocityState\]\]\)/);
   assert.match(result,/resultLine\(selectFor\('liquid',fl\),\[\[format\(fl\?\.temperatureDropK,2\),'K',dropState\('liquid'\)\],\[format\(fl\?\.velocityMS,1\),'m\/s',''\]\]\)/);
   assert.doesNotMatch(result,/riserVelocityMinMS|\+ ↑/);
