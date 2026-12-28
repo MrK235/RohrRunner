@@ -535,8 +535,8 @@ test('Steigleitungsdialog zeigt je Leitung die passenden Geschwindigkeiten und d
   const app=compactSource('src/app.js'),html=read('index.html');
   const values=app.slice(app.indexOf('function riserReadings('),app.indexOf('  const narrowRiser=')).trim(),preview=app.slice(app.indexOf('function riserSummary('),app.indexOf('  function openRiserDialog(')).trim();
   const current={textContent:''},drawn=[],format=(v,d)=>Number.isFinite(v)?v.toFixed(d):'—';
-  const {riserReadings:readings,renderRiserPreview:render}=runInNewContext(`(()=>{${values}${preview};return {riserReadings,renderRiserPreview}})()`,{$:()=>current,displaySizeLabel:()=>'22 × 1 mm',format,drawRiserFigure:(...args)=>drawn.push(args)});
-  const plain=value=>JSON.parse(JSON.stringify(value)),settings={minVelocityMS:7,simultaneity:1};
+  const {riserReadings:readings,renderRiserPreview:render}=runInNewContext(`(()=>{${values}${preview};return {riserReadings,renderRiserPreview}})()`,{$:()=>current,RISER_ISSUES:['oil-return','riser-velocity'],displaySizeLabel:()=>'22 × 1 mm',format,drawRiserFigure:(...args)=>drawn.push(args)});
+  const plain=value=>JSON.parse(JSON.stringify(value)),settings={minVelocityMS:7,maxVelocityMS:30,simultaneity:1};
   const row={edgeId:'e',type:'suction',lengthM:9,riserLengthM:3,riserVelocityMinMS:8.4,temperatureDropK:0.42};
   const double={edgeId:'d',type:'suction',lengthM:9,riserLengthM:3,riserDouble:true,riserVelocityMinMS:6.2,riserSmallVelocityMS:6.2,riserLargeVelocityMS:15.6,partLoadVelocityMS:8.6,partLoadKW:5,partLoadSmallOnly:true};
   // Einfache Steigleitung: ohne Teillast, als Hinweis und als vorgegebenes Kriterium
@@ -547,13 +547,20 @@ test('Steigleitungsdialog zeigt je Leitung die passenden Geschwindigkeiten und d
   assert.equal(readings(row,{...settings,simultaneity:0.5}).single[0][0],'Auslegung','unter Gleichzeitigkeit 1 ist es der kleinste Lastfall');
   // Doppelte Steigleitung: jede Leitung wird einzeln bewertet
   assert.deepEqual(plain(readings(double,settings)),{small:[['Volllast',6.2,'low'],['Teillast 5.0\u00a0kW',8.6,'ok']],large:[['Volllast',15.6,'ok'],['Teillast','Öl verschließt','off']]});
+  // Zu schnell: gezeigt wird der größte Wert, je Leitung und auch bei Teillast.
+  assert.deepEqual(plain(readings({...row,riserVelocityMinMS:29.1,riserVelocityMaxMS:30.8},settings)).single[0],['Volllast',30.8,'high']);
+  const fast=plain(readings({...double,riserSmallVelocityMS:9,riserSmallVelocityMaxMS:9.5,riserLargeVelocityMaxMS:31,partLoadVelocityMS:34,partLoadVelocityMaxMS:35},settings));
+  assert.deepEqual([fast.small[0],fast.small[1],fast.large[0]],[['Volllast',9,'ok'],['Teillast 5.0\u00a0kW',35,'high'],['Volllast',31,'high']]);
   assert.equal(readings({...double,partLoadSmallOnly:false},settings).large[1][1],'bleibt offen');
   assert.equal(readings({...double,partLoadVelocityMS:undefined},settings).large[1][1],'immer 100 %');
   const result={settings,rows:[row,double],issues:[]};
-  render(result,'e');assert.equal(drawn.at(-1)[0],'ok');assert.match(drawn.at(-1)[1],/^✓ .*eingehalten$/);assert.equal(drawn.at(-1)[2],row);
+  render(result,'e');assert.equal(drawn.at(-1)[0],'ok');assert.match(drawn.at(-1)[1],/^✓ .*innerhalb der Grenzen$/);assert.equal(drawn.at(-1)[2],row);
   render(result,'d');assert.match(current.textContent,/2 × 3\.0 m/);
   result.issues=[{type:'oil-return',edgeId:'e',severity:'check'}];render(result,'e');assert.equal(drawn.at(-1)[0],'check');
   result.issues=[{type:'oil-return',edgeId:'e',severity:'critical'}];render(result,'e');assert.equal(drawn.at(-1)[0],'limit');assert.match(drawn.at(-1)[1],/kritisch/);
+  result.issues=[{type:'riser-velocity',edgeId:'e',severity:'critical'}];render(result,'e');assert.equal(drawn.at(-1)[0],'limit');assert.match(drawn.at(-1)[1],/^! Höchstgeschwindigkeit überschritten$/);
+  result.issues=[{type:'riser-velocity',edgeId:'e',severity:'check'},{type:'oil-return',edgeId:'e',severity:'check'}];render(result,'e');assert.equal(drawn.at(-1)[0],'check');assert.match(drawn.at(-1)[1],/zu langsam und zu schnell/i);
+  result.issues=[{type:'velocity',edgeId:'e',severity:'critical'}];render(result,'e');assert.equal(drawn.at(-1)[0],'ok','das Saugrohr wird nicht hier bewertet');
   render(result,'fehlt');assert.deepEqual(plain(drawn.at(-1)),['limit','! Kein Ergebnis für diese Rohrstrecke.']);
   assert.doesNotMatch(html,/riserCheck|riser-fields/);
   // Die Felder stehen fest im Dialog und werden nicht bei jeder Zeichnung neu erzeugt.
@@ -569,7 +576,7 @@ test('Steigleitung prüft mit Laufstatus und übernimmt erst nach gesondertem Kl
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},project={edges:[edge],lastResult:{rows:[]},resultStale:false,calibration:1};
   let closed=0;const dialog={_runId:0,dataset:{edgeId:'e'},open:true,close(){closed++;this.open=false}},size={value:'18x1'},length={value:'3,5',setAttribute(name,value){this[name]=value}},applyButton={disabled:true},drawn=[],badge={},pending=[],candidates=[];
   const result={valid:true,rows:[{edgeId:'e',type:'suction'}],issues:[]},jobs=new Map();let saved=0,shown=0,now=100,tick;
-  const ctx={project,$:id=>({riserDialog:dialog,riserSize:size,riserLength:length,riserApply:applyButton,riserCalcBadge:badge})[id],Editor:{parseDecimal:v=>Number(v.replace(',','.'))},
+  const ctx={project,RISER_ISSUES:['oil-return','riser-velocity'],RISER_SIZE_KEYS:['riserSizeId','riserSmallSizeId','riserLargeSizeId'],$:id=>({riserDialog:dialog,riserSize:size,riserLength:length,riserApply:applyButton,riserCalcBadge:badge})[id],Editor:{parseDecimal:v=>Number(v.replace(',','.'))},
     projectForCalculation:()=>({edges:[{id:'e'}]}),settingsFromUI:()=>({}),RohrStoffdaten:{load:()=>{throw Error('Worker erwartet')}},
     RohrRunnerEngine:{},RohrKatalog:{},remember:()=>saved++,showResult:()=>shown++,updateLengthDisplays:()=>{},renderRiserPreview:()=>{},drawRiserFigure:(...args)=>drawn.push(args),
     ensureWorker:async()=>({postMessage:payload=>candidates.push(payload)}),pending:jobs,
@@ -593,6 +600,12 @@ test('Steigleitung prüft mit Laufstatus und übernimmt erst nach gesondertem Kl
   jobs.get(candidates[3].id).callback({...result,valid:false,issues:[{type:'oil-return',edgeId:'e'}]});await low;
   assert.match(badge.className,/warning/);assert.match(badge.innerHTML,/PRÜFUNG ABGESCHLOSSEN/);
   assert.equal(saved,1);
+  // „auto“ legt keine Größe fest; nach dem Zurücksetzen verschwinden auch die Größen der doppelten Ausführung.
+  Object.assign(edge,{riserSmallSizeId:'12x1',riserLargeSizeId:'15x1',pipeRiserDouble:true});size.value='auto';dialog._reset=true;
+  const automatic=check();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal('riserSizeId' in candidates[4].project.edges[0],false);
+  jobs.get(candidates[4].id).callback(result);await automatic;apply();
+  assert.deepEqual(JSON.parse(JSON.stringify(edge)),{id:'e',pipeRiser:true,pipeRiserLengthM:4});
 });
 
 test('PWA cached ausschließlich App-Dateien und keine Fehlerseiten', async () => {
