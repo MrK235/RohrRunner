@@ -8,7 +8,7 @@ test.after(() => session.stop());
 // Zellen, deren Inhalt breiter ist als ihr Platz oder die aus der Seitenleiste ragen.
 const overflowing = app => app.page.evaluate(() => {
   const panel = document.getElementById('results').getBoundingClientRect();
-  return [...document.querySelectorAll('#results .result-table-header>*, #results .result-section-row>*, #results .endpoint-table-header>*, #results .endpoint-result>*')]
+  return [...document.querySelectorAll('#results .result-table-header>*, #results .result-title-row>*, #results .result-line-values, #results .result-metric, #results .endpoint-table-header>*, #results .endpoint-result>*')]
     .filter(cell => { const box = cell.getBoundingClientRect(), range = document.createRange(); range.selectNodeContents(cell); const content = range.getBoundingClientRect();
       return box.width && (content.width > box.width + 1 || box.right > panel.right + 1 || box.left < panel.left - 1); })
     .map(cell => `${cell.parentElement.className}: ${cell.textContent.trim().slice(0, 30)}`);
@@ -22,9 +22,14 @@ test('Oberfläche im Browser', { concurrency: parallel(4) }, async t => {
       await app.sample();
       await app.setting('mode', mode);
       await app.calculate();
-      for (const width of [340, 390, 430, 490, 600]) {
+      for (const width of [300, 340, 390, 430, 490, 600]) {
         await setWidth(app, width);
         assert.deepEqual(await overflowing(app), [], `${width} px`);
+        // Messwerte stehen in jeder Breite direkt unter ihrer Rohrgröße.
+        assert.ok(await app.page.$$eval('.result-line', lines => lines.length && lines.every(line => {
+          const size = line.querySelector('select').getBoundingClientRect(), values = line.querySelector('.result-line-values').getBoundingClientRect();
+          return values.top >= size.bottom && Math.abs(values.left - size.left) < 1 && values.right <= size.right + 1;
+        })), `${width} px: Messwerte unter der Rohrgröße`);
         assert.equal(await app.page.$eval('.result-table', element => element.scrollWidth > element.clientWidth + 1), false, `${width} px scrollt`);
       }
     })),

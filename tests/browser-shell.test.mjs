@@ -314,11 +314,11 @@ test('Steigleitung ist ohne gesonderte Prüfung grün, wenn das aktuelle Ergebni
 test('Rohrstrecken zeigen Gesamtlänge und nur normale Geschwindigkeiten samt Steigleitungsbutton', () => {
   const app=compactSource('src/app.js');
   const result=app.slice(app.indexOf('function showResult('),app.indexOf('const endpoints=document.createElement',app.indexOf('function showResult(')));
-  assert.match(result,/unitNode\(format\(sl\?\.lengthM\?\?fl\?\.lengthM,1\),'m'\)/);
-  assert.match(result,/<span>Länge<\/span>/);
-  assert.match(result,/velocity\.innerHTML=`<span class=\"\$\{velocityState\}\">SL \$\{format\(sl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span><span>FL \$\{format\(fl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span>`/);
+  assert.match(result,/titleRow\.append\(title,resultLength\(sl\?\.lengthM\?\?fl\?\.lengthM\)\)/);
+  assert.match(result,/resultLine\(selectFor\('suction',sl\),\[\[format\(sl\?\.temperatureDropK,2\),'K',dropState\('suction'\)\],\[format\(sl\?\.velocityMS,1\),'m\/s',velocityState\]\]\)/);
+  assert.match(result,/resultLine\(selectFor\('liquid',fl\),\[\[format\(fl\?\.temperatureDropK,2\),'K',dropState\('liquid'\)\],\[format\(fl\?\.velocityMS,1\),'m\/s',''\]\]\)/);
   assert.doesNotMatch(result,/riserVelocityMinMS|\+ ↑/);
-  assert.match(read('src/style.css'),/\.riser-open\{[^}]*margin:6px 2px 0 0/);
+  assert.match(read('src/style.css'),/\.riser-open\{[^}]*margin:4px 0 0/);
 });
 
 test('Steigleitung bleibt in Berechnung, CSV und Materialmengen als zusätzliche Sauglänge erhalten', () => {

@@ -115,7 +115,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await lengths(), plain);
       await app.calculate();
       const shown = await app.page.$$eval('.edge-card .terminal-card-length strong', items => items.map(item => item.textContent).sort()),
-        calculated = await app.page.$$eval('#results .length-cell', items => items.map(item => item.textContent).sort());
+        calculated = await app.page.$$eval('#results .result-length', items => items.map(item => item.textContent).sort());
       assert.deepEqual(shown, calculated, 'Liste und Ergebnis zeigen dieselben Längen');
       await app.setting('mode', 'refrigerant');
       assert.equal(await lengths(), withRiser);

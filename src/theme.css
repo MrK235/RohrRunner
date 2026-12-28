@@ -204,10 +204,8 @@ html[data-theme="light"] .result-section:hover,
 html[data-theme="light"] .endpoint-result:hover { filter: none; }
 html[data-theme="light"] .endpoint-result b { color: #26373d; }
 html[data-theme="light"] .endpoint-result span,
-html[data-theme="light"] .velocity-cell>small,
 html[data-theme="light"] .result-section-title small { color: #52676d; }
-html[data-theme="light"] .result-cell,
-html[data-theme="light"] .velocity-cell { color: #26373d; }
+html[data-theme="light"] .result-metric { color: #26373d; }
 
 html[data-theme="light"] .secondary-summary-item { background: #f4f8f8; border-color: #d2dcdf; }
 html[data-theme="light"] .secondary-summary-item b,
@@ -340,7 +338,6 @@ html[data-theme="light"] #dimPlan.active { color: #066a4e; background: #d8eee6; 
 .theme-toggle .theme-icon-dark path { transform: translate(0.9px, -0.9px); }
 
 /* Einheiten direkt hinter den Werten; Tabellenköpfe einreihig. */
-.result-cell .unit, .endpoint-result .unit, .velocity-cell .unit { font-style: normal; color: var(--muted-text); font-size: var(--fs-2xs); white-space: nowrap; }
+.result-metric .unit, .endpoint-result .unit { font-style: normal; color: var(--muted-text); font-size: var(--fs-2xs); white-space: nowrap; }
 
-html[data-theme="light"] .result-cell.metric-cell.limit,
-html[data-theme="light"] .velocity-cell span.limit { color: #9a5200; }
+html[data-theme="light"] .result-metric.limit { color: #9a5200; }

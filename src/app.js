@@ -3548,7 +3548,7 @@
     const header = document.createElement('div');
     header.className = 'result-table-header';
     header.innerHTML =
-      '<span>Länge</span><span>VL</span><span>RL</span><span>Δp VL</span><span>Δp RL</span><span>v</span>';
+      '<div class="result-line-values"><span>Δp VL</span><span>v VL</span></div><div class="result-line-values"><span>Δp RL</span><span>v RL</span></div>';
     table.append(header);
     for (const edge of orderedEdges) {
       const rows = byEdge.get(edge.id);
@@ -3570,22 +3570,7 @@
         updateSelection();
         drawNetwork();
       };
-      const unitNode = (v, u) => {
-          const f = document.createDocumentFragment();
-          f.append(v);
-          const i = document.createElement('i');
-          i.className = 'unit';
-          i.textContent = ' ' + u;
-          f.append(i);
-          return f;
-        },
-        cell = (kind, content) => {
-          const el = document.createElement('div');
-          el.className = `result-cell ${kind}`;
-          el.append(content);
-          return el;
-        },
-        sizeSelect = (type, row) => {
+      const sizeSelect = (type, row) => {
           const select = document.createElement('select');
           select.className = `result-size-select ${type}`;
           select.setAttribute('aria-label', `${type === 'suction' ? 'Vorlauf' : 'Rücklauf'} Rohrgröße`);
@@ -3594,26 +3579,20 @@
           select.onchange = () => setResultSize(edge.id, type, select.value);
           return select;
         },
-        velocity = document.createElement('div');
-      velocity.className = 'result-cell velocity-cell';
-      velocity.innerHTML = `<span class="${lineStatus.get(`${edge.id}:suction`) || ''}">VL ${format(rows.suction?.velocityMS, 2)}<i class="unit"> m/s</i></span><span class="${lineStatus.get(`${edge.id}:liquid`) || ''}">RL ${format(rows.liquid?.velocityMS, 2)}<i class="unit"> m/s</i></span>`;
+        line = (type, row) => {
+          const state = lineStatus.get(`${edge.id}:${type}`) || '';
+          return resultLine(sizeSelect(type, row), [
+            [format(row?.pressureDropKPa, 2), 'kPa', state],
+            [format(row?.velocityMS, 2), 'm/s', state]
+          ]);
+        };
+      const titleRow = document.createElement('div');
+      titleRow.className = 'result-title-row';
+      titleRow.append(title, resultLength(rows.suction?.lengthM ?? rows.liquid?.lengthM));
       const body = document.createElement('div');
       body.className = 'result-section-row';
-      body.append(
-        cell('metric-cell length-cell', unitNode(format(rows.suction?.lengthM ?? rows.liquid?.lengthM, 1), 'm')),
-        cell('size-cell', sizeSelect('suction', rows.suction)),
-        cell('size-cell', sizeSelect('liquid', rows.liquid)),
-        cell(
-          `metric-cell ${lineStatus.get(`${edge.id}:suction`) || ''}`,
-          unitNode(format(rows.suction?.pressureDropKPa, 2), 'kPa')
-        ),
-        cell(
-          `metric-cell ${lineStatus.get(`${edge.id}:liquid`) || ''}`,
-          unitNode(format(rows.liquid?.pressureDropKPa, 2), 'kPa')
-        ),
-        velocity
-      );
-      section.append(title, body);
+      body.append(line('suction', rows.suction), line('liquid', rows.liquid));
+      section.append(titleRow, body);
       table.append(section);
     }
     const pipeGroup = document.createElement('details');
@@ -3648,6 +3627,31 @@
     }
     endpoints.append(endpointTable);
     box.append(endpoints, pipeGroup);
+  }
+  function resultMetric(value, unit, state = '') {
+    const metric = document.createElement('span'),
+      unitText = document.createElement('i');
+    metric.className = `result-metric ${state}`;
+    unitText.className = 'unit';
+    unitText.textContent = ` ${unit}`;
+    metric.append(value, unitText);
+    return metric;
+  }
+  function resultLength(lengthM) {
+    const length = resultMetric(format(lengthM, 1), 'm');
+    length.classList.add('result-length');
+    length.title = 'Länge';
+    return length;
+  }
+  // Rohrgröße einer Leitung mit ihren Messwerten direkt darunter.
+  function resultLine(select, metrics) {
+    const line = document.createElement('div'),
+      values = document.createElement('div');
+    line.className = 'result-line';
+    values.className = 'result-line-values';
+    values.append(...metrics.map(metric => resultMetric(...metric)));
+    line.append(select, values);
+    return line;
   }
   // Meldung anklickbar machen: markiert die betroffene Leitung oder Kühlstelle im Plan.
   function linkToPlan(element, issue) {
@@ -3791,7 +3795,7 @@
     const header = document.createElement('div');
     header.className = 'result-table-header';
     header.innerHTML =
-      '<span>Länge</span><span>SL</span><span>FL</span><span>ΔT SL</span><span>ΔT FL</span><span>v</span>';
+      '<div class="result-line-values"><span>ΔT SL</span><span>v SL</span></div><div class="result-line-values"><span>ΔT FL</span><span>v FL</span></div>';
     table.append(header);
     for (const edge of orderedEdges) {
       const rows = rowsByEdge.get(edge.id);
@@ -3819,21 +3823,6 @@
         updateSelection();
         drawNetwork();
       };
-      const cell = (kind, content) => {
-        const el = document.createElement('div');
-        el.className = `result-cell ${kind}`;
-        el.append(content);
-        return el;
-      };
-      const unitNode = (v, u) => {
-        const f = document.createDocumentFragment();
-        f.append(v);
-        const i = document.createElement('i');
-        i.className = 'unit';
-        i.textContent = ' ' + u;
-        f.append(i);
-        return f;
-      };
       const selectFor = (type, row) => {
         const select = document.createElement('select');
         select.className = `result-size-select ${type}`;
@@ -3850,9 +3839,6 @@
         select.onchange = () => setResultSize(edge.id, type, select.value);
         return select;
       };
-      const sizeCell = (type, row) => cell('size-cell', selectFor(type, row));
-      const velocity = document.createElement('div');
-      velocity.className = 'result-cell velocity-cell';
       const dropState = type =>
           result.issues.some(
             issue =>
@@ -3863,16 +3849,17 @@
         velocityState = result.issues.some(issue => issue.type === 'velocity' && issue.edgeId === edge.id)
           ? 'limit'
           : '';
-      velocity.innerHTML = `<span class="${velocityState}">SL ${format(sl?.velocityMS, 1)}<i class="unit"> m/s</i></span><span>FL ${format(fl?.velocityMS, 1)}<i class="unit"> m/s</i></span>`;
       const body = document.createElement('div');
       body.className = 'result-section-row';
       body.append(
-        cell('metric-cell length-cell', unitNode(format(sl?.lengthM ?? fl?.lengthM, 1), 'm')),
-        sizeCell('suction', sl),
-        sizeCell('liquid', fl),
-        cell(`metric-cell ${dropState('suction')}`, unitNode(format(sl?.temperatureDropK, 2), 'K')),
-        cell(`metric-cell ${dropState('liquid')}`, unitNode(format(fl?.temperatureDropK, 2), 'K')),
-        velocity
+        resultLine(selectFor('suction', sl), [
+          [format(sl?.temperatureDropK, 2), 'K', dropState('suction')],
+          [format(sl?.velocityMS, 1), 'm/s', velocityState]
+        ]),
+        resultLine(selectFor('liquid', fl), [
+          [format(fl?.temperatureDropK, 2), 'K', dropState('liquid')],
+          [format(fl?.velocityMS, 1), 'm/s', '']
+        ])
       );
       group.addEventListener('click', event => {
         if (event.target.closest('select,button')) return;
@@ -3882,7 +3869,7 @@
       });
       const titleRow = document.createElement('div');
       titleRow.className = 'result-title-row';
-      titleRow.append(title);
+      titleRow.append(title, resultLength(sl?.lengthM ?? fl?.lengthM));
       const riserButton = document.createElement('button');
       riserButton.type = 'button';
       riserButton.className = 'riser-open';
