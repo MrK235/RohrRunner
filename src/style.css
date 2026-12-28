@@ -362,6 +362,8 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .inspector-resize{grid-column:3;grid-row:1/4;z-index:5;cursor:col-resize;background:var(--divider);touch-action:none}
 .inspector-resize:hover,.inspector-resize:focus-visible{background:var(--mint);outline:none}
 .inspector{grid-column:4}
+/* Höhe der feststehenden Tab-Leiste: Angesprungene Einträge landen nicht darunter. */
+.inspector{scroll-padding-top:53px}
 
 #network .pipe-corner{fill:var(--mint);stroke:var(--panel);stroke-width:2;cursor:grab;filter:drop-shadow(0 0 3px #0008)}
 #network .pipe-corner:hover,#network .pipe-corner:focus-visible{fill:#fff;outline:none}

@@ -2703,7 +2703,8 @@
     if (!card) return;
     const group = card.closest('details:not([open])');
     if (group) group.open = true;
-    card.scrollIntoView({block: 'nearest'});
+    // Mittig mit Umfeld zeigen; beim Klick in die Liste selbst bleibt der Eintrag unter dem Mauszeiger stehen.
+    card.scrollIntoView({block: card.matches(':hover') ? 'nearest' : 'center'});
   }
   function updateHistoryButtons() {
     $('undo').disabled = !history.length;

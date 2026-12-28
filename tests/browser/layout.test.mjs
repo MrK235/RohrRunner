@@ -60,6 +60,39 @@ test('Oberfläche im Browser', { concurrency: parallel(4) }, async t => {
       for (const name of ['select', 'start', 'endpoint', 'pipe']) { await app.tool(name); hints.add(await app.text('#canvasHint')); }
       assert.equal(hints.size, 4);
     }),
+    sub('Auswahl im Plan zeigt den Listeneintrag mittig, Klick in die Liste verschiebt sie nicht', async app => {
+      await app.sample();
+      await app.calculate();
+      // Abstand der Eintragsmitte zur Mitte des sichtbaren Bereichs unter der Tab-Leiste.
+      const offset = selector => app.page.$eval(selector, card => {
+        const box = card.getBoundingClientRect(), top = document.querySelector('.inspector-tabs').getBoundingClientRect().bottom,
+          bottom = document.querySelector('.inspector').getBoundingClientRect().bottom;
+        return Math.abs((box.top + box.bottom) / 2 - (top + bottom) / 2);
+      });
+      // Leerraum um die Listen, damit jeder Eintrag bis zur Mitte scrollen kann.
+      await app.page.addStyleTag({ content: '.inspector-panel{padding:900px 0}' });
+      for (const [tab, cases] of [
+        ['#tabResults', [['.result-section.selected', 850, 200], ['.endpoint-result.selected', 1000, 600]]],
+        ['#tabTerminals', [['.terminal-card:not(.edge-card).selected', 1000, 200], ['.edge-card.selected', 850, 600]]]
+      ]) {
+        await app.click(tab);
+        for (const [selector, x, y] of cases) for (const from of [0, 1e6]) {
+          await app.plan(300, 750);
+          await app.page.$eval('.inspector', (element, top) => { element.scrollTop = top; }, from);
+          await app.plan(x, y);
+          assert.ok(await offset(selector) < 3, `${selector}: ${await offset(selector)} px neben der Mitte`);
+        }
+      }
+      await app.click('#tabResults');
+      await app.plan(300, 750);
+      const scroll = () => app.page.$eval('.inspector', element => element.scrollTop);
+      await app.page.$eval('.result-section', card => { card.scrollIntoView({ block: 'center' }); card.closest('.inspector').scrollTop -= 100; });
+      const before = await scroll();
+      const point = await app.page.$eval('.result-section .result-section-title', title => { const box = title.getBoundingClientRect(); return { x: box.x + 20, y: box.y + box.height / 2 }; });
+      await app.page.mouse.click(point.x, point.y);
+      assert.equal(await app.count('.result-section.selected'), 1);
+      assert.equal(await scroll(), before);
+    }),
     sub('Fehler bleiben sichtbar, bis sie geschlossen werden', async app => {
       await app.newProject();
       await app.page.evaluate(() => {
