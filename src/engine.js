@@ -38,7 +38,7 @@
   };
   const isBlank = value => value === undefined || value === null || String(value).trim() === '';
   const usesUsefulSuperheat = settings => !isBlank(settings.usefulSuperheatK);
-  // Leer: Als Teillast läuft nur die kleinste Kühlstelle hinter der Steigleitung.
+  // Kleinste Leistung des Verbunds. Leer: Es läuft nur die kleinste Kühlstelle hinter der Steigleitung.
   const PART_LOAD_FIELD = ['Minimale Teillast', 1, 100];
   const usesPartLoad = settings => !isBlank(settings.minPartLoadPercent);
   const formatNumber = value => String(value).replace('.', ',');
@@ -1090,33 +1090,43 @@
         catalog
       );
     }
-    // Teillast einer Steigleitung: der vorgegebene Anteil der dahinter angeschlossenen Leistung, höchstens ihr
-    // größter Durchfluss. Ohne Vorgabe läuft nur die kleinste Kühlstelle; bei einer einzigen gibt es dann keine.
+    // Teillast einer Steigleitung. Kühlstellen laufen immer mit 100 %, deshalb gibt es sie nur auf gemeinsamen
+    // Strecken: die kleinste Kühlstelle allein. Die Vorgabe ist die kleinste Leistung des Verbunds, bezogen auf alle
+    // Kühlstellen und unabhängig von der Gleichzeitigkeit. Sie gilt am Hauptstrang immer und begrenzt die Teillast
+    // der Zwischenstränge nach unten. Ist dort weniger angeschlossen, läuft der Strang immer voll (full).
     function partLoadOf(edge) {
-      const behind = terminalsByEdge.get(edge.id).map(id => finalScenarios.find(s => s.targetId === id)),
-        ownFlow = s => s.massByNode.get(s.targetId),
+      const behind = terminalsByEdge.get(edge.id).map(id => finalScenarios.find(s => s.targetId === id));
+      if (behind.length < 2) return null;
+      const ownFlow = s => s.massByNode.get(s.targetId),
+        flowOf = s => s.lineResults.get(`${edge.id}:suction`).flow,
         smallest = behind.reduce((a, b) => (b.coolingKW < a.coolingKW ? b : a)),
-        inletPa = smallest.lineResults.get(`${edge.id}:suction`).pIn;
-      if (partLoadPercent === null)
-        return behind.length < 2
-          ? null
-          : {
-              flow: ownFlow(smallest),
-              inletPa,
-              targetId: smallest.targetId,
-              cause: `Läuft nur ${smallest.name},`
-            };
+        inletPa = smallest.lineResults.get(`${edge.id}:suction`).pIn,
+        alone = {
+          flow: ownFlow(smallest),
+          kW: smallest.coolingKW,
+          inletPa,
+          targetId: smallest.targetId,
+          cause: `Läuft nur ${smallest.name},`
+        };
+      if (partLoadPercent === null) return alone;
       const share = partLoadPercent / 100,
-        sum = valueOf => behind.reduce((total, s) => total + valueOf(s), 0);
+        plantFlow = share * finalScenarios.reduce((sum, s) => sum + ownFlow(s), 0),
+        kW = share * finalScenarios.reduce((sum, s) => sum + s.coolingKW, 0),
+        fullFlow = Math.max(...behind.map(flowOf));
+      if (behind.length < finalScenarios.length && alone.kW >= kW) return alone;
+      // Massenströme stimmen nur bis zur Konvergenzgrenze der Netzrechnung überein.
+      if (plantFlow >= fullFlow * (1 - 1e-4)) return {flow: fullFlow, inletPa, full: true};
       return {
-        flow: Math.min(
-          share * sum(ownFlow),
-          Math.max(...behind.map(s => s.lineResults.get(`${edge.id}:suction`).flow))
-        ),
+        flow: plantFlow,
+        kW,
         inletPa,
-        cause: `Bei minimaler Teillast von ${formatNumber(partLoadPercent)} % (${fixed(share * sum(s => s.coolingKW), 1)} kW)`
+        cause: `Bei minimaler Teillast von ${formatNumber(partLoadPercent)} % (${fixed(kW, 1)} kW)`
       };
     }
+    const riserLoads = new Map(edges.filter(hasRiser).map(edge => [edge.id, partLoadOf(edge)])),
+      // Lastfälle unterhalb der kleinsten Verbundleistung kommen in der Steigleitung nicht vor.
+      belowPlantMinimum = (edgeId, r) =>
+        partLoadPercent !== null && r.flow < (riserLoads.get(edgeId)?.flow ?? 0) * (1 - 1e-4);
     // Volllast und Teillast der Strecke, bewertet mit der Gasdichte am Eintritt. Ohne vorgegebene Teillast und ohne
     // kleineren Einzelbetrieb nimmt nur dieser Vorschlag die halbe Volllast als Teillast an.
     function doubleRiserSizes(edge) {
@@ -1124,10 +1134,9 @@
         behind = finalScenarios.filter(s => terminalsByEdge.get(edge.id).includes(s.targetId)),
         full = behind.reduce((a, b) => (b.lineResults.get(key).flow > a.lineResults.get(key).flow ? b : a)),
         line = full.lineResults.get(key),
+        load = partLoadOf(edge),
         partFlow =
-          partLoadPercent === null
-            ? Math.min(partLoadOf(edge)?.flow ?? Infinity, line.flow / 2)
-            : partLoadOf(edge).flow,
+          partLoadPercent !== null && load && !load.full ? load.flow : Math.min(load?.flow ?? Infinity, line.flow / 2),
         props = fluidProps('suction', line.pIn),
         rho = props.densityKgM3,
         mu = props.viscosityPaS * margin,
@@ -1230,7 +1239,8 @@
           targetPath.has(edge?.id) &&
           edge?.suctionRiser &&
           Number(edge.riserLengthM) > 0 &&
-          riserVelocity < vmin - 1e-6
+          riserVelocity < vmin - 1e-6 &&
+          !belowPlantMinimum(edge.id, r)
         ) {
           if (riserVelocity < (riserVelocityByEdge.get(edge.id)?.velocity ?? Infinity))
             riserVelocityByEdge.set(edge.id, {velocity: riserVelocity, smallOnly: r.smallOnly});
@@ -1287,7 +1297,9 @@
         const double = type === 'suction' ? doubleRisers.get(edge.id) : null,
           slowest = (key, match = () => true) =>
             Math.min(
-              ...runs.filter(x => pathTo(x.s.targetId).includes(edge.id) && match(x)).map(x => x.r[key] ?? Infinity)
+              ...runs
+                .filter(x => pathTo(x.s.targetId).includes(edge.id) && !belowPlantMinimum(edge.id, x.r) && match(x))
+                .map(x => x.r[key] ?? Infinity)
             );
         const saturationKey = type === 'liquid' ? 'bubbleK' : 'dewK',
           dT = Math.abs(
@@ -1331,8 +1343,8 @@
     // ebenso jede Teillast einer doppelten Steigleitung, deren Zweck sie ist.
     const notices = [];
     for (const edge of edges) {
-      const load = hasRiser(edge) ? partLoadOf(edge) : null;
-      if (!load) continue;
+      const load = riserLoads.get(edge.id);
+      if (!load || load.full) continue;
       const double = doubleRisers.has(edge.id),
         alone = smallOnly =>
           segment(edge, 'suction', load.flow, load.inletPa, selected.get(`${edge.id}:suction`), true, smallOnly),
@@ -1343,6 +1355,7 @@
         row.partLoadSmallOnly = r.smallOnly;
       }
       row.partLoadVelocityMS = r.riserVMin;
+      row.partLoadKW = load.kW;
       const finding = {
           edgeId: edge.id,
           ...(load.targetId ? {targetId: load.targetId} : {}),
@@ -1414,7 +1427,7 @@
             : `Die gesamte Sauggasüberhitzung von ${formatNumber(sh)} K zählt als Nutzkälte`,
           partLoadPercent === null
             ? 'Teillast nur für die eingestellte Gleichzeitigkeit; kleinster Einzelbetrieb von Steigleitungen als Hinweis'
-            : `Teillast nur für die eingestellte Gleichzeitigkeit; Steigleitungen zusätzlich bei minimaler Teillast von ${formatNumber(partLoadPercent)} % der jeweils angeschlossenen Leistung`,
+            : `Teillast nur für die eingestellte Gleichzeitigkeit; Steigleitungen gemeinsamer Strecken zusätzlich bei der kleinsten Verbundleistung von ${formatNumber(partLoadPercent)} % der Gesamtleistung. Kühlstellen laufen immer mit 100 %`,
           ...(doubleRisers.size
             ? [
                 'Doppelte Steigleitung: gleicher Druckverlust in beiden Leitungen; bei Teillast schließt der Ölsiphon die große Leitung. Umschaltpunkt, Ölmenge im Siphon und Zwischenlasten sind nicht berechnet'

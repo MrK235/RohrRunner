@@ -104,10 +104,12 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       });
       assert.deepEqual(outcome, { automatic: 5, left: [false], pdf: [7] });
     }),
-    sub('neue Projekte starten mit 20 K und 7 K, ältere behalten ihre Überhitzung', async app => {
-      const values = async () => [await app.value('[data-setting="superheatK"]'), await app.value('[data-setting="usefulSuperheatK"]')];
+    sub('neue Projekte starten mit 20 K, 7 K und 25 % Teillast, ältere behalten ihre Vorgaben', async app => {
+      const values = async () => [await app.value('[data-setting="superheatK"]'), await app.value('[data-setting="usefulSuperheatK"]')],
+        partLoad = () => app.value('[data-setting="minPartLoadPercent"]');
       await app.newProject();
       assert.deepEqual(await values(), ['20', '7']);
+      assert.equal(await partLoad(), '25');
       const open = settings => app.page.evaluate(async value => {
         const transfer = new DataTransfer(), input = document.getElementById('projectFile'), id = crypto.randomUUID();
         transfer.items.add(new File([JSON.stringify({ version: 1, id, name: id, nodes: [], edges: [], calibration: 0, settings: value })], 'alt.rohrrunner', { type: 'application/json' }));
@@ -116,9 +118,11 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       }, settings).then(id => app.page.waitForFunction(name => document.getElementById('projectName').value === name, {}, id));
       await open({ fluid: 'R513A', superheatK: 5 });
       assert.deepEqual(await values(), ['5', '']);
+      assert.equal(await partLoad(), '', 'älteres Projekt ohne Angabe');
       await open({ fluid: 'R513A' });
       assert.deepEqual(await values(), ['25', '']);
-      await open({ fluid: 'R513A', superheatK: 18, usefulSuperheatK: 6 });
+      await open({ fluid: 'R513A', superheatK: 18, usefulSuperheatK: 6, minPartLoadPercent: 40 });
+      assert.equal(await partLoad(), '40');
       assert.deepEqual(await values(), ['18', '6']);
       await app.click('#tabCalculation'); await app.click('#resetSettings');
       assert.deepEqual(await values(), ['20', '7']);

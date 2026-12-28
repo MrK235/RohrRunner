@@ -59,7 +59,7 @@
     suctionLimitK: 2,
     liquidLimitK: 1,
     minVelocityMS: 7,
-    minPartLoadPercent: null,
+    minPartLoadPercent: 25,
     maxVelocityMS: 30,
     designPressureBar: 28,
     roughnessMicroM: 1.5,
@@ -712,7 +712,7 @@
         zoom: 1,
         pan: {x: 0, y: 0},
         // Ältere Projekte ohne Angabe behalten ihre damaligen Vorgaben und damit ihr Ergebnis.
-        settings: {superheatK: 25, usefulSuperheatK: null, ...next.settings},
+        settings: {superheatK: 25, usefulSuperheatK: null, minPartLoadPercent: null, ...next.settings},
         name,
         storedResult
       });
@@ -3267,9 +3267,10 @@
     const metric = (label, value) =>
         `<div><span>${label}</span><strong>${format(value, 1)} <small>m/s</small></strong></div>`,
       percent = Number(result.settings.minPartLoadPercent),
-      partLoad = `Teillast${percent > 0 ? ` ${String(percent).replace('.', ',')} %` : ''}`,
-      partLoadState = !Number.isFinite(row.partLoadVelocityMS)
-        ? 'nur eine Kühlstelle'
+      hasPartLoad = Number.isFinite(row.partLoadVelocityMS),
+      partLoad = `Teillast${hasPartLoad ? ` ${format(row.partLoadKW, 1)} kW` : ''}`,
+      partLoadState = !hasPartLoad
+        ? 'keine, immer 100 %'
         : row.partLoadSmallOnly
           ? 'nur kleine Leitung'
           : 'beide Leitungen';
@@ -3278,8 +3279,8 @@
         ? metric(`${partLoad} · ${partLoadState}`, row.partLoadVelocityMS) +
           metric('Kleine Leitung · beide offen', row.riserSmallVelocityMS) +
           metric('Große Leitung · beide offen', row.riserLargeVelocityMS)
-        : metric(percent > 0 ? 'Auslegungslast' : 'Aktuell mindestens', row.riserVelocityMinMS) +
-          (percent > 0 ? metric(partLoad, row.partLoadVelocityMS) : '')
+        : metric(percent > 0 && hasPartLoad ? 'Auslegungslast' : 'Aktuell mindestens', row.riserVelocityMinMS) +
+          (percent > 0 && hasPartLoad ? metric(partLoad, row.partLoadVelocityMS) : '')
     }</div>`;
   }
   function openRiserDialog(edge) {

@@ -205,9 +205,10 @@ test('vorgegebene minimale Teillast in Prozent ersetzt den kleinsten Einzelbetri
   for (const blank of [null, '', undefined]) assert.deepEqual(at(blank).rows, context.solve(tree()).rows);
   // Die Geschwindigkeit folgt dem Anteil der angeschlossenen Leistung.
   const full = suctionRow(at(100)), half = suctionRow(at(50)), third = suctionRow(at(30));
-  assert.ok(Math.abs(full.partLoadVelocityMS / full.riserVelocityMinMS - 1) < 0.02);
-  assert.ok(Math.abs(half.partLoadVelocityMS / full.partLoadVelocityMS - 0.5) < 0.01);
-  assert.ok(Math.abs(third.partLoadVelocityMS / full.partLoadVelocityMS - 0.3) < 0.01);
+  assert.equal(full.partLoadVelocityMS, undefined, 'ohne Spielraum nach unten gibt es keine Teillast');
+  assert.ok(Math.abs(half.partLoadVelocityMS / full.riserVelocityMinMS - 0.5) < 0.01);
+  assert.ok(Math.abs(third.partLoadVelocityMS / full.riserVelocityMinMS - 0.3) < 0.01);
+  assert.ok(Math.abs(third.partLoadKW - 7.2) < 1e-9);
   // 4 von 24 kW entsprechen dem Einzelbetrieb der kleinen Kühlstelle.
   assert.ok(Math.abs(suctionRow(at(100 * 4 / 24)).partLoadVelocityMS / suctionRow(context.solve(tree())).partLoadVelocityMS - 1) < 0.01);
   const single = at(30), issue = single.issues.find(item => item.type === 'oil-return');
@@ -216,7 +217,7 @@ test('vorgegebene minimale Teillast in Prozent ersetzt den kleinsten Einzelbetri
   assert.equal(issue.severity, 'check');
   assert.equal(issue.targetId, undefined);
   assert.match(issue.message, /^Steigleitung Start ↔ T-1: Bei minimaler Teillast von 30 % \(7,2 kW\) sinkt die Geschwindigkeit auf 4,\d m\/s \(Mindestwert 7 m\/s\)/);
-  assert.ok(single.model.assumptions.some(text => /minimaler Teillast von 30 %/.test(text)));
+  assert.ok(single.model.assumptions.some(text => /kleinsten Verbundleistung von 30 % der Gesamtleistung/.test(text)));
   assert.equal(at(80).valid, true);
 });
 
@@ -230,14 +231,47 @@ test('Vorschlag der doppelten Steigleitung richtet sich nach der vorgegebenen Te
   assert.ok(small(10) < small(25) && small(25) < small(50));
   const weak = context.solve(doubled({ riserSmallSizeId: '22x1', riserLargeSizeId: '35x1.5' }), { minPartLoadPercent: 10 });
   assert.match(weak.issues[0].message, /^Doppelte Steigleitung Start ↔ T-1: Bei minimaler Teillast von 10 % \(2,4 kW\) erreicht die kleine Leitung allein/);
-  // Auch eine einzige Kühlstelle hat mit Vorgabe eine Teillast.
-  const alone = line(20, 10);
-  Object.assign(alone.edges[0], { suctionRiser: true, riserLengthM: 4 });
-  assert.equal(context.solve(alone).rows[0].partLoadVelocityMS, undefined);
-  assert.ok(context.solve(alone, { minPartLoadPercent: 40 }).rows[0].partLoadVelocityMS > 0);
-  // Höchstens der größte Durchfluss der Lastfälle.
-  const capped = suctionRow(context.solve(doubled({ riserSmallSizeId: '22x1', riserLargeSizeId: '35x1.5' }), { minPartLoadPercent: 100, simultaneity: 0 }));
-  assert.ok(capped.partLoadVelocityMS <= capped.riserSmallVelocityMS * 1.02);
+});
+
+// 40 kW: Der Hauptstrang m trägt alles, am Zwischenstrang z hängen K2 bis K4, k1 ist ein Kühlstellenanschluss.
+const branched = (loads = [26, 3, 5, 6]) => {
+  const at = (x, y) => ({ x, y }), pipe = (id, from, to, a, b, riser) => ({ id, from, to, points: [a, b], ...(riser ? { suctionRiser: true, riserLengthM: 4 } : {}) });
+  const s = at(0, 0), t1 = at(10, 0), t2 = at(20, 0), t3 = at(30, 0), ends = [at(10, 10), at(20, 10), at(30, 10), at(40, 0)];
+  return {
+    nodes: [{ id: 's', type: 'start', name: 'Start', ...s }, ...[t1, t2, t3].map((point, i) => ({ id: `t${i + 1}`, type: 'junction', name: `T-${i + 1}`, ...point })),
+      ...ends.map((point, i) => ({ id: `k${i + 1}`, type: 'endpoint', name: `K${i + 1}`, coolingKW: loads[i], ...point }))],
+    edges: [pipe('m', 's', 't1', s, t1, true), pipe('z', 't1', 't2', t1, t2, true), pipe('y', 't2', 't3', t2, t3), pipe('e1', 't1', 'k1', t1, ends[0], true),
+      pipe('e2', 't2', 'k2', t2, ends[1]), pipe('e3', 't3', 'k3', t3, ends[2]), pipe('e4', 't3', 'k4', t3, ends[3])]
+  };
+};
+const partLoads = (loads, settings) => {
+  const result = context.solve(branched(loads), settings);
+  return Object.fromEntries(['m', 'z', 'e1'].map(id => [id, result.rows.find(row => row.edgeId === id && row.type === 'suction').partLoadKW]));
+};
+
+test('kleinste Verbundleistung gilt am Hauptstrang und begrenzt Zwischenstränge nur nach unten', () => {
+  const minPartLoadPercent = 25;
+  // Hauptstrang 25 % von 40 kW; im Zwischenstrang liefe allein K2 mit 3 kW, weniger als 10 kW gibt es aber nicht.
+  assert.deepEqual(partLoads(undefined, { minPartLoadPercent }), { m: 10, z: 10, e1: undefined });
+  // Ohne Vorgabe läuft jeweils nur die kleinste Kühlstelle.
+  assert.deepEqual(partLoads(undefined, {}), { m: 3, z: 3, e1: undefined });
+  // Größere Kühlstellen laufen mit 100 %; nur am Hauptstrang gilt der Prozentwert auch dann.
+  assert.deepEqual(partLoads([12, 12, 12, 12], { minPartLoadPercent }), { m: 12, z: 12, e1: undefined });
+  assert.deepEqual(partLoads([16, 14, 12, 18], { minPartLoadPercent: 10 }), { m: 6, z: 12, e1: undefined });
+  // Hängt am Strang weniger als die kleinste Verbundleistung, läuft er immer voll.
+  assert.deepEqual(partLoads([32, 2, 3, 3], { minPartLoadPercent }), { m: 10, z: undefined, e1: undefined });
+});
+
+test('kleinste Verbundleistung hängt nicht von der Gleichzeitigkeit ab und lässt Kühlstellen unverändert', () => {
+  for (const simultaneity of [1, 0.6]) assert.equal(partLoads(undefined, { minPartLoadPercent: 25, simultaneity }).m, 10);
+  for (const simultaneity of [1, 0.5, 0]) {
+    const plain = context.solve(branched(), { simultaneity }), given = context.solve(branched(), { simultaneity, minPartLoadPercent: 25 });
+    assert.deepEqual(given.endpoints, plain.endpoints, 'Kühlstellenwerte');
+    assert.deepEqual(given.rows.map(row => [row.sizeId, row.velocityMS, row.temperatureDropK]), plain.rows.map(row => [row.sizeId, row.velocityMS, row.temperatureDropK]), 'Rohrwahl');
+  }
+  // Lastfälle unter der kleinsten Verbundleistung zählen für die Steigleitung nicht: Bei Gleichzeitigkeit 0 liefe sonst K2 mit 3 kW.
+  const main = settings => context.solve(branched(), { simultaneity: 0, ...settings }).rows.find(row => row.edgeId === 'm' && row.type === 'suction').riserVelocityMinMS;
+  assert.ok(Math.abs(main({ minPartLoadPercent: 25 }) / main({}) - 26 / 3) < 0.3);
 });
 
 test('minimale Teillast wird auf ihren Bereich geprüft', () => {

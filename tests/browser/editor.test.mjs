@@ -202,7 +202,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.count('#riserPreview .riser-metrics>div'), 4);
       await app.page.focus('#riserTabDouble'); await app.page.keyboard.press('ArrowLeft');
       await checked();
-      assert.equal(await app.count('#riserPreview .riser-metrics>div'), 2);
+      assert.equal(await app.count('#riserPreview .riser-metrics>div'), 3);
       await app.page.keyboard.press('ArrowRight');
       await checked();
       assert.deepEqual([await app.value('#riserSmallSize'), await app.value('#riserLargeSize')], sizes);
@@ -244,7 +244,8 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       const index = await app.page.$$eval('.edge-card', cards => cards.findIndex(card => /Start/.test(card.querySelector('b').textContent)));
       await (await app.page.$$('.edge-card [data-edge-riser="enabled"]'))[index].click();
       await (await app.page.$$('.edge-card [data-edge-riser="length"]'))[index].click({ clickCount: 3 }); await app.page.keyboard.type('4'); await app.page.keyboard.press('Tab');
-      assert.equal(await app.value('[data-setting="minPartLoadPercent"]'), '', 'neue Projekte ohne Vorgabe');
+      assert.equal(await app.value('[data-setting="minPartLoadPercent"]'), '25', 'Standard für neue Projekte');
+      await app.setting('minPartLoadPercent', '');
       await app.calculate();
       assert.equal(await app.count('#issues .issue'), 0, 'ohne Vorgabe nur ein Hinweis');
       await app.setting('minPartLoadPercent', '30');
@@ -255,10 +256,22 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.click('.riser-open:not([hidden])'); await checked();
       assert.equal(await app.count('#riserPreview.check .riser-metrics>div'), 3);
       await app.click('#riserTabDouble'); await checked();
-      assert.match(await app.text('#riserPreview.ok'), /Teillast 30 % · nur kleine Leitung/);
+      assert.match(await app.text('#riserPreview.ok'), /Teillast 6,0 kW · nur kleine Leitung/);
       await app.click('#riserApply');
       assert.equal(await app.count('#issues .issue'), 0);
       assert.equal(await app.text('.riser-open.success:not([hidden])'), 'S+ Steigleitung OK');
+      // Am Anschluss einer einzelnen Kühlstelle gibt es keine Teillast.
+      await app.click('#tabTerminals');
+      const end = await app.page.$$eval('.edge-card', cards => cards.findIndex(card => /^Kühlstelle/.test(card.querySelector('b').textContent)));
+      await (await app.page.$$('.edge-card [data-edge-riser="enabled"]'))[end].click();
+      await (await app.page.$$('.edge-card [data-edge-riser="length"]'))[end].click({ clickCount: 3 }); await app.page.keyboard.type('2'); await app.page.keyboard.press('Tab');
+      await app.calculate();
+      const opened = await app.page.$$eval('.riser-open:not([hidden])', buttons => { const button = buttons.find(item => /^Steigleitung/.test(item.textContent)); button.click(); return buttons.length; });
+      assert.equal(opened, 2); await checked();
+      assert.doesNotMatch(await app.text('#riserPreview'), /Teillast/);
+      await app.click('#riserTabDouble'); await checked();
+      assert.match(await app.text('#riserPreview'), /Teillast · keine, immer 100 %/);
+      await app.click('#riserDialog .dialog-actions [data-close]');
       await app.setting('minPartLoadPercent', '120');
       await app.click('#calculate');
       assert.match(await app.text('#calculationError'), /Minimale Teillast ist außerhalb des zulässigen Bereichs \(1 bis 100\)/);
@@ -269,7 +282,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.calculate();
       await app.setting('mode', 'refrigerant');
       await app.click('#resetSettings');
-      assert.equal(await app.value('[data-setting="minPartLoadPercent"]'), '', 'Zurücksetzen leert die Vorgabe');
+      assert.equal(await app.value('[data-setting="minPartLoadPercent"]'), '25', 'Zurücksetzen stellt den Standard her');
     }),
     sub('Steigleitungswarnung steht einmal an der Rohrstrecke, nicht an den Kühlstellen dahinter', async app => {
       await app.sample();

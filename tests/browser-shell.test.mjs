@@ -146,8 +146,9 @@ test('Berechnungs-CSV nennt beide Rohre einer doppelten Steigleitung nur bei Bed
   const double={edgeId:'m',type:'suction',sizeId:'42x1.5',lengthM:14,riserLengthM:4,riserDouble:true,riserSizeId:'22x1',riserLargeSizeId:'35x1.5',riserVelocityMinMS:11.5,partLoadVelocityMS:8.6};
   const plain=table([single]);assert.ok(!plain.head.includes('Steigleitung zweites Rohr')&&!plain.head.includes('Steigleitung bei Teillast [m/s]'));
   assert.deepEqual([...plain.overview.find(row=>row[0]==='Minimale Teillast')],['Minimale Teillast','kleinste Kühlstelle allein','']);
-  const given=table([{...single,partLoadVelocityMS:2.4}],{minPartLoadPercent:30});
+  const given=table([{...single,partLoadVelocityMS:2.4,partLoadKW:6}],{minPartLoadPercent:30});
   assert.equal(given.rows[0].length,given.head.length);
+  assert.equal(given.rows[0][given.head.indexOf('Steigleitung Teillast [kW]')],'6,00');
   assert.equal(given.rows[0][given.head.indexOf('Steigleitung bei Teillast [m/s]')],'2,40','vorgegebene Teillast erscheint auch bei einfachen Steigleitungen');
   assert.deepEqual([...given.overview.find(row=>row[0]==='Minimale Teillast')],['Minimale Teillast','30,0','% der Gesamtleistung']);
   const {head,rows,overview}=table([double,single]),cell=(row,name)=>row[head.indexOf(name)];
@@ -539,12 +540,13 @@ test('Steigleitungsdialog zeigt ausschließlich relevante Geschwindigkeiten und 
   assert.match(preview.innerHTML,/8\.4/);
   assert.match(preview.innerHTML,/7\.0/);
   assert.doesNotMatch(preview.innerHTML,/0\.42|Steigleitung.*m<\/strong>/);
-  const double={edgeId:'d',type:'suction',lengthM:9,riserLengthM:3,riserDouble:true,riserVelocityMinMS:11.5,riserSmallVelocityMS:11.5,riserLargeVelocityMS:15.6,partLoadVelocityMS:8.6,partLoadSmallOnly:true};
+  const double={edgeId:'d',type:'suction',lengthM:9,riserLengthM:3,riserDouble:true,riserVelocityMinMS:11.5,riserSmallVelocityMS:11.5,riserLargeVelocityMS:15.6,partLoadVelocityMS:8.6,partLoadKW:5,partLoadSmallOnly:true};
   result.rows.push(double);render(result,'d');
   for(const text of ['7.0','11.5','15.6','8.6','nur kleine Leitung','Große Leitung'])assert.ok(preview.innerHTML.includes(text),text);
   assert.match(current.textContent,/2 × 3\.0 m/);
-  result.settings.minPartLoadPercent=12.5;render(result,'d');assert.match(preview.innerHTML,/Teillast 12,5 % · nur kleine Leitung/);
-  result.rows[0].partLoadVelocityMS=2.4;render(result,'e');assert.match(preview.innerHTML,/Teillast 12,5 %<\/span><strong>2\.4/);
+  result.settings.minPartLoadPercent=12.5;render(result,'d');assert.match(preview.innerHTML,/Teillast 5\.0 kW · nur kleine Leitung/);
+  render(result,'e');assert.doesNotMatch(preview.innerHTML,/Teillast|Auslegungslast/,'Kühlstellenanschluss ohne Teillast');
+  Object.assign(result.rows[0],{partLoadVelocityMS:2.4,partLoadKW:5});render(result,'e');assert.match(preview.innerHTML,/Teillast 5\.0 kW<\/span><strong>2\.4/);
   delete result.settings.minPartLoadPercent;render(result,'e');assert.doesNotMatch(preview.innerHTML,/Teillast/);
   result.issues=[{type:'oil-return',edgeId:'e',severity:'check'}];render(result,'e');
   assert.match(preview.className,/check/);

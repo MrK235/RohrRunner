@@ -139,7 +139,11 @@
                 sl?.riserDouble ? displaySizeLabel({...sl, sizeId: sl.riserLargeSizeId}) : ''
               ]
             : []),
-          ...(showPartLoad ? [sl?.riserLengthM ? csvNumber(sl.partLoadVelocityMS) : ''] : []),
+          ...(showPartLoad
+            ? sl?.riserLengthM
+              ? [csvNumber(sl.partLoadKW), csvNumber(sl.partLoadVelocityMS)]
+              : ['', '']
+            : []),
           edgeState(edge.id)
         ]);
       }
@@ -236,7 +240,7 @@
           'Flüssigkeitstemperatur [°C]',
           ...(hasRiser ? ['Steigleitung Rohr', 'Steigleitung min. Geschwindigkeit [m/s]'] : []),
           ...(hasDoubleRiser ? ['Steigleitung Ausführung', 'Steigleitung zweites Rohr'] : []),
-          ...(showPartLoad ? ['Steigleitung bei Teillast [m/s]'] : []),
+          ...(showPartLoad ? ['Steigleitung Teillast [kW]', 'Steigleitung bei Teillast [m/s]'] : []),
           'Status'
         ],
         ...pipeLines,
