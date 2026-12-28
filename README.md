@@ -40,7 +40,7 @@ npm run serve
 - Getrennte Berechnungsarten für Kältemittelkreise und Kälteträgerkreise mit Wasser, Ethylen- oder Propylenglykol sowie sechs Markenprodukten nach Herstellerdaten
 - Konzentration in Masse-% (Markenprodukte: Vol.-%), Vor-/Rücklauftemperatur, Druckverlust des ungünstigsten Kreises und automatische Rohrwahl
 - Rohrserien Viega Temponox Edelstahl und schwarzes Stahlrohr S195T nach EN 10255 M
-- Druckverluste, Geschwindigkeiten, Temperaturverluste und Warnungen
+- Druckverluste, Geschwindigkeiten, Temperaturverluste und Warnungen; in der Liste der Rohrstrecken steht das Formelzeichen vor jedem Wert und entfällt in einer schmalen Seitenleiste
 - Steigleitungen der Saugleitung einfach oder doppelt: Die doppelte Ausführung teilt den Gasstrom auf eine kleine und eine große Leitung mit Ölsiphon auf und wird im Steigleitungsdialog über einen eigenen Reiter ausgelegt
 - Der Steigleitungsdialog zeichnet den Rohrverlauf mit T-Stücken, Absatznippeln, Unter- und Überbögen; Rohrgrößen und Länge werden in der Zeichnung gewählt, jede Leitung ist nach ihrem Ergebnis grün oder orange, geprüft auf Mindest- und Höchstgeschwindigkeit. Eine Steigleitung lässt sich dort zurücksetzen oder entfernen
 - Kühlstellen, Steigleitungen und Rohrstrecken in der Ergebnisansicht. Die Liste der Steigleitungen nennt Status und Grund je Eintrag und führt nach jeder Übernahme zum nächsten offenen; Rohrstrecken von den Kühlstellen über T-Stücke bis zum Start sortiert

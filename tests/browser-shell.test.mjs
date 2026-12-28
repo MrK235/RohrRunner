@@ -357,8 +357,8 @@ test('Rohrstrecken zeigen Gesamtlänge und nur die Geschwindigkeiten ihres eigen
   const app=compactSource('src/app.js');
   const result=app.slice(app.indexOf('function showResult('),app.indexOf("resultGroup('pipe-results'",app.indexOf('function showResult(')));
   assert.match(result,/titleRow\.append\(title,resultLength\(sl\?\.lengthM\?\?fl\?\.lengthM\)\)/);
-  assert.match(result,/resultLine\(selectFor\('suction',sl\),\[\[format\(sl\?\.temperatureDropK,2\),'K',dropState\('suction'\)\],\[format\(sl\?\.velocityMS,1\),'m\/s',velocityState\]\]\)/);
-  assert.match(result,/resultLine\(selectFor\('liquid',fl\),\[\[format\(fl\?\.temperatureDropK,2\),'K',dropState\('liquid'\)\],\[format\(fl\?\.velocityMS,1\),'m\/s',''\]\]\)/);
+  assert.match(result,/resultLine\('SL',selectFor\('suction',sl\),\['ΔT',format\(sl\?\.temperatureDropK,2\),'K',dropState\('suction'\)\],\[format\(sl\?\.velocityMS,1\),'m\/s',velocityState\]\)/);
+  assert.match(result,/resultLine\('FL',selectFor\('liquid',fl\),\['ΔT',format\(fl\?\.temperatureDropK,2\),'K',dropState\('liquid'\)\],\[format\(fl\?\.velocityMS,1\),'m\/s',''\]\)/);
   assert.doesNotMatch(result,/riserVelocityMinMS|\+ ↑/);
   assert.match(result,/resultStatusByEdge\(\{\.\.\.result,issues:pipeIssues\}\)/,'Steigleitungen färben die Rohrstrecke nicht');
 });

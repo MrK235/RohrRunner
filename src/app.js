@@ -2762,7 +2762,7 @@
     );
     part('riser-meters', `↑ ${row.riserDouble ? '2 × ' : ''}${format(row.riserLengthM, 1)} m`);
     // Auffällige Werte stehen beim Grund darunter und nicht doppelt.
-    const shown = stale ? values : values.filter(item => !flawed(item)),
+    const shown = values.filter(item => item && (stale || !flawed(item))),
       speeds = shown.length ? part('riser-speeds', '') : null;
     for (const [label, value] of shown)
       part(
@@ -2812,8 +2812,9 @@
     const group = $('results').querySelector('.riser-results');
     if (!group) return;
     group.open = true;
-    (group.querySelector('.riser-result:is(.check,.limit)') || group.querySelector('.riser-result')).focus();
-    group.scrollIntoView({block: 'nearest'});
+    const entry = group.querySelector('.riser-result:is(.check,.limit)') || group.querySelector('.riser-result');
+    entry.focus({preventScroll: true});
+    entry.scrollIntoView({block: 'center'});
   }
   // Nach dem Übernehmen oder Entfernen weiter zum nächsten offenen Eintrag, damit sich die Liste abarbeiten lässt.
   // Wer inzwischen woanders arbeitet, behält seinen Fokus.
@@ -3918,11 +3919,6 @@
       nodes = new Map(project.nodes.map(node => [node.id, node]));
     const table = document.createElement('div');
     table.className = 'result-table secondary-result-table';
-    const header = document.createElement('div');
-    header.className = 'result-table-header';
-    header.innerHTML =
-      '<div class="result-line-values"><span>Δp VL</span><span>v VL</span></div><div class="result-line-values"><span>Δp RL</span><span>v RL</span></div>';
-    table.append(header);
     for (const edge of orderedEdges) {
       const rows = byEdge.get(edge.id);
       if (!rows) continue;
@@ -3954,10 +3950,12 @@
         },
         line = (type, row) => {
           const state = lineStatus.get(`${edge.id}:${type}`) || '';
-          return resultLine(sizeSelect(type, row), [
-            [format(row?.pressureDropKPa, 2), 'kPa', state],
+          return resultLine(
+            type === 'suction' ? 'VL' : 'RL',
+            sizeSelect(type, row),
+            ['Δp', format(row?.pressureDropKPa, 2), 'kPa', state],
             [format(row?.velocityMS, 2), 'm/s', state]
-          ]);
+          );
         };
       const titleRow = document.createElement('div');
       titleRow.className = 'result-title-row';
@@ -4007,14 +4005,28 @@
     length.title = 'Länge';
     return length;
   }
-  // Rohrgröße einer Leitung mit ihren Messwerten direkt darunter.
-  function resultLine(select, metrics) {
+  // Leitung mit Kurzname und Rohrgröße, darunter ihr Druckverlust und ihre Geschwindigkeit. Die Formelzeichen vor
+  // den Werten entfallen in einer schmalen Seitenleiste; was gemeint ist, sagen Einheit und Kurzhinweis.
+  function resultLine(name, select, [lossSymbol, ...loss], velocity) {
     const line = document.createElement('div'),
+      nameText = document.createElement('span'),
       values = document.createElement('div');
     line.className = 'result-line';
+    nameText.className = 'result-line-name';
+    nameText.textContent = name;
     values.className = 'result-line-values';
-    values.append(...metrics.map(metric => resultMetric(...metric)));
-    line.append(select, values);
+    for (const [symbol, title, metric] of [
+      [lossSymbol, 'Druckverlust', resultMetric(...loss)],
+      ['v', 'Geschwindigkeit', resultMetric(...velocity)]
+    ]) {
+      const symbolText = document.createElement('i');
+      symbolText.className = 'unit symbol';
+      symbolText.textContent = `${symbol} `;
+      metric.title = `${title} ${name}`;
+      metric.prepend(symbolText);
+      values.append(metric);
+    }
+    line.append(nameText, select, values);
     return line;
   }
   // Meldung anklickbar machen: markiert die betroffene Leitung oder Kühlstelle im Plan.
@@ -4168,11 +4180,6 @@
       {edgeNodes, orderedEdges} = resultEdgeOrder(),
       table = document.createElement('div');
     table.className = 'result-table';
-    const header = document.createElement('div');
-    header.className = 'result-table-header';
-    header.innerHTML =
-      '<div class="result-line-values"><span>ΔT SL</span><span>v SL</span></div><div class="result-line-values"><span>ΔT FL</span><span>v FL</span></div>';
-    table.append(header);
     for (const edge of orderedEdges) {
       const rows = rowsByEdge.get(edge.id);
       if (!rows) continue;
@@ -4228,14 +4235,18 @@
       const body = document.createElement('div');
       body.className = 'result-section-row';
       body.append(
-        resultLine(selectFor('suction', sl), [
-          [format(sl?.temperatureDropK, 2), 'K', dropState('suction')],
+        resultLine(
+          'SL',
+          selectFor('suction', sl),
+          ['ΔT', format(sl?.temperatureDropK, 2), 'K', dropState('suction')],
           [format(sl?.velocityMS, 1), 'm/s', velocityState]
-        ]),
-        resultLine(selectFor('liquid', fl), [
-          [format(fl?.temperatureDropK, 2), 'K', dropState('liquid')],
+        ),
+        resultLine(
+          'FL',
+          selectFor('liquid', fl),
+          ['ΔT', format(fl?.temperatureDropK, 2), 'K', dropState('liquid')],
           [format(fl?.velocityMS, 1), 'm/s', '']
-        ])
+        )
       );
       group.addEventListener('click', event => {
         if (event.target.closest('select,button')) return;
