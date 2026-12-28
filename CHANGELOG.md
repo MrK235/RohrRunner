@@ -1,5 +1,33 @@
 # Änderungsprotokoll
 
+# 1.4.0 — Projektsuche, Projektpakete öffnen und einheitliche Exporte
+
+**Projekte**
+
+- Ein Suchfeld in der Projektübersicht filtert die Liste beim Tippen nach Projektname und PDF-Dateiname; „Sicherungsstand“ findet gesicherte Stände.
+- Die Projektliste nutzt die verfügbare Fensterhöhe; die Schaltflächen darunter bleiben auch auf niedrigen Bildschirmen sichtbar.
+- Beim Umbenennen des geöffneten Projekts steht nur noch der Name im Eingabefeld, nicht mehr die Markierung „Geöffnet“.
+- Projektpakete (`.zip`) lassen sich ohne Entpacken öffnen. Projektdateien und -pakete können auch auf den Startbildschirm oder die Zeichenfläche gezogen werden.
+
+**Export**
+
+- Alle Exporte melden Erfolg und Fehler auf dieselbe Weise. Ein Export ändert den Speicherstatus nicht mehr, ein Speicherkonflikt bleibt dadurch sichtbar.
+- Die CSV-Schaltflächen bleiben ohne aktuelles Ergebnis sichtbar und nennen gesperrt den Grund.
+- Das Rohrnetz-PDF trägt einzeln und im Projektpaket denselben Dateinamen.
+- Kälteträgerkreise: Die Berechnungs-CSV folgt der Reihenfolge der Ergebnisliste, Von und Nach folgen der Fließrichtung. Im Rohrnetz-PDF stehen Vor- und Rücklauf als VL / RL.
+- Leitungslängen im Plan enthalten Steigleitungen auch ohne aktuelle Berechnung.
+- Buchstaben, die die PDF-Schrift nicht kennt, verlieren nur ihr Zusatzzeichen, statt als Fragezeichen zu erscheinen. Bei gedrehten Grundrissen kündigt der PDF-Titel keinen Grundriss mehr an.
+
+**Oberfläche**
+
+- Rückfragen wie „Neues Projekt“ zeigen keinen leeren Knopf mehr.
+- Die Kopfzeile überlappt ab 960 px Breite nicht mehr, Projektnamen sind vollständig lesbar, und der Konflikthinweis verdeckt die Seitenleiste nicht.
+
+**Lizenz**
+
+- RohrRunner steht unter der Unlicense und darf frei genutzt, verändert und weitergegeben werden. Mitgelieferte Bibliotheken und Schriften behalten ihre eigenen Lizenzen.
+
+
 # 1.3.3 — Steigleitungsprüfung, PDF-Bericht und Ergebnisliste
 
 **Steigleitungen**
