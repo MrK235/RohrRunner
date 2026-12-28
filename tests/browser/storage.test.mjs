@@ -164,6 +164,18 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       await app.page.focus('#projectSearch'); await app.page.keyboard.press('Escape');
       assert.equal(await app.count('#projectsDialog[open]'), 0);
     }, { width: 1366, height: 768 }),
+    sub('Umbenennen des geöffneten Projekts übernimmt nur den Namen', async app => {
+      await app.sample();
+      await app.field('#projectName', 'Markt Süd');
+      await saved(app);
+      await app.click('#projectsButton'); await app.page.waitForSelector('.project-row.current .project-current');
+      await app.click('.project-row.current [data-project-action="rename"]');
+      assert.equal(await app.value('.project-rename'), 'Markt Süd');
+      await app.page.keyboard.press('End'); await app.page.keyboard.type(' 2'); await app.page.keyboard.press('Enter');
+      await app.page.waitForSelector('.project-row.current .project-current');
+      assert.equal(await app.value('#projectName'), 'Markt Süd 2');
+      assert.deepEqual((await records(app)).map(record => record.name), ['Markt Süd 2']);
+    }),
     sub('erneuter Import derselben Datei bietet Ersetzen oder Kopie an', async app => {
       await app.sample();
       await app.field('#projectName', 'Datei');

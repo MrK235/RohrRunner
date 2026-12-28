@@ -4538,7 +4538,8 @@
       const input = document.createElement('input');
       input.type = 'text';
       input.className = 'project-rename';
-      input.value = row.querySelector('.project-row-info b').textContent;
+      // Nur der erste Textknoten ist der Name; dahinter kann die Markierung „Geöffnet“ stehen.
+      input.value = row.querySelector('.project-row-info b').firstChild.textContent;
       input.setAttribute('aria-label', 'Neuer Projektname');
       row.querySelector('.project-row-info b').replaceWith(input);
       const actions = row.querySelector('.project-row-actions');
