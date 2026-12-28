@@ -104,7 +104,7 @@ test('Fehler bei Endpunkt-Stoffwerten werden mit Kühlstelle gemeldet', async ()
   finally{context.RohrnetzFastData=original}
 });
 
-test('markierte gemeinsame Rohrstrecke prüft die Mindestgeschwindigkeit für ihre Kühlstellen', async () => {
+test('markierte gemeinsame Rohrstrecke meldet die Mindestgeschwindigkeit einmal an der Strecke', async () => {
   await context.RohrStoffdaten.load();
   const plan=network();
   plan.edges.find(edge=>edge.id==='main').suctionRiser=true;
@@ -113,7 +113,10 @@ test('markierte gemeinsame Rohrstrecke prüft die Mindestgeschwindigkeit für ih
   const result=context.RohrRunnerEngine.calculate(plan,1,{...settings,minVelocityMS:30},context.RohrStoffdaten,catalog);
   assert.equal(result.rows.find(row=>row.edgeId==='main'&&row.type==='suction').lengthM,8);
   const risers=result.issues.filter(issue=>issue.type==='oil-return'&&issue.edgeId==='main');
-  assert.deepEqual(Array.from(risers,issue=>issue.targetId).sort(),['cold-a','cold-b']);
+  assert.equal(risers.length,1,'eine Meldung je Rohrstrecke');
+  assert.equal(risers[0].targetId,undefined);assert.equal(risers[0].targetIds,undefined);
+  assert.doesNotMatch(risers[0].message,/Kühlstelle [AB]/);
+  assert.equal(risers[0].value,result.rows.find(row=>row.edgeId==='main'&&row.type==='suction').riserVelocityMinMS);
   const app=compactSource('src/app.js'),fn=app.slice(app.indexOf('function resultStatusByEdge('),app.indexOf('  function endpointStates(')).trim();
   const status=runInContext(`(${fn})`,createContext({project:{...plan,calibration:1,settings:{...settings,minVelocityMS:30}},RohrRunnerEngine:context.RohrRunnerEngine}))(result);
   assert.ok(['check','limit'].includes(status.get('main:suction')));
@@ -134,7 +137,7 @@ test('Steigleitungsminimum berücksichtigt nur Lastfälle auf dem betroffenen Pf
   assert.ok(velocity(checked)>threshold);
 });
 
-test('Warnungen nennen und markieren nur betroffene Kühlstellen-Lastfälle', async () => {
+test('Steigleitungswarnung gehört zur Strecke, Überschreitung nennt betroffene Kühlstellen', async () => {
   await context.RohrStoffdaten.load();
   const plan=network(),main=plan.edges.find(edge=>edge.id==='main'),branch=plan.edges.find(edge=>edge.id==='branch-b');
   main.thermal={suction:{mode:'manual',sizeId:'22x1'}};
@@ -142,13 +145,13 @@ test('Warnungen nennen und markieren nur betroffene Kühlstellen-Lastfälle', as
   const result=context.RohrRunnerEngine.calculate(plan,1,{...settings,minVelocityMS:30,maxVelocityMS:20},context.RohrStoffdaten,catalog);
   const oil=result.issues.filter(issue=>issue.type==='oil-return');
   const velocity=result.issues.find(issue=>issue.type==='velocity'&&issue.edgeId==='main');
-  assert.deepEqual(Array.from(oil,issue=>issue.targetId),['cold-b']);
-  assert.ok(oil[0].message.includes('Kühlstelle B'));
+  assert.deepEqual(Array.from(oil,issue=>issue.edgeId),['branch-b']);
+  assert.equal(oil[0].targetId,undefined);
   assert.deepEqual(Array.from(velocity.targetIds),['cold-a']);
   const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function endpointStates('),app.indexOf('  function renderSecondaryResult(')).trim();
   const states=runInContext(`(${source})`,createContext({}));
   assert.equal(states({...result,issues:oil},'cold-a').row,'');
-  assert.notEqual(states({...result,issues:oil},'cold-b').row,'');
+  assert.equal(states({...result,issues:oil},'cold-b').row,'','Steigleitungswarnung markiert keine Kühlstelle');
   assert.notEqual(states({...result,issues:[velocity]},'cold-a').row,'');
   assert.equal(states({...result,issues:[velocity]},'cold-b').row,'');
 });

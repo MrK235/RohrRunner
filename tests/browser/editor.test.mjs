@@ -137,6 +137,23 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.count('#riserDialog[open]'), 0);
       assert.equal(await app.count('.riser-open.success:not([hidden])'), 1);
     }),
+    sub('Steigleitungswarnung steht einmal an der Rohrstrecke, nicht an den Kühlstellen dahinter', async app => {
+      await app.sample();
+      await app.setting('minVelocityMS', '30');
+      await app.click('#tabTerminals');
+      // Gemeinsame Strecke zwischen Start und T-Stück
+      const index = await app.page.$$eval('.edge-card', cards => cards.findIndex(card => /Start/.test(card.querySelector('b').textContent)));
+      const inputs = await app.page.$$('.edge-card [data-edge-riser="enabled"]');
+      await inputs[index].click();
+      const lengths = await app.page.$$('.edge-card [data-edge-riser="length"]');
+      await lengths[index].click({ clickCount: 3 }); await app.page.keyboard.type('4'); await app.page.keyboard.press('Tab');
+      await app.calculate();
+      const messages = await app.page.$$eval('#issues .issue', items => items.map(item => item.textContent).filter(text => /Steigleitung/.test(text)));
+      assert.equal(messages.length, 1);
+      assert.match(messages[0], /^Steigleitung .*Start/);
+      assert.equal(await app.count('.result-section.check, .result-section.limit'), 1);
+      assert.equal(await app.count('.endpoint-result.check, .endpoint-result.limit'), 0);
+    }),
     sub('manuelle Kälteträgergröße behält die automatische Größe als Vergleich', async app => {
       await app.sample();
       await app.setting('mode', 'secondary');

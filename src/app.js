@@ -598,6 +598,8 @@
       !candidate.lastResult.issues?.some(
         issue =>
           (issue.type === 'velocity' && !issue.edgeId) ||
+          // Ältere Ergebnisse ordneten Steigleitungswarnungen den Kühlstellen zu.
+          (issue.type === 'oil-return' && issue.targetId) ||
           (['suction', 'liquid', 'phase'].includes(issue.type) && !issue.edgeIds)
       )
     );
@@ -3420,7 +3422,6 @@
       if (issue.type === 'suction') state.suction = 'check';
       else if (issue.type === 'liquid') state.liquid = 'check';
       else if (issue.type === 'phase') state.subcooling = 'limit';
-      else if (issue.type === 'oil-return') state.other = issue.severity === 'critical' ? 'limit' : 'check';
     }
     return {
       ...state,

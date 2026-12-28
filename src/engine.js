@@ -962,7 +962,8 @@
     refreshAll();
     const finalScenarios = current;
     const issues = [],
-      velocityByEdge = new Map();
+      velocityByEdge = new Map(),
+      riserVelocityByEdge = new Map();
     const directEdgeIds = (s, type, limit) =>
       pathTo(s.targetId).filter(id => {
         const r = s.lineResults.get(`${id}:${type}`);
@@ -1030,16 +1031,24 @@
           Number(edge.riserLengthM) > 0 &&
           riserVelocity < vmin - 1e-6
         ) {
-          const critical = riserVelocity < 5 - 1e-6;
-          issues.push({
-            targetId: s.targetId,
-            edgeId: edge.id,
-            type: 'oil-return',
-            severity: critical ? 'critical' : 'check',
-            message: `${s.name} · ${edge.label || 'Rohrstrecke ' + (graph.byId.get(edge.from)?.name || edge.from) + ' ↔ ' + (graph.byId.get(edge.to)?.name || edge.to)}: Steigleitung ${fixed(riserVelocity, 1)} m/s – ${critical ? 'kritisch (unter 5 m/s)' : 'prüfen (unter ' + formatNumber(vmin) + ' m/s)'}.`
-          });
+          riserVelocityByEdge.set(edge.id, Math.min(riserVelocity, riserVelocityByEdge.get(edge.id) ?? Infinity));
         }
       }
+    }
+    // Eine zu langsame Steigleitung ist ein Mangel der Rohrstrecke, nicht der Kühlstellen dahinter:
+    // eine Meldung je Strecke mit der kleinsten Geschwindigkeit aller Lastfälle.
+    for (const [edgeId, velocity] of riserVelocityByEdge) {
+      const edge = edgeById.get(edgeId),
+        critical = velocity < 5 - 1e-6;
+      issues.push({
+        edgeId,
+        type: 'oil-return',
+        severity: critical ? 'critical' : 'check',
+        value: velocity,
+        limit: vmin,
+        unit: 'm/s',
+        message: `Steigleitung ${edge.label || `${graph.byId.get(edge.from)?.name || edge.from} ↔ ${graph.byId.get(edge.to)?.name || edge.to}`}: ${fixed(velocity, 1)} m/s – Ölrückführung ${critical ? 'kritisch (unter 5 m/s)' : `prüfen (unter ${formatNumber(vmin)} m/s)`}.`
+      });
     }
     for (const [edgeId, {velocity, targetIds}] of velocityByEdge) {
       const edge = edges.find(e => e.id === edgeId),
