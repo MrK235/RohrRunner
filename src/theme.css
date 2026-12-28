@@ -128,6 +128,7 @@ html[data-theme="light"] .field-unit,
 html[data-theme="light"] .form-grid select,
 html[data-theme="light"] .terminal-card,
 html[data-theme="light"] .project-row,
+html[data-theme="light"] .project-search,
 html[data-theme="light"] .project-rename {
   color: #26373d;
   background: #f8fafb;
@@ -266,7 +267,8 @@ html[data-theme="light"] .projects-dialog::backdrop { background: #26373d55; }
 html[data-theme="light"] dialog p,
 html[data-theme="light"] .projects-dialog>p,
 html[data-theme="light"] .project-row-info small,
-html[data-theme="light"] .project-empty { color: #52676d; }
+html[data-theme="light"] .project-empty,
+html[data-theme="light"] .project-no-match { color: #52676d; }
 html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #bdcbd0; }
 
 html[data-theme="light"] .drop-hint { color: #155e4a; background: #e5f5eeed; }

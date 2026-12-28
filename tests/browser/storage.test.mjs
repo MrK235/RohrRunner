@@ -123,6 +123,47 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       await app.click('#tabCalculation'); await app.click('#resetSettings');
       assert.deepEqual(await values(), ['20', '7']);
     }),
+    sub('Suche in der Projektliste filtert beim Tippen', async app => {
+      await app.newProject();
+      await app.page.evaluate(async () => {
+        const store = RohrRunnerStore.create(), base = { version: 1, nodes: [], edges: [], settings: {} };
+        await store.save({ ...base, id: 'a', name: 'Markt Kühlraum Nord' });
+        await store.save({ ...base, id: 'b', name: 'Markt Süd', pdfName: 'Erdgeschoss.pdf' });
+        await store.save({ ...base, id: 'c', name: 'Lager' });
+        for (let i = 0; i < 10; i++) await store.save({ ...base, id: `h${i}`, name: `Halle ${i}` });
+      });
+      const names = () => app.page.$$eval('.project-row', rows => rows.filter(row => row.offsetHeight).map(row => row.querySelector('b').firstChild.textContent).sort());
+      const search = async text => { await app.page.$eval('#projectSearch', input => { input.focus(); input.select(); }); await app.page.keyboard.press('Backspace'); await app.page.keyboard.type(text); };
+      const top = () => app.page.$eval('#projectSearch', input => input.getBoundingClientRect().top);
+      await app.click('#projectsButton'); await app.page.waitForSelector('.project-row');
+      // Die Öffnungsanimation verschiebt den Dialog kurz.
+      await app.page.$eval('#projectsDialog', async dialog => { await Promise.all(dialog.getAnimations().map(animation => animation.finished)); });
+      const all = await names(), start = await top();
+      assert.ok(all.length >= 13);
+      const fits = () => app.page.$eval('#projectsDialog', dialog => dialog.scrollHeight <= dialog.clientHeight);
+      assert.ok(await fits(), 'nur die Liste scrollt, die Knöpfe bleiben sichtbar');
+      await search('mar'); assert.deepEqual(await names(), ['Markt Kühlraum Nord', 'Markt Süd']);
+      await app.page.keyboard.type('kt sü'); assert.deepEqual(await names(), ['Markt Süd']);
+      await search('nord KÜHL'); assert.deepEqual(await names(), ['Markt Kühlraum Nord'], 'Wortfolge und Großschreibung sind egal');
+      await search('erdgeschoss'); assert.deepEqual(await names(), ['Markt Süd'], 'PDF-Name');
+      await search('xyz'); assert.deepEqual(await names(), []);
+      assert.equal(await app.text('.project-no-match'), 'Kein Projekt passt zu „xyz“.');
+      assert.equal(await top(), start, 'Suchfeld bleibt beim Filtern an seinem Platz');
+      assert.ok(await fits(), 'Filtern macht den Dialog nicht scrollbar');
+      // Neu gezeichnete Listen behalten den Filter.
+      await search('lager');
+      await app.click('.project-row:not([hidden]) [data-project-action="snapshot"]');
+      await app.page.waitForFunction(() => document.querySelectorAll('.project-row:not([hidden])').length === 2);
+      await app.page.focus('#projectSearch'); await app.page.keyboard.press('Escape');
+      assert.equal(await app.value('#projectSearch'), '');
+      assert.equal(await app.count('#projectsDialog[open]'), 1, 'Escape leert zuerst die Suche');
+      assert.equal((await names()).length, all.length + 1);
+      await search('süd'); await app.click('#projectsDialog .dialog-actions [data-close]'); await app.click('#projectsButton');
+      await app.page.waitForFunction(count => document.querySelectorAll('.project-row:not([hidden])').length === count, {}, all.length + 1);
+      assert.equal(await app.value('#projectSearch'), '', 'erneutes Öffnen zeigt wieder alle Projekte');
+      await app.page.focus('#projectSearch'); await app.page.keyboard.press('Escape');
+      assert.equal(await app.count('#projectsDialog[open]'), 0);
+    }, { width: 1366, height: 768 }),
     sub('erneuter Import derselben Datei bietet Ersetzen oder Kopie an', async app => {
       await app.sample();
       await app.field('#projectName', 'Datei');

@@ -508,6 +508,23 @@
     setProjectName(project.name);
     renderAll();
   }
+  const searchText = text => text.normalize('NFC').toLocaleLowerCase('de-DE');
+  // Zeigt nur Projekte, in denen alle Suchwörter vorkommen.
+  function filterProjectList() {
+    const list = $('projectList'),
+      term = $('projectSearch').value.trim(),
+      words = searchText(term).split(/\s+/).filter(Boolean);
+    // Der Dialog ist mittig ausgerichtet; ohne feste Listenhöhe spränge das Suchfeld beim Tippen.
+    if (!words.length) list.style.minHeight = '';
+    else if (!list.style.minHeight) list.style.minHeight = getComputedStyle(list).height;
+    let matches = 0;
+    for (const row of list.querySelectorAll('.project-row')) {
+      row.hidden = !words.every(word => row.dataset.search.includes(word));
+      if (!row.hidden) matches++;
+    }
+    const empty = list.querySelector('.project-no-match');
+    if (empty) empty.textContent = matches ? '' : `Kein Projekt passt zu „${term}“.`;
+  }
   function renderProjectList() {
     const list = $('projectList');
     if (!list) return null;
@@ -516,7 +533,9 @@
       .then(records => {
         records.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
         list.replaceChildren();
+        $('projectSearch').hidden = !records.length;
         if (!records.length) {
+          list.style.minHeight = '';
           list.innerHTML = '<p class="project-empty">Noch keine gespeicherten Projekte.</p>';
           return;
         }
@@ -525,6 +544,11 @@
           row.className = 'project-row';
           const isCurrent = record.id === project.id;
           row.classList.toggle('current', isCurrent);
+          row.dataset.search = searchText(
+            [record.name || 'Unbenanntes Projekt', record.pdfName, record.snapshotOf && 'Sicherungsstand']
+              .filter(Boolean)
+              .join('\n')
+          );
           const info = document.createElement('div');
           info.className = 'project-row-info';
           const title = document.createElement('b');
@@ -562,6 +586,11 @@
           row.append(info, actions);
           list.append(row);
         }
+        const empty = document.createElement('p');
+        empty.className = 'project-no-match';
+        empty.setAttribute('role', 'status');
+        list.append(empty);
+        filterProjectList();
       })
       .catch(() => {
         list.textContent = 'Projektliste konnte nicht geladen werden.';
@@ -4475,6 +4504,7 @@
     }
   }
   $('projectsButton').onclick = () => {
+    $('projectSearch').value = '';
     $('projectsDialog').showModal();
     renderProjectList()?.then(() => $('projectList').querySelector('[data-project-action="open"]')?.focus());
   };
@@ -4482,6 +4512,14 @@
     await resetProject(true);
     if ($('projectsDialog').open) $('projectsDialog').close();
     focusStage();
+  };
+  $('projectSearch').oninput = filterProjectList;
+  $('projectSearch').onkeydown = e => {
+    // Escape leert zuerst die Suche und schließt erst danach den Dialog.
+    if (e.key !== 'Escape' || !e.target.value) return;
+    e.preventDefault();
+    e.target.value = '';
+    filterProjectList();
   };
   $('projectList').addEventListener('click', async e => {
     const button = e.target.closest('[data-project-action]');
