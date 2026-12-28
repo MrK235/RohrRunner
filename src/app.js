@@ -3245,43 +3245,133 @@
     invalidate();
     calculate(locked);
   }
-  function renderRiserPreview(result, edgeId) {
-    const preview = $('riserPreview'),
-      row = result.rows.find(item => item.edgeId === edgeId && item.type === 'suction');
-    if (!row) {
-      preview.className = 'riser-preview limit';
-      preview.textContent = 'Kein Ergebnis für diese Rohrstrecke.';
-      return;
+  // Werte der Tafeln je Leitung: Beschriftung, Geschwindigkeit oder Text und Bewertung
+  function riserReadings(row, settings) {
+    const minimum = Number(settings.minVelocityMS),
+      rate = value => (value >= minimum - 1e-6 ? 'ok' : 'low'),
+      full = Number(settings.simultaneity ?? 1) === 1 ? 'Volllast' : 'Auslegung',
+      hasPartLoad = Number.isFinite(row.partLoadVelocityMS),
+      // Ohne vorgegebene Teillast ist der kleinste Einzelbetrieb einer einfachen Steigleitung nur ein Hinweis.
+      rated = row.riserDouble || Number(settings.minPartLoadPercent) > 0,
+      partLoad = hasPartLoad
+        ? [
+            `Teillast ${format(row.partLoadKW, 1)}\u00a0kW`,
+            row.partLoadVelocityMS,
+            rated ? rate(row.partLoadVelocityMS) : 'off'
+          ]
+        : ['Teillast', 'immer 100 %', 'off'];
+    if (!row.riserDouble) return {single: [[full, row.riserVelocityMinMS, rate(row.riserVelocityMinMS)], partLoad]};
+    const siphon = !hasPartLoad ? 'immer 100 %' : row.partLoadSmallOnly ? 'Öl verschließt' : 'bleibt offen';
+    return {
+      small: [[full, row.riserSmallVelocityMS, rate(row.riserSmallVelocityMS)], partLoad],
+      large: [
+        [full, row.riserLargeVelocityMS, rate(row.riserLargeVelocityMS)],
+        ['Teillast', siphon, 'off']
+      ]
+    };
+  }
+  const narrowRiser = window.matchMedia?.('(max-width: 640px)');
+  // Zeichnet Verlauf, Werte und Bewertung. Ohne Ergebniszeile (laufende Prüfung, Fehler) bleibt die Zeichnung neutral.
+  // Die Eingabefelder bleiben bestehen und werden nur an ihre Stelle gerückt, damit Eingaben den Fokus behalten.
+  function drawRiserFigure(state, message, row = null, settings = null) {
+    const dialog = $('riserDialog'),
+      double = Boolean(dialog.dataset.double),
+      narrow = Boolean(narrowRiser?.matches),
+      view = dialog._view,
+      readings = row ? riserReadings(row, settings) : {},
+      kinds = double ? ['small', 'large'] : ['single'],
+      states = Object.fromEntries(
+        kinds.map(kind => [
+          kind,
+          row ? (readings[kind].some(([, , rating]) => rating === 'low') ? 'low' : 'ok') : 'idle'
+        ])
+      );
+    // Die Bewertung der Berechnung gilt auch, wenn kein einzelner Tafelwert sie erklärt.
+    if (row && state !== 'ok' && kinds.every(kind => states[kind] === 'ok')) states[kinds[0]] = 'low';
+    dialog._redraw = () => drawRiserFigure(state, message, row, settings);
+    $('riserPreview').className = `riser-preview ${state}`;
+    $('riserStatus').textContent = message;
+    if (settings) $('riserMinimum').textContent = format(Number(settings.minVelocityMS), 1);
+    const size = (id, fallback) => Number.parseFloat($(id).value) || fallback,
+      sealed = Boolean(row?.partLoadSmallOnly),
+      figure = window.RohrRunnerRiserFigure.draw({
+        double,
+        narrow,
+        mainMm: view.mainMm,
+        // Solange die Berechnung die Größen erst vorschlägt, stehen übliche Verhältnisse in der Zeichnung.
+        smallMm: size('riserSmallSize', view.mainMm * 0.5),
+        largeMm: double ? size('riserLargeSize', view.mainMm * 0.75) : size('riserSize', view.mainMm),
+        mainLabel: view.mainLabel,
+        from: view.from,
+        to: view.to,
+        smallState: states.small,
+        largeState: double ? states.large : states.single,
+        oil: !row ? '' : sealed ? 'sealed' : 'pool',
+        hint: !double
+          ? 'Unterbogen sammelt Öl'
+          : narrow || (row && !sealed)
+            ? 'Ölsiphon'
+            : 'Ölsiphon · schließt bei Teillast'
+      }),
+      place = (element, spot) => {
+        element.style.left = spot ? `${spot.left}%` : '';
+        element.style.top = spot ? `${spot.top}%` : '';
+      };
+    $('riserDrawing').innerHTML = figure.svg;
+    place($('riserLengthField'), figure.spots.length);
+    for (const kind of kinds) {
+      const card = dialog.querySelector(`[data-riser-card="${kind}"]`);
+      card.className = `riser-card ${states[kind]}`;
+      place(card, narrow ? null : figure.spots[kind]);
+      card.querySelector('.riser-values').replaceChildren(
+        ...(
+          readings[kind] || [
+            ['Volllast', '–', 'off'],
+            ['Teillast', '–', 'off']
+          ]
+        ).map(([label, value, rating]) => {
+          const line = document.createElement('div'),
+            name = document.createElement('span'),
+            reading = document.createElement('strong');
+          line.className = `riser-value ${rating}`;
+          name.textContent = label;
+          line.append(document.createElement('i'), name, reading);
+          if (typeof value === 'number') {
+            const unit = document.createElement('small');
+            unit.textContent = 'm/s';
+            reading.append(format(value, 1), unit);
+          } else {
+            reading.className = 'word';
+            reading.textContent = value;
+          }
+          return line;
+        })
+      );
     }
-    $('riserCurrent').textContent =
-      `SL ${displaySizeLabel(row)} · ${format(row.lengthM - row.riserLengthM, 1)} m + ↑ ${row.riserDouble ? '2 × ' : ''}${format(row.riserLengthM, 1)} m`;
+  }
+  narrowRiser?.addEventListener?.('change', () => {
+    if ($('riserDialog').open) $('riserDialog')._redraw?.();
+  });
+  function riserSummary(row) {
+    return `SL ${displaySizeLabel(row)} · ${format(row.lengthM - row.riserLengthM, 1)} m + ↑ ${row.riserDouble ? '2 × ' : ''}${format(row.riserLengthM, 1)} m`;
+  }
+  function renderRiserPreview(result, edgeId) {
+    const row = result.rows.find(item => item.edgeId === edgeId && item.type === 'suction');
+    if (!row) return drawRiserFigure('limit', '! Kein Ergebnis für diese Rohrstrecke.');
+    $('riserCurrent').textContent = riserSummary(row);
     const oilIssues = result.issues.filter(issue => issue.edgeId === edgeId && issue.type === 'oil-return');
     const critical = oilIssues.some(issue => issue.severity === 'critical'),
       low = oilIssues.length > 0;
-    preview.className = `riser-preview ${critical ? 'limit' : low ? 'check' : 'ok'}`;
-    const status = critical
-      ? 'Ölrückführung: Geschwindigkeit kritisch'
-      : low
-        ? 'Ölrückführung: Mindestgeschwindigkeit unterschritten'
-        : 'Ölrückführung: Mindestgeschwindigkeit eingehalten';
-    const metric = (label, value) =>
-        `<div><span>${label}</span><strong>${format(value, 1)} <small>m/s</small></strong></div>`,
-      percent = Number(result.settings.minPartLoadPercent),
-      hasPartLoad = Number.isFinite(row.partLoadVelocityMS),
-      partLoad = `Teillast${hasPartLoad ? ` ${format(row.partLoadKW, 1)} kW` : ''}`,
-      partLoadState = !hasPartLoad
-        ? 'keine, immer 100 %'
-        : row.partLoadSmallOnly
-          ? 'nur kleine Leitung'
-          : 'beide Leitungen';
-    preview.innerHTML = `<div class="riser-status">${low ? '!' : '✓'} ${status}</div><div class="riser-metrics">${metric('Erforderlich mindestens', Number(result.settings.minVelocityMS))}${
-      row.riserDouble
-        ? metric(`${partLoad} · ${partLoadState}`, row.partLoadVelocityMS) +
-          metric('Kleine Leitung · beide offen', row.riserSmallVelocityMS) +
-          metric('Große Leitung · beide offen', row.riserLargeVelocityMS)
-        : metric(percent > 0 && hasPartLoad ? 'Auslegungslast' : 'Aktuell mindestens', row.riserVelocityMinMS) +
-          (percent > 0 && hasPartLoad ? metric(partLoad, row.partLoadVelocityMS) : '')
-    }</div>`;
+    drawRiserFigure(
+      critical ? 'limit' : low ? 'check' : 'ok',
+      critical
+        ? '! Ölrückführung: Geschwindigkeit kritisch'
+        : low
+          ? '! Ölrückführung: Mindestgeschwindigkeit unterschritten'
+          : '✓ Ölrückführung: Mindestgeschwindigkeit eingehalten',
+      row,
+      result.settings
+    );
   }
   function openRiserDialog(edge) {
     if (calculationStatusTimer !== null) return toast('Berechnung läuft noch.');
@@ -3301,8 +3391,13 @@
         item => base && RohrRunnerEngine.diameter(diameter(item.id)) <= RohrRunnerEngine.diameter(base) + 1e-9
       );
     dialog.dataset.edgeId = edge.id;
-    $('riserTitle').textContent =
-      `${nodeName(relation?.child || edge.to)} ↔ ${nodeName(relation?.parent || edge.from)}`;
+    // Sauggas strömt von der Kühlstelle zum Start.
+    const from = nodeName(relation?.child || edge.to),
+      to = nodeName(relation?.parent || edge.from);
+    $('riserTitle').textContent = `${from} ↔ ${to}`;
+    $('riserCurrent').textContent = riserSummary(row);
+    $('riserMinimum').textContent = format(Number(settingsFromUI().minVelocityMS), 1);
+    dialog._view = {from, to, mainMm: Number.parseFloat(row.sizeId), mainLabel: `SL ${displaySizeLabel(row)}`};
     const known = (...ids) => ids.find(id => available.some(item => item.id === id)) || '',
       current = row.riserDouble ? null : row.riserSizeId;
     for (const [id, value] of [
@@ -3316,8 +3411,8 @@
       select.value = value;
     }
     setRiserTab(Boolean(edge.pipeRiserDouble));
-    $('riserLength').value = String(riserLengthFor(edge));
-    renderRiserPreview(result, edge.id);
+    // Geteilte Strecken haben krumme Längen; das Feld zeigt sie auf Millimeter.
+    $('riserLength').value = String(Number(riserLengthFor(edge).toFixed(3))).replace('.', ',');
     dialog.showModal();
     checkRiserDialog();
   }
@@ -3346,14 +3441,17 @@
       sizeId = $('riserSize').value,
       smallSizeId = double ? $('riserSmallSize').value : '',
       largeSizeId = double ? $('riserLargeSize').value : '',
-      preview = $('riserPreview'),
+      validLength = Number.isFinite(length) && length > 0,
       badge = $('riserCalcBadge');
     dialog._runId = token;
     dialog._checked = null;
     $('riserApply').disabled = true;
-    if (!edge || !Number.isFinite(length) || length <= 0 || (!double && !sizeId)) {
-      preview.className = 'riser-preview limit';
-      preview.textContent = 'Bitte eine Steigleitungslänge größer 0 m und eine Rohrgröße eingeben.';
+    $('riserLength').setAttribute('aria-invalid', String(!validLength));
+    if (!edge || !validLength || (!double && !sizeId)) {
+      drawRiserFigure(
+        'limit',
+        validLength ? '! Bitte eine Rohrgröße wählen.' : '! Bitte eine Länge größer 0 m eingeben.'
+      );
       badge.className = 'badge riser-calc-badge draft hidden';
       return null;
     }
@@ -3373,8 +3471,7 @@
       candidateEdge.riserLargeSizeId = largeSizeId;
       delete candidateEdge.riserSizeId;
     } else candidateEdge.riserSizeId = sizeId;
-    preview.className = 'riser-preview pending';
-    preview.textContent = 'Steigleitung wird geprüft …';
+    drawRiserFigure('pending', 'Steigleitung wird geprüft …');
     const started = performance.now(),
       updateStatus = () => {
         badge.className = 'badge riser-calc-badge running';
@@ -3430,8 +3527,7 @@
       return result;
     } catch (error) {
       if (token === dialog._runId && dialog.open) {
-        preview.className = 'riser-preview limit';
-        preview.textContent = error.message || 'Berechnung fehlgeschlagen.';
+        drawRiserFigure('limit', `! ${error.message || 'Berechnung fehlgeschlagen.'}`);
         badge.className = 'badge riser-calc-badge warning';
         badge.innerHTML = '<i></i><span>BERECHNUNG FEHLGESCHLAGEN</span>';
       }
@@ -4855,8 +4951,8 @@
   // Beim Tippen erst nach kurzer Pause rechnen.
   $('riserLength').addEventListener('input', () => {
     resetRiserCheck();
-    $('riserPreview').className = 'riser-preview pending';
-    $('riserPreview').textContent = 'Steigleitung wird geprüft …';
+    $('riserLength').setAttribute('aria-invalid', 'false');
+    drawRiserFigure('pending', 'Steigleitung wird geprüft …');
     $('riserDialog')._checkTimer = setTimeout(checkRiserDialog, 350);
   });
   $('riserApply').addEventListener('click', applyRiserDialog);

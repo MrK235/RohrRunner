@@ -199,10 +199,11 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.count('#riserPanel label[data-riser-kind="single"]:not([hidden])'), 0);
       const sizes = [await app.value('#riserSmallSize'), await app.value('#riserLargeSize')];
       assert.ok(sizes.every(Boolean) && parseFloat(sizes[0]) <= parseFloat(sizes[1]), sizes.join());
-      assert.equal(await app.count('#riserPreview .riser-metrics>div'), 4);
+      const cards = () => app.page.$$eval('#riserPreview .riser-card:not([hidden])', items => items.map(item => item.querySelectorAll('.riser-value').length));
+      assert.deepEqual(await cards(), [2, 2]);
       await app.page.focus('#riserTabDouble'); await app.page.keyboard.press('ArrowLeft');
       await checked();
-      assert.equal(await app.count('#riserPreview .riser-metrics>div'), 3);
+      assert.deepEqual(await cards(), [2]);
       await app.page.keyboard.press('ArrowRight');
       await checked();
       assert.deepEqual([await app.value('#riserSmallSize'), await app.value('#riserLargeSize')], sizes);
@@ -254,9 +255,11 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.match(await app.text('#issues .issue'), /Bei minimaler Teillast von 30 % \(6,0 kW\) sinkt die Geschwindigkeit/);
       const checked = () => app.page.waitForFunction(() => !document.getElementById('riserApply').disabled);
       await app.click('.riser-open:not([hidden])'); await checked();
-      assert.equal(await app.count('#riserPreview.check .riser-metrics>div'), 3);
+      assert.equal(await app.count('#riserPreview.check .riser-card.low .riser-value.low'), 1, 'nur die Teillast ist orange');
+      assert.equal(await app.count('#riserPreview .riser-card.low .riser-value.ok'), 1);
       await app.click('#riserTabDouble'); await checked();
-      assert.match(await app.text('#riserPreview.ok'), /Teillast 6,0 kW · nur kleine Leitung/);
+      assert.match(await app.text('#riserPreview.ok .riser-card[data-riser-card="small"]'), /Teillast 6,0\skW/);
+      assert.match(await app.text('#riserPreview .riser-card[data-riser-card="large"]'), /Öl verschließt/);
       await app.click('#riserApply');
       assert.equal(await app.count('#issues .issue'), 0);
       assert.equal(await app.text('.riser-open.success:not([hidden])'), 'S+ Steigleitung OK');
@@ -268,9 +271,9 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.calculate();
       const opened = await app.page.$$eval('.riser-open:not([hidden])', buttons => { const button = buttons.find(item => /^Steigleitung/.test(item.textContent)); button.click(); return buttons.length; });
       assert.equal(opened, 2); await checked();
-      assert.doesNotMatch(await app.text('#riserPreview'), /Teillast/);
+      assert.match(await app.text('#riserPreview .riser-card[data-riser-card="single"]'), /Teillastimmer 100 %/);
       await app.click('#riserTabDouble'); await checked();
-      assert.match(await app.text('#riserPreview'), /Teillast · keine, immer 100 %/);
+      assert.match(await app.text('#riserPreview .riser-card[data-riser-card="large"]'), /Teillastimmer 100 %/);
       await app.click('#riserDialog .dialog-actions [data-close]');
       await app.setting('minPartLoadPercent', '120');
       await app.click('#calculate');
@@ -283,6 +286,61 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.setting('mode', 'refrigerant');
       await app.click('#resetSettings');
       assert.equal(await app.value('[data-setting="minPartLoadPercent"]'), '25', 'Zurücksetzen stellt den Standard her');
+    }),
+    sub('Steigleitungszeichnung trägt die Eingabefelder und passt in jede Breite', async app => {
+      await app.sample();
+      await app.click('#tabTerminals');
+      const index = await app.page.$$eval('.edge-card', cards => cards.findIndex(card => /Start/.test(card.querySelector('b').textContent)));
+      await (await app.page.$$('.edge-card [data-edge-riser="enabled"]'))[index].click();
+      await (await app.page.$$('.edge-card [data-edge-riser="length"]'))[index].click({ clickCount: 3 }); await app.page.keyboard.type('4'); await app.page.keyboard.press('Tab');
+      await app.calculate();
+      const checked = () => app.page.waitForFunction(() => !document.getElementById('riserApply').disabled);
+      await app.click('.riser-open:not([hidden])'); await checked();
+      await app.click('#riserTabDouble'); await checked();
+      const pipe = () => app.page.$$eval('#riserDrawing .rf-line:not(.rf-main)', items => Math.max(...items.map(item => item.getBBox().height > 90 ? item.getBBox().width : 0)));
+      const before = await pipe(), smaller = await app.page.$eval('#riserLargeSize', select => select.options[select.selectedIndex - 1].value);
+      await app.page.select('#riserLargeSize', smaller); await checked();
+      assert.ok(await pipe() < before, 'das Rohr wird mit der Auswahl dünner');
+      // Beim Tippen bleiben Feld und Fokus erhalten, die Zeichnung wartet neutral auf das Ergebnis.
+      await app.page.$eval('#riserLength', input => { input.focus(); input.select(); }); await app.page.keyboard.type('6,5');
+      assert.equal(await app.count('#riserPreview.pending'), 1);
+      assert.equal(await app.count('#riserDrawing .rf-ok, #riserDrawing .rf-low'), 0);
+      await checked();
+      assert.deepEqual([await app.value('#riserLength'), await app.page.evaluate(() => document.activeElement.id)], ['6,5', 'riserLength']);
+      assert.match(await app.text('#riserCurrent'), /2 × 6,5 m$/);
+      await app.page.keyboard.press('Backspace'); await app.page.keyboard.press('Backspace'); await app.page.keyboard.press('Backspace');
+      await app.page.waitForSelector('#riserPreview.limit');
+      assert.equal(await app.page.$eval('#riserLength', input => input.getAttribute('aria-invalid')), 'true');
+      assert.match(await app.text('#riserStatus'), /Länge größer 0 m/);
+      await app.page.keyboard.type('4'); await checked();
+      assert.equal(await app.page.$eval('#riserLength', input => input.getAttribute('aria-invalid')), 'false');
+      // Tafeln und Längenfeld überdecken weder einander noch Rohre oder Beschriftung und bleiben im Rahmen.
+      const clashes = () => app.page.evaluate(() => {
+        const rect = element => element.getBoundingClientRect(), frame = rect(document.getElementById('riserPreview')), found = [],
+          boxes = [...document.querySelectorAll('#riserPreview .riser-card:not([hidden]), #riserLengthField')].map(element => [element.id || element.dataset.riserCard, rect(element)]),
+          parts = [...document.querySelectorAll('#riserDrawing .rf-line, #riserDrawing text')].map(element => [element.textContent || 'Rohr', rect(element)]);
+        const overlap = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+        boxes.forEach(([name, box], i) => {
+          if (box.left < frame.left || box.right > frame.right || box.bottom > frame.bottom) found.push(`${name} außerhalb`);
+          for (const [other, part] of [...boxes.slice(i + 1), ...parts.filter(([, part]) => part.width < 60 || part.height < 60)]) if (overlap(box, part)) found.push(`${name} / ${other}`);
+        });
+        const field = document.getElementById('riserLength');
+        if (field.scrollWidth > field.clientWidth) found.push('Länge abgeschnitten');
+        return found;
+      });
+      for (const [small, large] of [['first', 'first'], ['first', 'last'], ['last', 'last']]) {
+        for (const [id, which] of [['riserSmallSize', small], ['riserLargeSize', large]])
+          await app.page.$eval(`#${id}`, (select, end) => { select.selectedIndex = end === 'first' ? 0 : select.options.length - 1; }, which);
+        await app.page.$eval('#riserLargeSize', select => select.dispatchEvent(new Event('change')));
+        // Sehr enge Rohre können auch mit einer Fehlermeldung enden; die Anordnung muss trotzdem passen.
+        await app.page.waitForSelector('#riserPreview:not(.pending)');
+        for (const width of [1440, 700, 400]) {
+          await app.page.setViewport({ width, height: 900 });
+          await app.page.waitForFunction(narrow => (document.querySelector('#riserDrawing svg').viewBox.baseVal.width < 400) === narrow, {}, width < 641);
+          assert.deepEqual(await clashes(), [], `${small}/${large} bei ${width} px`);
+        }
+        await app.page.setViewport({ width: 1440, height: 900 });
+      }
     }),
     sub('Steigleitungswarnung steht einmal an der Rohrstrecke, nicht an den Kühlstellen dahinter', async app => {
       await app.sample();

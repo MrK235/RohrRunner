@@ -42,6 +42,7 @@ npm run serve
 - Rohrserien Viega Temponox Edelstahl und schwarzes Stahlrohr S195T nach EN 10255 M
 - Druckverluste, Geschwindigkeiten, Temperaturverluste und Warnungen
 - Steigleitungen der Saugleitung einfach oder doppelt: Die doppelte Ausführung teilt den Gasstrom auf eine kleine und eine große Leitung mit Ölsiphon auf und wird im Steigleitungsdialog über einen eigenen Reiter ausgelegt
+- Der Steigleitungsdialog zeichnet den Rohrverlauf mit T-Stücken, Absatznippeln, Unter- und Überbögen; Rohrgrößen und Länge werden in der Zeichnung gewählt, jede Leitung ist nach ihrem Ergebnis grün oder orange
 - Kühlstellen und Rohrstrecken in der Ergebnisansicht; Rohrstrecken von den Kühlstellen über T-Stücke bis zum Start sortiert
 - Lokale Projektverwaltung, Öffnen von `.rohrrunner`-Dateien und Projektpaketen, Berechnungs- und Material-CSV sowie Rohrnetz-PDF
 - Projektpaket als ZIP mit vollständiger `.rohrrunner`, verfügbaren CSV-Listen und Rohrnetz-PDF; bei geladenem Grundriss enthält dieses beide Pläne, ohne und mit Grundriss
@@ -97,6 +98,7 @@ RohrRunner besteht aus statischen Browserdateien. Wichtige Bereiche:
 - `src/project-store.js` – lokaler Projektspeicher
 - `src/csv-export.js` / `src/plan-pdf.js` – CSV-Listen und Rohrnetz-PDF mit Gesamtbericht
 - `src/materials.js` – Ermittlung von T-Stücken und Reduzierungen
+- `src/riser-figure.js` – Zeichnung der Steigleitung im Dialog
 - `src/editor-core.js` – Geometrie und Netzbearbeitung
 - `src/engine.js` – Berechnung und Dimensionierung
 - `src/stoffdaten.js` – Stoffdatenzugriff

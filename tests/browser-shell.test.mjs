@@ -530,44 +530,51 @@ test('Gleichzeitigkeit steht am Ende der Auslegungskriterien', () => {
   assert.doesNotMatch(criteria.slice(criteria.indexOf('data-setting="simultaneity"')+13), /data-setting=/);
 });
 
-test('Steigleitungsdialog zeigt ausschließlich relevante Geschwindigkeiten und Status', () => {
+test('Steigleitungsdialog zeigt je Leitung die passenden Geschwindigkeiten und den Status', () => {
   const app=compactSource('src/app.js'),html=read('index.html');
-  const source=app.slice(app.indexOf('function renderRiserPreview('),app.indexOf('  function openRiserDialog(')).trim();
-  const preview={className:'',innerHTML:''},current={textContent:''},render=runInNewContext(`(${source})`,{$:id=>id==='riserPreview'?preview:current,displaySizeLabel:()=> '22 × 1 mm',format:(v,d)=>Number.isFinite(v)?v.toFixed(d):'—'});
-  const result={settings:{minVelocityMS:7},rows:[{edgeId:'e',type:'suction',lengthM:9,riserLengthM:3,riserVelocityMinMS:8.4,temperatureDropK:0.42}],issues:[]};
-  render(result,'e');
-  assert.match(preview.className,/ok/);
-  assert.match(preview.innerHTML,/8\.4/);
-  assert.match(preview.innerHTML,/7\.0/);
-  assert.doesNotMatch(preview.innerHTML,/0\.42|Steigleitung.*m<\/strong>/);
-  const double={edgeId:'d',type:'suction',lengthM:9,riserLengthM:3,riserDouble:true,riserVelocityMinMS:11.5,riserSmallVelocityMS:11.5,riserLargeVelocityMS:15.6,partLoadVelocityMS:8.6,partLoadKW:5,partLoadSmallOnly:true};
-  result.rows.push(double);render(result,'d');
-  for(const text of ['7.0','11.5','15.6','8.6','nur kleine Leitung','Große Leitung'])assert.ok(preview.innerHTML.includes(text),text);
-  assert.match(current.textContent,/2 × 3\.0 m/);
-  result.settings.minPartLoadPercent=12.5;render(result,'d');assert.match(preview.innerHTML,/Teillast 5\.0 kW · nur kleine Leitung/);
-  render(result,'e');assert.doesNotMatch(preview.innerHTML,/Teillast|Auslegungslast/,'Kühlstellenanschluss ohne Teillast');
-  Object.assign(result.rows[0],{partLoadVelocityMS:2.4,partLoadKW:5});render(result,'e');assert.match(preview.innerHTML,/Teillast 5\.0 kW<\/span><strong>2\.4/);
-  delete result.settings.minPartLoadPercent;render(result,'e');assert.doesNotMatch(preview.innerHTML,/Teillast/);
-  result.issues=[{type:'oil-return',edgeId:'e',severity:'check'}];render(result,'e');
-  assert.match(preview.className,/check/);
-  assert.doesNotMatch(html,/riserCheck/);
-  assert.match(html,/id="riserLength"/);
+  const values=app.slice(app.indexOf('function riserReadings('),app.indexOf('  const narrowRiser=')).trim(),preview=app.slice(app.indexOf('function riserSummary('),app.indexOf('  function openRiserDialog(')).trim();
+  const current={textContent:''},drawn=[],format=(v,d)=>Number.isFinite(v)?v.toFixed(d):'—';
+  const {riserReadings:readings,renderRiserPreview:render}=runInNewContext(`(()=>{${values}${preview};return {riserReadings,renderRiserPreview}})()`,{$:()=>current,displaySizeLabel:()=>'22 × 1 mm',format,drawRiserFigure:(...args)=>drawn.push(args)});
+  const plain=value=>JSON.parse(JSON.stringify(value)),settings={minVelocityMS:7,simultaneity:1};
+  const row={edgeId:'e',type:'suction',lengthM:9,riserLengthM:3,riserVelocityMinMS:8.4,temperatureDropK:0.42};
+  const double={edgeId:'d',type:'suction',lengthM:9,riserLengthM:3,riserDouble:true,riserVelocityMinMS:6.2,riserSmallVelocityMS:6.2,riserLargeVelocityMS:15.6,partLoadVelocityMS:8.6,partLoadKW:5,partLoadSmallOnly:true};
+  // Einfache Steigleitung: ohne Teillast, als Hinweis und als vorgegebenes Kriterium
+  assert.deepEqual(plain(readings(row,settings)),{single:[['Volllast',8.4,'ok'],['Teillast','immer 100 %','off']]});
+  const part={...row,partLoadVelocityMS:2.4,partLoadKW:5};
+  assert.deepEqual(plain(readings(part,settings)).single[1],['Teillast 5.0\u00a0kW',2.4,'off'],'ohne Vorgabe nur ein Hinweis');
+  assert.deepEqual(plain(readings(part,{...settings,minPartLoadPercent:25})).single[1],['Teillast 5.0\u00a0kW',2.4,'low']);
+  assert.equal(readings(row,{...settings,simultaneity:0.5}).single[0][0],'Auslegung','unter Gleichzeitigkeit 1 ist es der kleinste Lastfall');
+  // Doppelte Steigleitung: jede Leitung wird einzeln bewertet
+  assert.deepEqual(plain(readings(double,settings)),{small:[['Volllast',6.2,'low'],['Teillast 5.0\u00a0kW',8.6,'ok']],large:[['Volllast',15.6,'ok'],['Teillast','Öl verschließt','off']]});
+  assert.equal(readings({...double,partLoadSmallOnly:false},settings).large[1][1],'bleibt offen');
+  assert.equal(readings({...double,partLoadVelocityMS:undefined},settings).large[1][1],'immer 100 %');
+  const result={settings,rows:[row,double],issues:[]};
+  render(result,'e');assert.equal(drawn.at(-1)[0],'ok');assert.match(drawn.at(-1)[1],/^✓ .*eingehalten$/);assert.equal(drawn.at(-1)[2],row);
+  render(result,'d');assert.match(current.textContent,/2 × 3\.0 m/);
+  result.issues=[{type:'oil-return',edgeId:'e',severity:'check'}];render(result,'e');assert.equal(drawn.at(-1)[0],'check');
+  result.issues=[{type:'oil-return',edgeId:'e',severity:'critical'}];render(result,'e');assert.equal(drawn.at(-1)[0],'limit');assert.match(drawn.at(-1)[1],/kritisch/);
+  render(result,'fehlt');assert.deepEqual(plain(drawn.at(-1)),['limit','! Kein Ergebnis für diese Rohrstrecke.']);
+  assert.doesNotMatch(html,/riserCheck|riser-fields/);
+  // Die Felder stehen fest im Dialog und werden nicht bei jeder Zeichnung neu erzeugt.
+  for(const id of ['riserSize','riserSmallSize','riserLargeSize','riserLength','riserDrawing','riserStatus'])assert.equal(html.split(`id="${id}"`).length,2,id);
+  assert.match(html,/<label for="riserSmallSize">Kleine Leitung<\/label><select id="riserSmallSize">/);
   assert.match(html,/id="riserApply"[^>]*disabled/);
   assert.match(html,/id="riserCalcBadge"/);
+  assert.ok(html.indexOf('src/riser-figure.js')<html.indexOf('src/app.js'));
 });
 
 test('Steigleitung prüft mit Laufstatus und übernimmt erst nach gesondertem Klick', async () => {
   const app=compactSource('src/app.js'),source=app.slice(app.indexOf('async function checkRiserDialog('),app.indexOf('  function resultEdgeOrder(')).trim();
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},project={edges:[edge],lastResult:{rows:[]},resultStale:false,calibration:1};
-  let closed=0;const dialog={_runId:0,dataset:{edgeId:'e'},open:true,close(){closed++;this.open=false}},size={value:'18x1'},length={value:'3,5'},applyButton={disabled:true},preview={},badge={},pending=[],candidates=[];
+  let closed=0;const dialog={_runId:0,dataset:{edgeId:'e'},open:true,close(){closed++;this.open=false}},size={value:'18x1'},length={value:'3,5',setAttribute(name,value){this[name]=value}},applyButton={disabled:true},drawn=[],badge={},pending=[],candidates=[];
   const result={valid:true,rows:[{edgeId:'e',type:'suction'}],issues:[]},jobs=new Map();let saved=0,shown=0,now=100,tick;
-  const ctx={project,$:id=>({riserDialog:dialog,riserSize:size,riserLength:length,riserApply:applyButton,riserPreview:preview,riserCalcBadge:badge})[id],Editor:{parseDecimal:v=>Number(v.replace(',','.'))},
+  const ctx={project,$:id=>({riserDialog:dialog,riserSize:size,riserLength:length,riserApply:applyButton,riserCalcBadge:badge})[id],Editor:{parseDecimal:v=>Number(v.replace(',','.'))},
     projectForCalculation:()=>({edges:[{id:'e'}]}),settingsFromUI:()=>({}),RohrStoffdaten:{load:()=>{throw Error('Worker erwartet')}},
-    RohrRunnerEngine:{},RohrKatalog:{},remember:()=>saved++,showResult:()=>shown++,updateLengthDisplays:()=>{},renderRiserPreview:()=>{},
+    RohrRunnerEngine:{},RohrKatalog:{},remember:()=>saved++,showResult:()=>shown++,updateLengthDisplays:()=>{},renderRiserPreview:()=>{},drawRiserFigure:(...args)=>drawn.push(args),
     ensureWorker:async()=>({postMessage:payload=>candidates.push(payload)}),pending:jobs,
     performance:{now:()=>now},setInterval:callback=>{tick=callback;return 1},clearInterval:()=>{}};
   const {checkRiserDialog:check,applyRiserDialog:apply}=runInNewContext(`(()=>{let runId=0;${source};return {checkRiserDialog,applyRiserDialog}})()`,ctx);
-  const first=check();assert.match(badge.innerHTML,/BERECHNUNG LÄUFT/);assert.equal(edge.pipeRiserLengthM,2);assert.equal(applyButton.disabled,true);
+  const first=check();assert.match(badge.innerHTML,/BERECHNUNG LÄUFT/);assert.equal(drawn.at(-1)[0],'pending');assert.equal(edge.pipeRiserLengthM,2);assert.equal(applyButton.disabled,true);
   await new Promise(resolve=>setImmediate(resolve));now=1350;tick();assert.match(badge.innerHTML,/1\.3 s/);
   dialog._runId++;size.value='15x1';length.value='4';const second=check();
   await new Promise(resolve=>setImmediate(resolve));jobs.get(candidates[0].id).callback(result);await first;assert.equal(shown,0);
@@ -740,7 +747,7 @@ test('browser shell ships local calculation assets and workflow controls', () =>
   assert.match(manifest, /"display": "standalone"/);
   assert.match(manifest, /rohrRunner-192\.png/);
   assert.match(manifest, /rohrRunner-512\.png/);
-  for(const asset of ['./index.html','./src/app.js','./data/secondary-fluids.js','./src/project-store.js','./vendor/coolprop/coolprop-local.js'])assert.ok(serviceWorker.includes(asset),`PWA cache: ${asset}`);
+  for(const asset of ['./index.html','./src/app.js','./src/riser-figure.js','./data/secondary-fluids.js','./src/project-store.js','./vendor/coolprop/coolprop-local.js'])assert.ok(serviceWorker.includes(asset),`PWA cache: ${asset}`);
   // Jedes Skript und Stylesheet der Oberfläche muss offline verfügbar sein.
   for(const [,asset] of html.matchAll(/(?:src|href)="((?:src|data|vendor)\/[^"]+)"/g))assert.ok(serviceWorker.includes(`'./${asset}'`),`PWA cache: ${asset}`);
   assert.doesNotMatch(serviceWorker,/'\.\/src\/worker-bundle\.js'|'\.\/vendor\/coolprop\/coolprop\.wasm'/);

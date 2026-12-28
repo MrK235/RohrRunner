@@ -19,6 +19,7 @@ const APP_SHELL = [
   './src/app.js',
   './src/editor-core.js',
   './src/materials.js',
+  './src/riser-figure.js',
   './src/engine.js',
   './src/fast-data.js',
   './src/stoffdaten.js',
