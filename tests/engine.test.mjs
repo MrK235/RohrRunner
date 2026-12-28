@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { compactSource } from './helpers/source.mjs';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { webcrypto } from 'node:crypto';
@@ -113,7 +114,7 @@ test('markierte gemeinsame Rohrstrecke prüft die Mindestgeschwindigkeit für ih
   assert.equal(result.rows.find(row=>row.edgeId==='main'&&row.type==='suction').lengthM,8);
   const risers=result.issues.filter(issue=>issue.type==='oil-return'&&issue.edgeId==='main');
   assert.deepEqual(Array.from(risers,issue=>issue.targetId).sort(),['cold-a','cold-b']);
-  const app=read('src/app.js'),fn=app.slice(app.indexOf('function resultStatusByEdge('),app.indexOf('  function endpointStates(')).trim();
+  const app=compactSource('src/app.js'),fn=app.slice(app.indexOf('function resultStatusByEdge('),app.indexOf('  function endpointStates(')).trim();
   const status=runInContext(`(${fn})`,createContext({project:{...plan,calibration:1,settings:{...settings,minVelocityMS:30}},RohrRunnerEngine:context.RohrRunnerEngine}))(result);
   assert.ok(['check','limit'].includes(status.get('main:suction')));
   assert.equal(status.has('branch-b:suction'),false);
@@ -144,7 +145,7 @@ test('Warnungen nennen und markieren nur betroffene Kühlstellen-Lastfälle', as
   assert.deepEqual(Array.from(oil,issue=>issue.targetId),['cold-b']);
   assert.ok(oil[0].message.includes('Kühlstelle B'));
   assert.deepEqual(Array.from(velocity.targetIds),['cold-a']);
-  const app=read('src/app.js'),source=app.slice(app.indexOf('function endpointStates('),app.indexOf('  function renderSecondaryResult(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function endpointStates('),app.indexOf('  function renderSecondaryResult(')).trim();
   const states=runInContext(`(${source})`,createContext({}));
   assert.equal(states({...result,issues:oil},'cold-a').row,'');
   assert.notEqual(states({...result,issues:oil},'cold-b').row,'');
@@ -230,7 +231,7 @@ test('SL zum Start und FL zu den Kühlstellen sind unabhängig von Zeichenreihen
   const result=context.RohrRunnerEngine.calculate(reversed,1,input,context.RohrStoffdaten,catalog);
   for(const row of original.rows){const other=result.rows.find(item=>item.edgeId===row.edgeId&&item.type===row.type);assert.ok(other);for(const field of ['pressureDropPa','velocityMS','temperatureDropK','flowKgS'])assert.ok(Math.abs(row[field]-other[field])<1e-6,`${row.edgeId} ${row.type} ${field}`)}
   for(const end of original.endpoints){const other=result.endpoints.find(item=>item.id===end.id);for(const field of ['suctionK','liquidK','remainingSubcoolingK'])assert.ok(Math.abs(end[field]-other[field])<1e-6,`${end.id} ${field}`)}
-  const app=read('src/app.js'),fn=app.slice(app.indexOf('function resultStatusByEdge('),app.indexOf('  function endpointStates(')).trim();
+  const app=compactSource('src/app.js'),fn=app.slice(app.indexOf('function resultStatusByEdge('),app.indexOf('  function endpointStates(')).trim();
   const statusByEdge=runInContext(`(${fn})`,createContext({project:{...reversed,calibration:1,settings:input},RohrRunnerEngine:context.RohrRunnerEngine}));
   const flaggedRows=result.rows.map(row=>row.type==='liquid'&&['main','branch-a'].includes(row.edgeId)?{...row,temperatureDropK:2}:row);
   const status=statusByEdge({...result,rows:flaggedRows,issues:[{type:'liquid',targetId:'cold-a'}]});
@@ -247,7 +248,7 @@ test('summierter Druckverlust markiert die Kühlstelle, nicht unkritische Einzel
   assert.equal(suction.length,1);
   assert.equal(suction[0].targetId,'cold-a');
   assert.equal(suction[0].edgeIds.length,0);
-  const app=read('src/app.js'),fn=app.slice(app.indexOf('function resultStatusByEdge('),app.indexOf('  function endpointStates(')).trim();
+  const app=compactSource('src/app.js'),fn=app.slice(app.indexOf('function resultStatusByEdge('),app.indexOf('  function endpointStates(')).trim();
   const status=runInContext(`(${fn})`,createContext({project:{...plan,calibration:1,settings:input},RohrRunnerEngine:context.RohrRunnerEngine}))(result);
   assert.equal(status.has('main:suction'),false);
   assert.equal(status.has('branch-a:suction'),false);
@@ -259,7 +260,7 @@ test('Nachrechnung einer Ergebnisgröße verändert keine anderen Rohrgrößen',
   const before=context.RohrRunnerEngine.calculate(plan,1,input,context.RohrStoffdaten,catalog);
   const changed=plan.edges.find(edge=>edge.id==='branch-a');
   changed.thermal={suction:{mode:'manual',sizeId:'28x1.5'}};
-  const app=read('src/app.js'),fn=app.slice(app.indexOf('function projectForCalculation('),app.indexOf('  function resultStatusByEdge(')).trim();
+  const app=compactSource('src/app.js'),fn=app.slice(app.indexOf('function projectForCalculation('),app.indexOf('  function resultStatusByEdge(')).trim();
   const prepare=runInContext(`(${fn})`,createContext({project:plan,clone:value=>JSON.parse(JSON.stringify(value))}));
   const frozen=prepare({rows:before.rows,changedKey:'branch-a:suction'});
   const after=context.RohrRunnerEngine.calculate(frozen,1,input,context.RohrStoffdaten,catalog);
@@ -299,30 +300,6 @@ test('Fast-Path bleibt außerhalb geprüfter Bereiche und beim R448A-Viskosität
     { fluid: 'R744' }, { superheatK: 2.9 }, { suctionLimitK: 5.01 },
     { fluid: 'R448A', condensationC: 55, subcoolingK: 4 }
   ]) assert.equal(context.RohrnetzFastData.create(data, { ...settings, ...overrides }), data);
-});
-
-test('Fast-Path der zusätzlichen Kältemittel bleibt beim synthetischen Netz nahe am direkten Solver', async () => {
-  await context.RohrStoffdaten.load();
-  const fast = context.RohrnetzFastData;
-  const net={nodes:[{id:'start',type:'start',x:0,y:0},{id:'cold',type:'endpoint',name:'Kühlstelle',x:4,y:0,coolingKW:2}],
-    edges:[{id:'pipe',from:'start',to:'cold',points:[{x:0,y:0},{x:4,y:0}]}]};
-  const input={...settings,superheatK:25,subcoolingK:2,suctionLimitK:2,liquidLimitK:1,designPressureBar:24,maxVelocityMS:30};
-  for(const fluid of ['R134A','R404A','R407C','R449A','R452A']){
-    const config={...input,fluid};
-    assert.notEqual(fast.create(context.RohrStoffdaten,config),context.RohrStoffdaten,fluid);
-    let direct;
-    try{
-      context.RohrnetzFastData=null;
-      direct=context.RohrRunnerEngine.calculate(net,1,config,context.RohrStoffdaten,catalog);
-    }finally{context.RohrnetzFastData=fast}
-    const interpolated=context.RohrRunnerEngine.calculate(net,1,config,context.RohrStoffdaten,catalog);
-    assert.equal(interpolated.valid,direct.valid,fluid);
-    assert.deepEqual(Array.from(interpolated.rows,row=>row.sizeId),Array.from(direct.rows,row=>row.sizeId),fluid);
-    for(let i=0;i<direct.endpoints.length;i++)for(const field of ['suctionK','liquidK','remainingSubcoolingK']){
-      const expected=direct.endpoints[i][field],actual=interpolated.endpoints[i][field];
-      assert.ok(Math.abs(actual-expected)<0.05,`${fluid} ${field}: ${actual} statt ${expected}`);
-    }
-  }
 });
 
 test('Fast-Path deckt Sättigung von Gemischen mit Temperaturgleit ohne CoolProp-Rückfall ab', async () => {

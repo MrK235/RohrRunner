@@ -8,10 +8,11 @@ import { performance } from 'node:perf_hooks';
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { compactSource } from '../tests/helpers/source.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
-const app = read('src/app.js');
+const app = compactSource('src/app.js');
 const sourceFunction = name => {
   const lines = app.split(/\r?\n/), start = lines.findIndex(line => new RegExp(`^  (?:async )?function ${name}\\(`).test(line));
   assert.ok(start >= 0, `Funktion fehlt: ${name}`);
@@ -137,9 +138,10 @@ if (process.argv.includes('--stress')) {
   });
 } else {
   await check('SEC-01', 'PDF.js besitzt den Fix oder die Mitigation für CVE-2024-4367', () => {
-    const pdf = createContext({ console, TextDecoder, TextEncoder, URL, setTimeout, clearTimeout });
-    runInContext(read('vendor/pdfjs/pdf.min.js'), pdf);
-    const version = pdf.pdfjsLib.version, [major, minor, patch] = version.split('.').map(Number);
+    // Ab Version 6 braucht die Bibliothek ein vollständiges DOM; die Version steht im Dateikopf und im Quelltext.
+    const source = read('vendor/pdfjs/pdf.min.js'), version = source.match(/^\/\* PDF\.js (\d+\.\d+\.\d+),/)?.[1];
+    assert.ok(version && source.split(version).length > 2, 'Version im Dateikopf passt nicht zum Quelltext');
+    const [major, minor, patch] = version.split('.').map(Number);
     const patched = major > 4 || major === 4 && (minor > 2 || minor === 2 && patch >= 67);
     assert.ok(patched || /isEvalSupported\s*:\s*false/.test(sourceFunction('preparePdfDocument')),
       `PDF.js ${version}; preparePdfDocument setzt isEvalSupported nicht auf false (GHSA-wgrm-67xf-hhpq).`);
@@ -217,11 +219,11 @@ if (process.argv.includes('--stress')) {
     const elements = new Map();
     const element = () => ({ classList: { add() {}, remove() {} }, dataset: {}, querySelector: () => null, prepend() {}, disabled: false });
     const c = createContext({ project: { ...network(), calibration: 1 }, dirty: false, runId: 0, pending: new Map(), calculationStatusTimer: null, worker: null,
-      clone: plain, Editor: { repairAnchors: () => [], geometryIssues: () => [], parseDecimal: Number },
+      clone: plain, RohrRunnerEngine: engine, Editor: { repairAnchors: () => [], geometryIssues: () => [], parseDecimal: Number },
       $: id => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); },
       performance, setInterval: () => 1, clearInterval() {}, setTool() {}, settingsFromUI: () => ({ ...base }),
       projectForCalculation: () => network(), ensureWorker: async () => ({ postMessage() {} }),
-      syncSizingResetButton() {}, syncRiserButtons() {}, drawNetwork() {}, scheduleSave() {},
+      hideToast() {}, setCalculating() {}, syncSizingResetButton() {}, syncRiserButtons() {}, drawNetwork() {}, scheduleSave() {},
       showResult: result => { c.accepted = result; c.project.resultStale = false; }, accepted: null });
     runInContext(sourceFunction('abortWorkerJobs') + '\n' + sourceFunction('calculate') + '\n' + sourceFunction('invalidate'), c);
     c.calculate(); await Promise.resolve();
@@ -235,10 +237,12 @@ if (process.argv.includes('--stress')) {
     const c = createContext({ projectHasBeenSaved: true, project: { id: 'A', nodes: [1] }, pdfName: 'A.pdf', saveQueue: Promise.resolve(),
       $: () => ({ value: 'A', innerHTML: '' }), settingsFromUI: () => ({}), clone: plain,
       projectPdfBytes: () => new Promise(resolve => { release = resolve; }),
-      putStoredProject: async value => { record = value; }, Uint8Array, localStorage: { setItem() {} }, ACTIVE: 'test', renderProjectList() {} });
+      store: { hasPdf: async () => false, save: async (value, { pdfBytes }) => { record = { ...value, pdfBytes }; return 1; } }, revisions: new Map(), pdfKey: 'pdf-A', conflictId: null,
+      nothingToSave: () => false, setSaveState() {}, requestPersistentStorage() {}, channel: null, showConflict() {}, Uint8Array, renderProjectList() {} });
     runInContext(sourceFunction('persistProject'), c);
     const saving = c.persistProject(); c.project = { id: 'B', nodes: [2] }; c.pdfName = 'B.pdf';
     release(new Uint8Array([65]).buffer); await saving;
+    assert.equal(record.pdfKey, 'pdf-A');
     assert.equal(record.id, 'A', `Datensatz ${record.id}/${record.pdfName} enthält PDF-Bytes aus Projekt A.`);
   });
   await check('EDIT-01', 'Löschen eines Abzweigs erhält beide Steigleitungslängen', () => {
@@ -275,10 +279,10 @@ if (process.argv.includes('--stress')) {
     const status = Object.fromEntries(c.resultStatusByEdge(result));
     assert.deepEqual(Object.keys(status).sort(), ['ea:liquid', 'ea:suction', 'eb:liquid', 'eb:suction', 'trunk:liquid', 'trunk:suction']);
     assert.ok(!('ec:suction' in status) && !('ec:liquid' in status), 'Unbeteiligter Kreis C wurde markiert.');
-    const csvBlock = app.slice(app.indexOf('  const csvSafeLabel='), app.indexOf('  function calculationCsv(')) + '\n' + sourceFunction('secondaryCalculationCsv');
-    const csv = createContext({ project: { ...net, name: 'Synthetisch' }, document: { querySelector: () => null }, RohrKatalog: catalog, displaySizeLabel: row => row.sizeId, Date });
-    runInContext(csvBlock + '\nthis.out = secondaryCalculationCsv(result);', Object.assign(csv, { result }));
-    const lines = csv.out.split('\r\n').map(line => line.replace(/^﻿/, '').split(';').map(cell => cell.replace(/^"|"$/g, '')));
+    const scope = {}; runInContext(read('src/csv-export.js'), createContext({ window: scope }));
+    const csvOf = lastResult => scope.RohrRunnerCsv.create({ getProject: () => ({ ...net, name: 'Synthetisch', lastResult }), catalog, version: () => '',
+      displaySizeLabel: row => row.sizeId }).calculationCsv();
+    const lines = csvOf(result).split('\r\n').map(line => line.replace(/^﻿/, '').split(';').map(cell => cell.replace(/^"|"$/g, '')));
     const pipeHeader = lines.findIndex(line => line[0] === 'Nr.'), pipeRows = lines.slice(pipeHeader + 1).filter(line => /^\d+$/.test(line[0]));
     const csvStatus = Object.fromEntries(pipeRows.map(line => [`${line[1]}>${line[2]}:${line[3]}`, line.at(-1)]));
     const flagged = Object.entries(csvStatus).filter(([, value]) => value && value !== 'OK' && value !== 'ok').map(([key]) => key).sort();
@@ -292,8 +296,7 @@ if (process.argv.includes('--stress')) {
     runInContext(sourceFunction('resultStatusByEdge'), c2);
     const velocityStatus = Object.keys(Object.fromEntries(c2.resultStatusByEdge(onlyVelocity))).sort();
     assert.deepEqual(velocityStatus, ['ea:liquid', 'trunk:suction'], `Nur-Geschwindigkeit: ${velocityStatus}`);
-    runInContext('this.out2 = secondaryCalculationCsv(result2);', Object.assign(csv, { result2: onlyVelocity }));
-    const velocityCsv = csv.out2.split('\r\n').map(line => line.replace(/^\uFEFF/, '').split(';').map(cell => cell.replace(/^"|"$/g, '')))
+    const velocityCsv = csvOf(onlyVelocity).split('\r\n').map(line => line.replace(/^\uFEFF/, '').split(';').map(cell => cell.replace(/^"|"$/g, '')))
       .filter(line => /^\d+$/.test(line[0]) && line.length > 10 && line.at(-1) !== 'OK').map(line => `${line[1]}>${line[2]}:${line[3]}`).sort();
     assert.deepEqual(velocityCsv, velocityStatus.map(keyOf).sort(), `CSV Nur-Geschwindigkeit: ${velocityCsv}`);
     return { velocity, pressure, tableStatus: status, csvFlagged: flagged, csvEndpoints: endRows.map(line => [line[0], line.at(-1)]), velocityOnly: { table: velocityStatus, csv: velocityCsv } };

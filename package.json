@@ -1,13 +1,19 @@
 {
   "name": "rohrrunner",
-  "version": "1.2.9",
+  "version": "1.3.1",
   "private": true,
   "type": "module",
   "scripts": {
     "build:worker": "node scripts/build-worker-bundle.mjs",
+    "start": "node scripts/start.mjs",
+    "build:web": "node scripts/prepare-web.mjs",
     "serve": "node scripts/serve.mjs",
     "test": "node scripts/test.mjs",
     "test:all": "node --test tests/*.test.mjs",
+    "build:pdfjs": "node scripts/build-pdfjs.mjs && node scripts/vendor-hash.mjs --write",
+    "format": "prettier --write \"src/*.js\"",
+    "format:check": "prettier --check \"src/*.js\"",
+    "test:browser": "node --test tests/browser/*.test.mjs",
     "tauri:prepare": "node scripts/prepare-desktop.mjs",
     "tauri:dev": "npm run tauri:prepare && tauri dev",
     "tauri:build": "npm run tauri:prepare && tauri build",
@@ -15,6 +21,11 @@
     "tauri:build:windows": "npm run tauri:prepare && tauri build --bundles nsis"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.5"
+    "@tauri-apps/cli": "^2.12.5",
+    "acorn": "^8.19.2",
+    "esbuild": "^0.28.2",
+    "pdfjs-dist": "^6.5.438",
+    "prettier": "^3.10.3",
+    "puppeteer-core": "^26.3.0"
   }
 }

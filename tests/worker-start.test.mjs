@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { compactSource } from './helpers/source.mjs';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 
-const app = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
-const ensureWorker = app.match(/async function ensureWorker\(\)\{[^\n]*\}/)?.[0];
+const app = compactSource('src/app.js');
+const loadScript = app.match(/function loadScript\(path\)\{[^\n]*\}/)?.[0];
+const ensureWorker = `${loadScript}\n${app.match(/async function ensureWorker\(\)\{[^\n]*\}/)?.[0]}`;
 
 test('Worker-Start unterstützt file:// per Bundle und HTTP mit Worker-Datei', async () => {
-  assert.ok(ensureWorker, 'Worker-Startfunktion fehlt');
+  assert.ok(loadScript && !ensureWorker.includes('undefined\n') && ensureWorker.includes('async function ensureWorker'), 'Worker-Startfunktion fehlt');
   for (const protocol of ['file:', 'http:']) {
     let workerCount = 0, scriptCount = 0;
     const context = {

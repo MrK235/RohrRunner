@@ -1,8 +1,13 @@
 @echo off
 setlocal
+title RohrRunner
 cd /d "%~dp0"
-if not defined ROHRRUNNER_PORT set "ROHRRUNNER_PORT=4173"
-start "" /b cmd /c "node scripts\serve.mjs >nul 2>&1"
-timeout /t 1 /nobreak >nul
-start "" "http://127.0.0.1:%ROHRRUNNER_PORT%/"
+where node >nul 2>&1
+if errorlevel 1 (
+  echo RohrRunner benoetigt Node.js im PATH.
+  pause
+  exit /b 1
+)
+node scripts\start.mjs
+if errorlevel 1 pause
 endlocal

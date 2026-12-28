@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { compactSource } from './helpers/source.mjs';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 
@@ -11,19 +12,26 @@ runInContext(read('src/editor-core.js'), createContext(context), { filename: 'ed
 const editor = context.RohrRunnerEditor;
 
 test('Standard-Betriebspunkte sind je Kältemittel konsistent mit der Oberfläche', () => {
-  const app=read('src/app.js'),html=read('index.html');
+  const app=compactSource('src/app.js'),html=read('index.html');
   const definitions=app.match(/  const defaults=\{[^\n]+\};\r?\n  const defaultsForFluid=[^\n]+;/)?.[0];
   assert.ok(definitions,'Vorgaben und Kältemittelauswahl vorhanden');
   const getDefaults=runInContext(`${definitions}\ndefaultsForFluid`,createContext({}));
   for(const fluid of ['R513A','R448A','R744']){
     const values=getDefaults(fluid);
     assert.equal(values.fluid,fluid);
-    for(const [key,value] of Object.entries({superheatK:25,subcoolingK:2,liquidLimitK:1,condensationC:fluid==='R744'?5:45,designPressureBar:fluid==='R744'?100:28})){
+    for(const [key,value] of Object.entries({superheatK:20,usefulSuperheatK:7,subcoolingK:2,liquidLimitK:1,condensationC:fluid==='R744'?5:45,designPressureBar:fluid==='R744'?100:28})){
       assert.equal(values[key],value,`${fluid}: ${key}`);
       if(fluid==='R513A')assert.match(html,new RegExp(`data-setting="${key}"[^>]*value="${value}"`));
     }
   }
-  assert.match(app,/\['condensationC','superheatK','subcoolingK','liquidLimitK','designPressureBar'\]/);
+  // Eigene Werte bleiben beim Kältemittelwechsel stehen; nur R744 ersetzt Druck und Temperatur.
+  const inputs={condensationC:{value:'38'},designPressureBar:{value:'25'},superheatK:{value:'12'}},messages=[];
+  const source=app.split('\n').find(line=>line.startsWith('  function applyFluidDefaults('));
+  const apply=runInContext(`${definitions}\n${source}\napplyFluidDefaults`,createContext({toast:message=>messages.push(message),format:String,
+    document:{querySelector:selector=>inputs[selector.match(/"(\w+)"/)[1]]}}));
+  apply('R513A','R448A');assert.equal(inputs.condensationC.value,'38');assert.equal(inputs.designPressureBar.value,'25');assert.equal(messages.length,0);
+  apply('R448A','R744');assert.equal(inputs.condensationC.value,5);assert.equal(inputs.designPressureBar.value,100);assert.equal(inputs.superheatK.value,'12');
+  assert.match(messages[0],/Verflüssigung.*Auslegungsdruck.*Rückgängig/);
   assert.match(app,/resetSettings'\)\.onclick=.*defaultsForFluid\(document\.querySelector/);
 });
 
@@ -48,12 +56,12 @@ test('jeder Leitungs-Klick erzeugt genau einen rechtwinkligen Richtungsabschnitt
 });
 
 test('Doppelklick auf freier Fläche beendet die Leitung mit einem T-Stück', () => {
-  const app=read('src/app.js'),implementation=app.match(/  function finishPipeAt\(point\)\{[^\n]+\}/)?.[0];
+  const app=compactSource('src/app.js'),implementation=app.match(/  function finishPipeAt\(point\)\{[^\n]+\}/)?.[0];
   assert.ok(implementation);
   const connections=[],project={nodes:[{id:'start',type:'start',x:0,y:0}],edges:[]};
   const sandbox={
     project,pipeStart:project.nodes[0],pipeStartSplit:false,pipePoints:[{x:0,y:0}],pipeAxis:null,selection:null,
-    Editor:{finishPipeRoute:(points,target)=>[...points,target]},routeLength:()=>40,edgeAt:()=>null,near:editor.close,
+    Editor:{finishPipeRoute:(points,target)=>[...points,target],nextName:editor.nextName},forget:()=>{},routeLength:()=>40,edgeAt:()=>null,near:editor.close,
     remember:()=>{},uid:()=> 'junction-1',addConnection:(from,to,route)=>connections.push({from,to,route}),
     resetPipe:()=>{},renderAll:()=>{},invalidate:()=>{},$:()=>({textContent:''}),toast:message=>{throw Error(message)}
   };
@@ -63,6 +71,34 @@ test('Doppelklick auf freier Fläche beendet die Leitung mit einem T-Stück', ()
   assert.equal(project.nodes[1].name,'T-1');
   assert.equal(project.nodes[1].coolingKW,undefined);
   assert.equal(connections[0].to,project.nodes[1].id);
+});
+
+test('neue Namen folgen der höchsten vergebenen Nummer', () => {
+  const nodes=[{type:'endpoint',name:'Kühlstelle 01'},{type:'endpoint',name:'Kühlstelle 03'},{type:'junction',name:'T-7'},{type:'endpoint',name:'Truhe'}];
+  assert.equal(editor.nextName(nodes,'endpoint'),'Kühlstelle 04');
+  assert.equal(editor.nextName(nodes,'junction'),'T-8');
+  assert.equal(editor.nextName([],'endpoint'),'Kühlstelle 01');
+});
+
+test('Undo umfasst Einstellungen, Maßstab und Namen; ein verworfener Schritt erhält den Wiederholen-Verlauf', () => {
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  let currentSettings='),app.indexOf('  function applySettingsToUI('));
+  const fields={projectName:{value:'Netz'}};let scale=0;
+  const context=createContext({JSON,Map,fields,defaults:{evaporationC:-10},multiSelection:new Set(),updateHistoryButtons(){},renderAll(){},invalidate(){},drawNetwork(){},
+    resetPipe:()=>{context.pipeStartSplit=false},pipeStartSplit:false,selection:null,history:[],future:[],syncScaleField:()=>{scale=context.project.calibration},
+    applySettingsToUI:settings=>{context.applied=settings;runInContext('currentSettings=applied',context)},
+    setProjectName:name=>{context.named=name;runInContext('currentName=named',context)},project:{name:'Netz',calibration:0.05,nodes:[]}});
+  runInContext(source+'\nglobalThis.api={remember,forget,undo,redo,cancelPipe,set:(settings,name)=>{currentSettings=settings;currentName=name},get:()=>({currentSettings,currentName})}',context);
+  const {api}=context;
+  api.remember();context.project.calibration=0.2;api.set({evaporationC:-5},'Anders');
+  api.undo();
+  assert.equal(context.project.calibration,0.05);assert.equal(scale,0.05);
+  assert.equal(api.get().currentSettings.evaporationC,-10);assert.equal(api.get().currentName,'Netz');
+  assert.equal(context.future.length,1);
+  api.remember();assert.equal(context.future.length,0);
+  api.forget();assert.equal(context.future.length,1,'Wiederholen bleibt nach einer abgelehnten Aktion möglich');
+  api.redo();assert.equal(context.project.calibration,0.2);assert.equal(api.get().currentSettings.evaporationC,-5);
+  api.remember();context.project.nodes.push({id:'t'});context.pipeStartSplit=true;
+  api.cancelPipe();assert.equal(context.project.nodes.length,0,'abgebrochene Leitung hinterlässt keinen Knoten');
 });
 
 test('Geometrische Schnittpunkte rechtwinkliger Rohre werden erkannt', () => {
@@ -164,12 +200,12 @@ test('beim Löschen eines T-Abzweigs wird die verbleibende Leitung verbunden', (
 });
 
 test('eine von PDF.js abgelöste PDF wird vor dem Projektexport wiederhergestellt', async () => {
-  const app = read('src/app.js');
+  const app = compactSource('src/app.js');
   const helper = app.match(/async function projectPdfBytes\(\)\{[^\n]*\}/)?.[0];
   const serializer = app.match(/async function projectFile\(\)\{[^\n]*\}/)?.[0];
   const base64 = app.match(/const toBase64=bytes=>\{[^\n]*\};/)?.[0];
   assert.ok(helper && serializer && base64);
-  assert.match(app, /pdfjsLib\.getDocument\(\{data:new Uint8Array\(nextBytes\.slice\(0\)\),isEvalSupported:false,enableScripting:false\}\)/);
+  assert.match(app, /pdfjsLib\.getDocument\(\{data:new Uint8Array\(nextBytes\.slice\(0\)\),BinaryDataFactory:PdfDecoderFactory\}\)/);
   const fixture = Buffer.from('%PDF-1.4\n%%EOF\n');
   const original = Uint8Array.from(fixture).buffer;
   const detached = original.slice(0);
@@ -184,7 +220,7 @@ test('eine von PDF.js abgelöste PDF wird vor dem Projektexport wiederhergestell
 });
 
 test('Rohrangaben an senkrechter Leitung haben Vorrang vor Kühlstellennamen', () => {
-  const app = read('src/app.js');
+  const app = compactSource('src/app.js');
   const layout = app.slice(app.indexOf('function layoutNetworkLabels('), app.indexOf('function drawNetwork(){'));
   const displayLabel = app.match(/function displaySizeLabel\(row\)\{[^\n]*\}/)?.[0];
   assert.ok(layout.indexOf("place(spec,spec.dimension,'dimension'") < layout.indexOf("place(spec,spec.lengthText,'length'"));
@@ -274,7 +310,7 @@ test('Rohrangaben an senkrechter Leitung haben Vorrang vor Kühlstellennamen', (
 });
 
 test('Zuordnungslinien liegen hinter allen Beschriftungen und Knoten',()=>{
-  const source=read('src/app.js').split('\n').find(line=>line.includes('function appendSvgLabel('));
+  const source=compactSource('src/app.js').split('\n').find(line=>line.includes('function appendSvgLabel('));
   const make=tag=>({tag,dataset:{},style:{},classes:new Set(),classList:{add(...names){for(const name of names)this.owner.classes.add(name)}},setAttribute(){},append(child){this.children.push(child)},children:[]});
   const document={createElementNS:(_,tag)=>{const element=make(tag);element.classList.owner=element;return element}};
   const node=make('node'),parent={children:[node],querySelector(){return this.children.find(item=>item===node||item.dataset.labelKey)||null},insertBefore(item,before){const index=this.children.indexOf(before);this.children.splice(index<0?this.children.length:index,0,item)},append(item){this.children.push(item)}};
@@ -286,7 +322,7 @@ test('Zuordnungslinien liegen hinter allen Beschriftungen und Knoten',()=>{
 });
 
 test('Ergebnis-Nachrechnung hält alle anderen Rohrgrößen fest, ohne den Editor zu ändern', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js');
   const helper=app.slice(app.indexOf('function projectForCalculation('),app.indexOf('  function resultStatusByEdge(')).trim();
   const project={nodes:[],edges:[
     {id:'a',thermal:{suction:{mode:'manual',sizeId:'28x1.5'},liquid:{mode:'auto'}}},
@@ -309,9 +345,8 @@ test('Ergebnis-Nachrechnung hält alle anderen Rohrgrößen fest, ohne den Edito
 });
 
 test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente ab', () => {
-  const html = read('index.html'), app = read('src/app.js');
+  const html = read('index.html'), app = compactSource('src/app.js');
   assert.match(html, /src\/editor-core\.js/);
-  assert.match(html, /id="nodeLoad" type="text" inputmode="decimal"/);
   assert.match(app, /addEventListener\('click',selectCalibrationPoint,true\)/);
   assert.match(app, /classList\.toggle\('calibrated',calibrated\)/);
   assert.doesNotMatch(app, /project\.calibrationGuide=/);

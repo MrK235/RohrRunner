@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { compactSource } from './helpers/source.mjs';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { spawn } from 'node:child_process';
@@ -83,7 +84,7 @@ test('Designschalter sitzt zwischen Sichern und Fensterrand mit ausgeglichenen A
 });
 
 test('Designschalter zeigt nur Symbole und folgt im Automatikmodus der Systemeinstellung', () => {
-  const html=read('index.html'),app=read('src/app.js');
+  const html=read('index.html'),app=compactSource('src/app.js');
   const toggle=html.slice(html.indexOf('<button id="themeToggle"'),html.indexOf('</button>',html.indexOf('<button id="themeToggle"'))+9);
   for(const mode of ['auto','light','dark'])assert.match(toggle,new RegExp(`class="theme-icon theme-icon-${mode}"`));
   assert.match(toggle, /theme-icon-auto[^>]*>[\s\S]*?<rect[^>]*>[\s\S]*?<\/svg>/);
@@ -108,14 +109,13 @@ test('Designschalter zeigt nur Symbole und folgt im Automatikmodus der Systemein
 });
 
 test('Veraltete Ergebnisse werden nicht exportiert und CSV-Namen sind keine Formeln', () => {
-  const app=read('src/app.js');
-  const helper=app.slice(app.indexOf('const csvSafeLabel='),app.indexOf('  function calculationCsv(')).trim();
-  const csv=app.slice(app.indexOf('function calculationCsv('),app.indexOf('  async function exportCsv(')).trim();
-  const material=app.slice(app.indexOf('function materialCsv('),app.indexOf('  async function exportMaterialCsv(')).trim();
+  const app=compactSource('src/app.js');
   const nodes=[{id:'plant',name:'Verbund'},{id:'cold',name:' =EVIL()'}],edges=[{id:'edge',from:'plant',to:'cold'}];
   const project={name:'=FORMEL()',nodes,edges,resultStale:false,lastResult:{fluid:'R513A',settings:{},totalCoolingKW:1,rows:[{edgeId:'edge',type:'suction',lengthM:2,sizeId:'22x1',velocityMS:1}],issues:[]}};
-  const context={project,resultEdgeOrder:()=>({orderedEdges:edges,edgeNodes:new Map([['edge',{parent:'plant',child:'cold'}]])}),displaySizeLabel:()=> '22 × 1 mm',$:()=>({querySelectorAll:()=>[]})};
-  const api=runInNewContext(`(()=>{${helper};${csv};${material};return {calculationCsv,materialCsv}})()`,context);
+  const root={};runInNewContext(read('src/csv-export.js'),{window:root});
+  let materials={querySelectorAll:()=>[]};
+  const api=root.RohrRunnerCsv.create({getProject:()=>project,catalog:{series:[]},version:()=>'0.0.0',displaySizeLabel:()=>'22 × 1 mm',terminalRouteLength:()=>2,materialsElement:()=>materials,
+    resultEdgeOrder:()=>({orderedEdges:edges,edgeNodes:new Map([['edge',{parent:'plant',child:'cold'}]])})});
   const result=api.calculationCsv();assert.match(result,/"'=FORMEL\(\)"/);assert.match(result,/"1";"' =EVIL\(\)";"Verbund";"2,00"/);
   assert.match(result,/"Länge \[m\]"/);assert.match(result,/"Rohrstrecken \(von der Kühlstelle zum Start\)"/);assert.doesNotMatch(result,/"2,00 m"/);assert.match(result,/"Keine Hinweise/);
   nodes[0].name=' =PLANT()';project.lastResult={mode:'secondary',settings:{},fluid:'WATER',secondary:{},rows:[{edgeId:'edge',type:'suction'}]};
@@ -123,15 +123,27 @@ test('Veraltete Ergebnisse werden nicht exportiert und CSV-Namen sind keine Form
   assert.match(api.calculationCsv(),/"1";"' =PLANT\(\)";"' =EVIL\(\)";"Vorlauf"/);
   const materialRow={querySelector:selector=>({b:{textContent:'2 m'},span:{textContent:'+FORMEL()'}}[selector])};
   const section={querySelector:selector=>({'.material-section-heading b':{textContent:'=GRUPPE()'},'.material-unit':{textContent:'m'}}[selector]),querySelectorAll:()=>[materialRow]};
-  context.$=()=>({querySelectorAll:()=>[section]});
+  materials={querySelectorAll:()=>[section]};
   assert.match(api.materialCsv(),/"1";"'=GRUPPE\(\)";"'\+FORMEL\(\)";"2";"m"/);assert.match(api.materialCsv(),/"Summen je Gruppe"[\s\S]*"'=GRUPPE\(\)";"2,0";"m"/);
   project.resultStale=true;assert.equal(api.calculationCsv(),null);assert.equal(api.materialCsv(),null);
   assert.match(app,/,calculation=calculationCsv\(\),materials=materialCsv\(\)/);
   assert.match(app,/\$\('exportCsv'\)\.classList\.add\('hidden'\);\$\('exportMaterialsCsv'\)\.classList\.add\('hidden'\)/);
 });
 
+test('CSV stuft Grenzverstöße in beiden Betriebsarten gleich ein', () => {
+  const root={};runInNewContext(read('src/csv-export.js'),{window:root});
+  const nodes=[{id:'s',name:'Start'},{id:'k',name:'Truhe'}],edges=[{id:'e',from:'s',to:'k'}],row={edgeId:'e',type:'suction',sizeId:'22x1'};
+  const csv=lastResult=>root.RohrRunnerCsv.create({getProject:()=>({name:'Netz',nodes,edges,lastResult}),catalog:{series:[]},version:()=>'',displaySizeLabel:()=>'',terminalRouteLength:()=>1,
+    materialsElement:()=>null,resultEdgeOrder:()=>({orderedEdges:edges,edgeNodes:new Map()})}).calculationCsv();
+  const issue={type:'velocity',severity:'critical',edgeId:'e',lineType:'suction',targetId:'k',message:'zu schnell'};
+  const cooling=csv({settings:{},rows:[row],endpoints:[],issues:[issue],notices:[{message:'Teillast prüfen'}],model:{assumptions:['Stationär']}}),
+    brine=csv({mode:'secondary',secondary:{},settings:{},rows:[row],endpoints:[],issues:[issue]});
+  for(const text of [cooling,brine]){assert.match(text,/"Grenzwert überschritten"/);assert.match(text,/"Kritisch";"zu schnell"/)}
+  assert.match(cooling,/"Hinweis";"Teillast prüfen"/);assert.match(cooling,/"Annahmen"\r\n"Stationär"/);
+});
+
 test('Projekt- und PDF-Import haben Größen- und Komplexitätsgrenzen', async () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('const MAX_PDF_BYTES='),app.indexOf('  const fromBase64=')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('const MAX_PDF_BYTES='),app.indexOf('  const fromBase64=')).trim();
   const validate=runInNewContext(`(()=>{${source};return validateProjectImport})()`);
   validate({version:1,nodes:[],edges:[],pdfBase64:null});
   assert.throws(()=>validate({version:1,nodes:[],edges:[],pdfBase64:123}),/Eingebettetes PDF/);
@@ -145,7 +157,7 @@ test('Projekt- und PDF-Import haben Größen- und Komplexitätsgrenzen', async (
   assert.match(app,/if\(bytes\.byteLength>MAX_PDF_BYTES\)throw new Error/);
   const load=app.slice(app.indexOf('async function preparePdfDocument('),app.indexOf("  $('openPdf')")).trim();
   const old={destroy:()=>{}},next={getPage:async()=>({getViewport:()=>({width:12000,height:800})}),destroy(){this.destroyed=true}};
-  const ctx={MAX_PDF_BYTES:25*1024*1024,window:{pdfjsLib:{}},pdfjsLib:{getDocument:()=>({promise:Promise.resolve(next)})},pdf:old,pdfBytes:new ArrayBuffer(1),pdfName:'alt.pdf'};
+  const ctx={MAX_PDF_BYTES:25*1024*1024,setTimeout,window:{pdfjsLib:{}},location:{protocol:'https:'},PdfDecoderFactory:class{},pdfjsLib:{getDocument:()=>({promise:Promise.resolve(next),destroy:()=>{next.destroyed=true}})},pdf:old,pdfBytes:new ArrayBuffer(1),pdfName:'alt.pdf'};
   const loadPdf=runInNewContext(`(()=>{${load};return loadPdfBytes})()`,ctx);
   await assert.rejects(loadPdf(new ArrayBuffer(10)),/PDF-Seite überschreitet/);
   assert.equal(ctx.pdf,old);assert.equal(ctx.pdfName,'alt.pdf');assert.equal(next.destroyed,true);
@@ -156,29 +168,29 @@ const switchHarness=(app,overrides={})=>{
   const open=app.slice(app.indexOf('function storedResultUsable('),app.indexOf('  async function restoreProjects(')).trim();
   const block=()=>({innerHTML:'',dataset:{},classList:{add(){},toggle(){}},replaceChildren(){}});
   const nodes={calculate:{disabled:true,innerHTML:''},projectName:{value:'Alt'},pageLabel:{textContent:''},projectsDialog:{close(){}},emptyState:block(),
-    results:block(),materials:block(),issues:block(),calculationError:block(),exportCsv:block(),exportMaterialsCsv:block()};
+    results:block(),materials:block(),issues:block(),resultNotices:block(),calculationError:block(),exportCsv:block(),exportMaterialsCsv:block()};
   const ctx={clearInterval:()=>{},clearTimeout:()=>{},cancelAnimationFrame:()=>{},scheduleSave:{timer:0},pending:new Map([[3,{}]]),$:id=>nodes[id],
-    storedProjects:async()=>[{id:'new',settings:{},nodes:[],edges:[]}],persistProject:async()=>{},
+    store:{get:async id=>id==='new'?{id:'new',settings:{},nodes:[],edges:[],revision:4}:null},revisions:new Map(),channel:null,windowId:'w',clearConflict(){},uid:()=>'pdf-1',currentPdfState:()=>({}),persistProject:async()=>{},
     canvas:{},zoomFrame:0,migrateTerminalRisers:()=>{},defaults:{},document:{querySelector:()=>null},renderAll:()=>{},updateScale:()=>{},fitSurface:()=>{},
     settingsFromUI:()=>({}),showResult:()=>{},clearResultsView:()=>{nodes.results.dataset.hasResult='';nodes.results.innerHTML='Berechnung starten'},
-    invalidate:()=>{},localStorage:{setItem:()=>{}},ACTIVE:'active',toast:message=>{ctx.error=message},updateHistoryButtons:()=>{},...overrides};
-  const api=runInNewContext(`(()=>{let project={id:'old',nodes:[1],edges:[]},runId=3,calculationStatusTimer=1,history=['old'],future=['old'],selection={id:'old'},multiSelection=new Set(),projectHasBeenSaved=true,worker=null,pdfRenderTask=null,pdf=ctxPdf,pdfPage=null,pdfBytes=null,renderViewport=null,pdfName='alt.pdf',zoom=2,zoomTarget=2,pan={x:5,y:5},panTarget={x:5,y:5};${stop};${open};return {activateProject,switchProject,state:()=>({project,runId,history,future,selection,pdf,pdfName,zoomTarget})}})()`,{...ctx,ctxPdf:overrides.ctxPdf||null});
+    invalidate:()=>{},localStorage:{setItem:()=>{}},notifyError:message=>{ctx.error=message},updateHistoryButtons:()=>{},setProjectName:name=>{nodes.projectName.value=name},applySettingsToUI:()=>{},releasePdfStates:()=>{},...overrides};
+  const api=runInNewContext(`(()=>{let project={id:'old',nodes:[1],edges:[]},runId=3,calculationStatusTimer=1,history=['old'],future=['old'],selection={id:'old'},multiSelection=new Set(),projectHasBeenSaved=true,worker=null,pdfRenderTask=null,pdf=ctxPdf,pdfPage=null,pdfBytes=null,renderViewport=null,pdfName='alt.pdf',pdfKey=null,pdfId=0,pdfStates=new Map(),zoom=2,zoomTarget=2,pan={x:5,y:5},panTarget={x:5,y:5};${stop};${open};return {activateProject,switchProject,state:()=>({project,runId,history,future,selection,pdf,pdfName,zoomTarget})}})()`,{...ctx,ctxPdf:overrides.ctxPdf||null});
   return {api,ctx,nodes};
 };
 
 test('Projektwechsel verwirft laufende Berechnungen und Undo aus anderen Projekten', async () => {
-  const app=read('src/app.js'),{api,ctx,nodes}=switchHarness(app);
+  const app=compactSource('src/app.js'),{api,ctx,nodes}=switchHarness(app);
   await api.activateProject('new');
   const state=api.state();assert.equal(state.project.id,'new',ctx.error);assert.equal(state.runId,4);
   assert.equal(state.history.length,0);assert.equal(state.future.length,0);assert.equal(state.selection,null);
   assert.equal(ctx.pending.size,0);assert.equal(nodes.calculate.disabled,false);
   assert.equal(nodes.results.dataset.hasResult,'');assert.match(nodes.results.innerHTML,/Berechnung starten/);
-  assert.match(app,/validateProjectImport\(data\)\}catch\(err\)\{toast\('Projektdatei ungültig: /);
-  assert.match(app,/await switchProject\(next,\{saved:false,bytes:data\.pdfBase64/);
+  assert.match(app,/validateProjectImport\(data\)\}catch\(err\)\{notifyError\('Projektdatei ungültig: /);
+  assert.match(app,/await switchProject\(next,\{saved:replace,bytes:data\.pdfBase64/);
 });
 
 test('Später Fehler beim Projektwechsel stellt das vorherige Projekt vollständig wieder her', async () => {
-  const app=read('src/app.js'),oldPdf={destroy(){this.destroyed=true}};
+  const app=compactSource('src/app.js'),oldPdf={destroy(){this.destroyed=true}};
   const {api,ctx}=switchHarness(app,{ctxPdf:oldPdf,renderAll:()=>{if(api.state().project.id==='new')throw new Error('Renderfehler')}});
   await api.activateProject('new');
   const state=api.state();
@@ -191,39 +203,32 @@ test('Später Fehler beim Projektwechsel stellt das vorherige Projekt vollständ
 });
 
 test('Ungültiges PDF bricht den Projektwechsel vor jeder Zustandsänderung ab', async () => {
-  const app=read('src/app.js'),{api}=switchHarness(app,{preparePdfDocument:async()=>{throw new Error('PDF defekt')}});
+  const app=compactSource('src/app.js'),{api}=switchHarness(app,{preparePdfDocument:async()=>{throw new Error('PDF defekt')}});
   await assert.rejects(api.switchProject({id:'x',nodes:[],edges:[]},{bytes:new ArrayBuffer(1)}),/PDF defekt/);
   const state=api.state();assert.equal(state.project.id,'old');assert.equal(state.runId,3);assert.equal(state.history.length,1);
 });
 
 test('Speichervorgänge laufen nacheinander und vermischen keine Projekte', async () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('  function persistProject('),app.indexOf('  function scheduleSave(')).trim();
-  const writes=[],releases=[];let active='';
-  const ctx={$:()=>({value:'',innerHTML:''}),settingsFromUI:()=>({}),clone:value=>JSON.parse(JSON.stringify(value)),
-    projectPdfBytes:async()=>null,maybeAutoSnapshot:async()=>{},putStoredProject:value=>new Promise(resolve=>{writes.push(value.id+':start');releases.push(()=>{writes.push(value.id+':end');resolve()})}),
-    Uint8Array,localStorage:{setItem:(key,value)=>{active=value}},ACTIVE:'a',renderProjectList(){},Promise,Date};
-  const api=runInNewContext(`(()=>{let project={id:'A',nodes:[1]},pdfName='',projectHasBeenSaved=true,saveQueue=Promise.resolve();${source};return {persistProject,set:p=>{project=p}}})()`,ctx);
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  function persistProject('),app.indexOf('  async function requestPersistentStorage(')).trim();
+  const writes=[],releases=[],conflicts=[];
+  const ctx={$:()=>({value:''}),settingsFromUI:()=>({}),clone:value=>JSON.parse(JSON.stringify(value)),nothingToSave:()=>false,setSaveState(){},
+    projectPdfBytes:async()=>null,requestPersistentStorage(){},channel:null,revisions:new Map([['A',7]]),showConflict:()=>conflicts.push('A'),
+    store:{hasPdf:async()=>false,save:(value,{revision})=>new Promise((resolve,reject)=>{writes.push(`${value.id}:start:${revision}`);releases.push(error=>{writes.push(value.id+':end');error?reject(error):resolve(8)})})},
+    Uint8Array,renderProjectList(){},Promise};
+  const api=runInNewContext(`(()=>{let project={id:'A',nodes:[1]},pdfName='',pdfKey=null,projectHasBeenSaved=true,conflictId=null,saveQueue=Promise.resolve();${source};return {persistProject,set:p=>{project=p}}})()`,ctx);
+  const wait=()=>new Promise(resolve=>setTimeout(resolve,5));
   const first=api.persistProject();api.set({id:'B',nodes:[2]});const second=api.persistProject();
-  await new Promise(resolve=>setTimeout(resolve,5));assert.deepEqual(writes,['A:start'],'zweiter Schreibvorgang startet vor Ende des ersten');
-  releases[0]();await first;await new Promise(resolve=>setTimeout(resolve,5));releases[1]();await second;
-  assert.deepEqual(writes,['A:start','A:end','B:start','B:end']);assert.equal(active,'B');
-});
-
-test('automatische Sicherung speichert den vorherigen Stand und begrenzt die Historie', async () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('  async function maybeAutoSnapshot('),app.indexOf('  function persistProject('));
-  const now=Date.now(),records=[{id:'p',name:'Netz',nodes:[{id:'old'}],edges:[],settings:{},calibration:1,updatedAt:now-3600000,pdfBytes:new Uint8Array([1,2])}];
-  for(let i=0;i<5;i++)records.push({id:`old-${i}`,snapshotOf:'p',automaticSnapshotAt:now-3600000+i,updatedAt:now-3600000+i});
-  const deleted=[];
-  const api=runInNewContext(`(()=>{${source};return maybeAutoSnapshot})()`,{storedProjects:async()=>records,putStoredProject:async record=>records.push(record),removeStoredProject:async id=>deleted.push(id),crypto:{randomUUID:()=> 'synthetic'},Date,JSON,Uint8Array});
-  await api({id:'p',name:'Netz',nodes:[{id:'new'}],edges:[],settings:{},calibration:1});
-  assert.equal(records.at(-1).snapshotOf,'p');
-  assert.equal(records.at(-1).nodes[0].id,'old');
-  assert.equal(records.at(-1).pdfBytes[0],1);
-  assert.deepEqual(deleted,['old-0']);
+  await wait();assert.deepEqual(writes,['A:start:7'],'zweiter Schreibvorgang startet vor Ende des ersten');
+  releases[0]();await first;await wait();releases[1]();await second;
+  assert.deepEqual(writes,['A:start:7','A:end','B:start:undefined','B:end']);assert.equal(ctx.revisions.get('A'),8);
+  // Ein fremder Speicherstand wird gemeldet und nicht überschrieben.
+  api.set({id:'A',nodes:[1]});const third=api.persistProject();await wait();
+  releases[2](Object.assign(new Error('fremd'),{name:'ConflictError'}));
+  assert.equal(await third,false);assert.deepEqual(conflicts,['A']);
 });
 
 test('Abgebrochene Berechnung beendet den beschäftigten Worker', () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('  function abortWorkerJobs('),app.indexOf('  function stopPreviousCalculation(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  function abortWorkerJobs('),app.indexOf('  function stopPreviousCalculation(')).trim();
   const busy={terminate(){this.terminated=true}},idle={terminate(){this.terminated=true}};
   const run=(current,pending)=>runInNewContext(`(()=>{let worker=current;${source};abortWorkerJobs();return worker})()`,{current,pending});
   assert.equal(run(busy,new Map([[1,{}]])),null);assert.equal(busy.terminated,true);
@@ -244,8 +249,39 @@ test('Lokaler Server liefert nur öffentliche Anwendungsdateien aus', async t =>
   assert.equal(await get('/src%2f..%2f.git%2fconfig'),403);
 });
 
+test('Starter erkennt laufende Server und belegte Ports', async t => {
+  const freePort=async()=>{const probe=createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const {port}=probe.address();await new Promise(resolve=>probe.close(resolve));return port};
+  const launch=port=>{const child=spawn(process.execPath,['scripts/start.mjs'],{cwd:root,env:{...process.env,ROHRRUNNER_PORT:String(port),ROHRRUNNER_NO_BROWSER:'1'}});let output='';for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{output+=chunk});
+    t.after(()=>child.kill());return {child,text:async pattern=>{for(let i=0;i<60&&!pattern.test(output);i++)await new Promise(resolve=>setTimeout(resolve,50));return output},code:new Promise(resolve=>child.once('exit',resolve))}};
+  const port=await freePort(),first=launch(port);
+  assert.match(await first.text(/Strg\+C/),/Zum Beenden Strg\+C/);
+  const response=await fetch(`http://127.0.0.1:${port}/`);
+  assert.match(response.headers.get('content-security-policy'),/default-src 'self'.*object-src 'none'/);
+  const second=launch(port);assert.equal(await second.code,0);assert.match(await second.text(/läuft/),/läuft bereits/);
+  const foreign=createServer(socket=>socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'));await new Promise(resolve=>foreign.listen(0,'127.0.0.1',resolve));t.after(()=>foreign.close());
+  const third=launch(foreign.address().port);assert.equal(await third.code,1);assert.match(await third.text(/belegt/),/anderes Programm belegt/);
+});
+
+test('Webversion enthält Richtlinie und keine ungenutzten Großdateien', async () => {
+  const {policy}=await import('../scripts/csp.mjs'),html=read('index.html'),script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const {createHash}=await import('node:crypto');
+  assert.ok(policy.includes(`'sha256-${createHash('sha256').update(script).digest('base64')}'`),'Inline-Skript ist über seinen Hash erlaubt');
+  assert.doesNotMatch(policy,/script-src[^;]*unsafe-inline/);
+  const workflow=read('.github/workflows/pages.yml');
+  assert.match(workflow,/build:\n    needs: test/);
+  for(const command of ['format:check','test:all','review-audit.mjs','test:browser'])assert.ok(workflow.includes(command),command);
+});
+
+test('Update-Prüfung lässt sich dauerhaft abschalten', () => {
+  const calls=[],stored={'rohrrunner.updateCheck.v1':'0'},toggle={},notice={querySelector:()=>({})};
+  runInNewContext(read('src/update-check.js'),{document:{querySelector:()=>({textContent:'Version 1.0.0'}),getElementById:id=>id==='updateCheck'?toggle:notice},
+    localStorage:{getItem:key=>stored[key]??null,setItem:(key,value)=>{stored[key]=value}},fetch:async url=>{calls.push(url);return {ok:false}},AbortController,setTimeout,clearTimeout,window:{},navigator:{},console});
+  assert.equal(calls.length,0);assert.equal(toggle.checked,false);
+  toggle.checked=true;toggle.onchange();assert.equal(calls.length,1);assert.equal(stored['rohrrunner.updateCheck.v1'],'1');
+});
+
 test('SL prüfen erscheint nur bei betroffener oder bereits angepasster Steigleitung', () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('function showRiserButton('),app.indexOf('  function riserSuccess(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function showRiserButton('),app.indexOf('  function riserSuccess(')).trim();
   const visible=runInNewContext(`(${source})`,{riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},result={issues:[]};
   assert.equal(visible(edge,result),false);
@@ -260,7 +296,7 @@ test('SL prüfen erscheint nur bei betroffener oder bereits angepasster Steiglei
 });
 
 test('SL prüfen wird nur für übernommene, aktuell erfolgreiche Steigleitung grün', () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('function riserSuccess('),app.indexOf('  function syncRiserButtons(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function riserSuccess('),app.indexOf('  function syncRiserButtons(')).trim();
   const project={resultStale:false},success=runInNewContext(`(${source})`,{project,riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2,riserSizeId:'18x1'};
   const result={rows:[{edgeId:'e',type:'suction',riserSizeId:'18x1',riserLengthM:2}],issues:[]};
@@ -275,18 +311,18 @@ test('SL prüfen wird nur für übernommene, aktuell erfolgreiche Steigleitung g
 });
 
 test('Rohrstrecken zeigen Gesamtlänge und nur normale Geschwindigkeiten samt SL-prüfen-Button', () => {
-  const app=read('src/app.js');
-  const result=app.slice(app.indexOf('function showResult('),app.indexOf('    const endpoints=document.createElement',app.indexOf('function showResult(')));
+  const app=compactSource('src/app.js');
+  const result=app.slice(app.indexOf('function showResult('),app.indexOf('const endpoints=document.createElement',app.indexOf('function showResult(')));
   assert.match(result,/unitNode\(format\(sl\?\.lengthM\?\?fl\?\.lengthM,1\),'m'\)/);
   assert.match(result,/<span>Länge<\/span>/);
-  assert.match(result,/velocity\.innerHTML=`<span>SL \$\{format\(sl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span><span>FL \$\{format\(fl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span>`/);
+  assert.match(result,/velocity\.innerHTML=`<span class=\"\$\{velocityState\}\">SL \$\{format\(sl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span><span>FL \$\{format\(fl\?\.velocityMS,1\)\}<i class="unit"> m\/s<\/i><\/span>`/);
   assert.doesNotMatch(result,/riserVelocityMinMS|\+ ↑/);
   assert.match(result,/riserButton\.textContent='SL prüfen'/);
   assert.match(read('src/style.css'),/\.riser-open\{[^}]*margin:6px 2px 0 0/);
 });
 
 test('Steigleitung bleibt in Berechnung, CSV und Materialmengen als zusätzliche Sauglänge erhalten', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js')+compactSource('src/csv-export.js');
   assert.match(app, /riserLengthFor\(edge\)/);
   assert.match(app, /edge\.pipeRiser\?Math\.max\(0,Number\(edge\.pipeRiserLengthM\)\|\|0\):0/);
   const source=app.slice(app.indexOf('function splitRiserMaterialRows('),app.indexOf('  function renderMaterialList(')).trim();
@@ -310,11 +346,14 @@ test('Steigleitung bleibt in Berechnung, CSV und Materialmengen als zusätzliche
 });
 
 test('Gesamtlänge summiert Planstrecke, zusätzliche Rohrlänge und vertikale Steigleitung einmal', () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('function terminalRouteLength('),app.indexOf('  function updateLengthDisplays(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function terminalRouteLength('),app.indexOf('  function updateLengthDisplays(')).trim();
   const node={id:'cold',type:'endpoint'};
   const project={calibration:1,nodes:[{id:'plant',type:'start'},node],edges:[{from:'plant',to:'cold',extraLengthM:1,pipeRiser:true,pipeRiserLengthM:3,points:[{x:0,y:0},{x:4,y:0}]}]};
-  const length=runInNewContext(`(${source})`,{project,edgePoints:edge=>edge.points});
+  const riser=app.slice(app.indexOf('function shownRiserLength('),app.indexOf('  function showRiserButton(')).trim(),currentSettings={mode:'refrigerant'};
+  const length=runInNewContext(`(()=>{${riser};return ${source}})()`,{project,currentSettings,edgePoints:edge=>edge.points});
   assert.equal(length(node),8);
+  currentSettings.mode='secondary';assert.equal(length(node),5,'Kälteträgerkreis zeigt keine Steigleitung');
+  currentSettings.mode='refrigerant';
   project.edges[0].extraLengthM=2;
   assert.equal(length(node),9);
   project.edges[0].pipeRiser=false;
@@ -322,17 +361,17 @@ test('Gesamtlänge summiert Planstrecke, zusätzliche Rohrlänge und vertikale S
 });
 
 test('Zusätzliche Längen aktualisieren beide Längenanzeigen bei Eingabe, übrige Werte erst bei Bestätigung', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js');
   const route=app.slice(app.indexOf('function terminalRouteLength('),app.indexOf('  function updateLengthDisplays(')).trim();
   const update=app.slice(app.indexOf('function updateLengthDisplays('),app.indexOf('  function renderTerminals(')).trim();
-  const riser=app.slice(app.indexOf('function riserLengthFor('),app.indexOf('  function syncRiserButtons(')).trim();
+  const riser=app.slice(app.indexOf('function shownRiserLength('),app.indexOf('  function syncRiserButtons(')).trim();
   const node={id:'cold',type:'endpoint'};
   const edge={id:'pipe',from:'plant',to:'cold',extraLengthM:3,pipeRiser:true,pipeRiserLengthM:5,points:[{x:0,y:0},{x:4,y:0}]};
   const project={calibration:1,nodes:[{id:'plant',type:'start'},node],edges:[edge]};
   const terminalLabel={textContent:''},edgeLabel={textContent:''};
   const terminalRow={dataset:{terminalId:'cold'},querySelector:()=>terminalLabel},edgeCard={dataset:{edgeCard:'pipe'},querySelector:()=>edgeLabel};
   const document={querySelectorAll:selector=>selector.startsWith('.terminal-card')?[terminalRow]:[edgeCard]};
-  const context={project,document,edgePoints:item=>item.points,format:(value)=>value.toFixed(1)};
+  const context={project,document,currentSettings:{mode:'refrigerant'},edgePoints:item=>item.points,format:(value)=>value.toFixed(1)};
   const refresh=runInNewContext(`(()=>{${route};${riser};return ${update}})()`,context);
   refresh();assert.equal(terminalLabel.textContent,'12.0 m');assert.equal(edgeLabel.textContent,'12.0 m');
   edge.extraLengthM=4;refresh();assert.equal(terminalLabel.textContent,'13.0 m');assert.equal(edgeLabel.textContent,'13.0 m');
@@ -343,7 +382,7 @@ test('Zusätzliche Längen aktualisieren beide Längenanzeigen bei Eingabe, übr
 });
 
 test('alte Kühlstellenlängen wandern einmalig auf die angeschlossene Rohrstrecke', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js');
   const migration=app.slice(app.indexOf('function migrateTerminalRisers('),app.indexOf('  function migrateStartName(')).trim();
   const calculation=app.slice(app.indexOf('function projectForCalculation('),app.indexOf('  function resultStatusByEdge(')).trim();
   const project={nodes:[{id:'plant',type:'start'},{id:'cold',type:'endpoint',extraLengthM:2,suctionRiser:true,riserLengthM:3}],edges:[{id:'pipe',from:'plant',to:'cold',extraLengthM:1,pipeRiser:true,pipeRiserLengthM:4,riserSizeId:'18x1',suctionRiser:true,riserLengthM:3}]};
@@ -377,7 +416,7 @@ test('alte Kühlstellenlängen wandern einmalig auf die angeschlossene Rohrstrec
 });
 
 test('ältere Steigleitung an gemeinsamer Rohrstrecke wird ohne Verdopplung überführt', () => {
-  const app=read('src/app.js');
+  const app=compactSource('src/app.js');
   const migration=app.slice(app.indexOf('function migrateTerminalRisers('),app.indexOf('  function migrateStartName(')).trim();
   const calculation=app.slice(app.indexOf('function projectForCalculation('),app.indexOf('  function resultStatusByEdge(')).trim();
   const project={nodes:[{id:'start',type:'start'},{id:'branch',type:'junction'}],edges:[{id:'main',from:'start',to:'branch',suctionRiser:true,riserLengthM:5,riserSizeId:'18x1'}]};
@@ -390,18 +429,18 @@ test('ältere Steigleitung an gemeinsamer Rohrstrecke wird ohne Verdopplung übe
 });
 
 test('Ältere Startknoten mit Standardname Verbund werden für Plan und Listen zu Start', () => {
-  const app=read('src/app.js'),html=read('index.html');
+  const app=compactSource('src/app.js'),html=read('index.html');
   const source=app.slice(app.indexOf('function migrateStartName('),app.indexOf('  function renderAll(')).trim();
   const project={nodes:[{type:'start',name:'Verbund'},{type:'start',name:'Eigener Name'},{type:'endpoint',name:'Verbund'}]};
   runInNewContext(`(${source})`,{project})();
   assert.deepEqual(project.nodes.map(node=>node.name),['Start','Eigener Name','Verbund']);
   assert.match(app,/function renderAll\(\)\{migrateStartName\(\)/);
-  assert.match(html,/data-tool="start" title="Start setzen" aria-pressed="false"><span aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-start"\/><\/svg><\/span><small>Start<\/small>/);
+  assert.match(html,/data-tool="start" title="Start setzen \(A\)" aria-pressed="false"><span aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-start"\/><\/svg><\/span><small>Start<\/small>/);
   assert.doesNotMatch(read('README.md'),/\bVerbund\b/);
 });
 
 test('Rohrstrecken in Vorgaben und Ergebnissen folgen Kühlstellen zum Start', () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('function resultEdgeOrder('),app.indexOf('  function projectForCalculation(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function resultEdgeOrder('),app.indexOf('  function projectForCalculation(')).trim();
   const project={nodes:[{id:'start',type:'start',name:'Start'},{id:'tee',type:'junction',name:'T1'},{id:'cold-a',type:'endpoint',name:'Kühlstelle A'},{id:'cold-b',type:'endpoint',name:'Kühlstelle B'}],edges:[{id:'main',from:'start',to:'tee'},{id:'b',from:'tee',to:'cold-b'},{id:'a',from:'cold-a',to:'tee'}]};
   const ordered=runInNewContext(`(${source})`,{project})();
   assert.deepEqual(Array.from(ordered.orderedEdges,edge=>edge.id),['b','a','main']);
@@ -419,7 +458,7 @@ test('Rohrstrecken in Vorgaben und Ergebnissen folgen Kühlstellen zum Start', (
 });
 
 test('Kühlstellen enthalten nur Name, Leistung und Gesamtlänge in einer Zeile', () => {
-  const app=read('src/app.js'),style=read('src/style.css');
+  const app=compactSource('src/app.js'),style=read('src/style.css');
   const terminals=app.slice(app.indexOf('function renderTerminals('),app.indexOf('  function renderEdges('));
   assert.match(terminals, /nameTitle\.textContent='Name';nameField\.append\(nameTitle,name\);row\.append\(nameField,load,lengthBox\)/);
   assert.match(terminals, /title\.textContent=caption;label\.append\(title\)/);
@@ -440,7 +479,7 @@ test('Gleichzeitigkeit steht am Ende der Auslegungskriterien', () => {
 });
 
 test('Steigleitungsdialog zeigt ausschließlich relevante Geschwindigkeiten und Status', () => {
-  const app=read('src/app.js'),html=read('index.html');
+  const app=compactSource('src/app.js'),html=read('index.html');
   const source=app.slice(app.indexOf('function renderRiserPreview('),app.indexOf('  function openRiserDialog(')).trim();
   const preview={className:'',innerHTML:''},current={textContent:''},render=runInNewContext(`(${source})`,{$:id=>id==='riserPreview'?preview:current,displaySizeLabel:()=> '22 × 1 mm',format:(v,d)=>Number.isFinite(v)?v.toFixed(d):'—'});
   const result={settings:{minVelocityMS:7},rows:[{edgeId:'e',type:'suction',lengthM:9,riserLengthM:3,riserVelocityMinMS:8.4,temperatureDropK:0.42}],issues:[]};
@@ -460,7 +499,7 @@ test('Steigleitungsdialog zeigt ausschließlich relevante Geschwindigkeiten und 
 });
 
 test('Steigleitung prüft mit Laufstatus und übernimmt erst nach gesondertem Klick', async () => {
-  const app=read('src/app.js'),source=app.slice(app.indexOf('async function checkRiserDialog('),app.indexOf('  function resultEdgeOrder(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('async function checkRiserDialog('),app.indexOf('  function resultEdgeOrder(')).trim();
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},project={edges:[edge],lastResult:{rows:[]},resultStale:false,calibration:1};
   let closed=0;const dialog={_runId:0,dataset:{edgeId:'e'},open:true,close(){closed++;this.open=false}},size={value:'18x1'},length={value:'3,5'},button={disabled:false},applyButton={disabled:true},preview={},badge={},pending=[],candidates=[];
   const result={valid:true,rows:[{edgeId:'e',type:'suction'}]},jobs=new Map();let saved=0,shown=0,now=100,tick;
@@ -504,6 +543,11 @@ test('PWA cached ausschließlich App-Dateien und keine Fehlerseiten', async () =
   response=new Response('App',{status:200,headers:{'content-type':'text/html'}});await request('./','navigate').promise;
   await request('src/app.js').promise;
   await new Promise(resolve=>setImmediate(resolve));assert.equal(saved.length,2);
+});
+
+test('Offline-Cache wechselt mit jeder Änderung an den Bibliotheken', async () => {
+  const {vendorHash}=await import('../scripts/vendor-hash.mjs');
+  assert.equal(read('sw.js').match(/VENDOR_HASH = '([^']*)'/)[1],vendorHash(),'node scripts/vendor-hash.mjs --write ausführen');
 });
 
 test('PWA-Aktivierung löscht nur alte RohrRunner-Caches', async () => {
@@ -594,11 +638,11 @@ test('Desktop-Konfiguration beschränkt Ressourcen und Testauswahl deckt Materia
   assert.match(config.app.security.csp,/worker-src 'self' blob:/);
   assert.match(read('scripts/test.mjs'),/tests\/materials\.test\.mjs/);
   assert.match(read('index.html'),/id="stage"[^>]*tabindex="0"[^>]*aria-describedby="canvasHint"/);
-  assert.match(read('src/app.js'),/e\.target\.closest\?\.\('button,input,select,textarea,dialog,\[contenteditable\]'\)/);
+  assert.match(compactSource('src/app.js'),/!entry\.anywhere&&e\.target\.closest\?\.\('input,select,textarea,\[contenteditable\]'\)/);
 });
 
 test('browser shell ships local calculation assets and workflow controls', () => {
-  const html=read('index.html'),worker=read('src/worker.js'),style=read('src/style.css'),app=read('src/app.js'),thermo=read('src/stoffdaten.js'),launcher=read('RohrRunner.bat'),linuxLauncher=read('RohrRunner.sh'),manifest=read('manifest.webmanifest'),serviceWorker=read('sw.js'),pwa=read('src/pwa.js'),tauriConfig=read('src-tauri/tauri.conf.json'),tauriLib=read('src-tauri/src/lib.rs');
+  const html=read('index.html'),worker=read('src/worker.js'),style=read('src/style.css'),app=compactSource('src/app.js'),thermo=read('src/stoffdaten.js'),launcher=read('RohrRunner.bat'),linuxLauncher=read('RohrRunner.sh'),manifest=read('manifest.webmanifest'),serviceWorker=read('sw.js'),pwa=read('src/pwa.js'),tauriConfig=read('src-tauri/tauri.conf.json'),tauriLib=read('src-tauri/src/lib.rs');
   assert.match(html, /rel="manifest" href="manifest\.webmanifest"/);
   assert.match(html, /src="vendor\/pdfjs\/pdf\.min\.js"/);
   assert.match(html, /src="vendor\/pdf-lib\/pdf-lib\.min\.js"/);
@@ -613,7 +657,7 @@ test('browser shell ships local calculation assets and workflow controls', () =>
   assert.ok(html.indexOf('id="calcBadge"')<html.indexOf('<main class="shell">')&&!html.includes('inspector-head'),'calculation status sits in the top header without a heading above the tabs');
   assert.ok(app.includes("setInspectorTab('panelResults')"),'successful calculation opens the result tab');
   assert.ok(app.includes("groupRows('Rohrleitungen','m',pipes"),'secondary-fluid material list uses a concise pipe heading');
-  assert.ok(app.includes('RohrRunnerEngine.sizeLabel(size)')&&app.includes("new Option(autoSize?`${autoSize.label} (auto)`:'Automatisch','auto')")&&app.includes('autoSizeIdFor(edge,type,row)')&&app.includes("directLimit?'limit':'check'"),'catalog labels, calculated sizes and manual selections remain available');
+  assert.ok(app.includes('RohrRunnerEngine.sizeLabel(size)')&&app.includes("new Option(autoSize?`${autoSize.label.replace(/ mm$/,'')} auto`:'Automatisch','auto')")&&app.includes('autoSizeIdFor(edge,type,row)')&&app.includes("directLimit?'limit':'check'"),'catalog labels, calculated sizes and manual selections remain available');
   assert.ok(style.includes('.result-section.check')&&style.includes('.result-section.limit')&&!style.includes('.result-section.valid'),'normal pipe sections have no green status highlight');
   assert.ok(app.includes('calibrationHover=svgPoint(e);drawNetwork()'),'calibration line updates while positioning the second point');
   assert.ok(style.includes('.shell')&&style.includes('.inspector')&&style.includes('.stage'));
@@ -623,18 +667,21 @@ test('browser shell ships local calculation assets and workflow controls', () =>
   for(const fluid of ['R513A','R448A','R744','R134A','R404A','R407C','R449A','R452A']) assert.ok(html.includes(fluid),`Kältemittel-Auswahl: ${fluid}`);
   assert.ok(html.includes('id="refrigerantModelNote"')&&app.includes("$('refrigerantModelNote').classList.toggle"),'new model fluids show the local-data limitation');
   assert.ok(app.includes("location.protocol==='file:'")&&app.includes("new Blob([window.RohrRunnerWorkerBundle]"),'file:// starts the bundled Blob worker');
-  assert.ok(app.includes('window.__TAURI__?.core?.invoke')&&app.includes("invoke('save_export_file'")&&app.includes('Array.from(bytes)'),'desktop exports use the native save dialog');
+  assert.ok(app.includes('window.__TAURI__?.core?.invoke')&&app.includes("invoke('save_export_file'")&&app.includes("invoke('save_export_file',bytes,{headers:"),'desktop exports use the native save dialog');
   assert.match(tauriConfig, /"withGlobalTauri": true/);
   assert.ok(tauriLib.includes('tauri_plugin_dialog')&&tauriLib.includes('blocking_save_file')&&tauriLib.includes('generate_handler![save_export_file, open_release_page]'),'Tauri registers the native export command');
   assert.ok(thermo.includes("new URL('../vendor/coolprop/coolprop-local.js', scriptBase)"));
-  assert.ok(launcher.includes('scripts\\serve.mjs')&&launcher.includes('http://127.0.0.1:%ROHRRUNNER_PORT%/'),'Windows launcher starts the server and opens the browser');
-  assert.ok(linuxLauncher.includes('#!/usr/bin/env bash')&&linuxLauncher.includes('scripts/serve.mjs')&&linuxLauncher.includes('xdg-open'),'Linux launcher starts the server and opens the browser');
+  assert.ok(launcher.includes('scripts\\start.mjs'),'Windows launcher starts the server and opens the browser');
+  assert.ok(linuxLauncher.includes('#!/usr/bin/env bash')&&linuxLauncher.includes('scripts/start.mjs')&&read('scripts/start.mjs').includes('xdg-open'),'Linux launcher starts the server and opens the browser');
   assert.ok(read('scripts/build-worker-bundle.mjs').includes('src/worker-bundle.js'),'worker bundle can be regenerated from local sources');
   assert.ok(read('src/worker-bundle.js').includes('window.RohrRunnerWorkerBundle = '),'generated standalone worker bundle exists');
   for(const fluid of ['R134A','R404A','R407C','R449A','R452A']) assert.ok(read('src/worker-bundle.js').includes(fluid),`offline worker: ${fluid}`);
   assert.match(manifest, /"display": "standalone"/);
   assert.match(manifest, /rohrRunner-192\.png/);
   assert.match(manifest, /rohrRunner-512\.png/);
-  for(const asset of ['./index.html','./src/app.js','./data/secondary-fluids.js','./vendor/coolprop/coolprop.wasm'])assert.ok(serviceWorker.includes(asset),`PWA cache: ${asset}`);
+  for(const asset of ['./index.html','./src/app.js','./data/secondary-fluids.js','./src/project-store.js','./vendor/coolprop/coolprop-local.js'])assert.ok(serviceWorker.includes(asset),`PWA cache: ${asset}`);
+  // Jedes Skript und Stylesheet der Oberfläche muss offline verfügbar sein.
+  for(const [,asset] of html.matchAll(/(?:src|href)="((?:src|data|vendor)\/[^"]+)"/g))assert.ok(serviceWorker.includes(`'./${asset}'`),`PWA cache: ${asset}`);
+  assert.doesNotMatch(serviceWorker,/'\.\/src\/worker-bundle\.js'|'\.\/vendor\/coolprop\/coolprop\.wasm'/);
   assert.match(pwa, /serviceWorker\.register\('\.\/sw\.js'/);
 });

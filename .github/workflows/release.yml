@@ -51,6 +51,9 @@ jobs:
       - name: Review-Regressionen
         run: node scripts/review-audit.mjs
 
+      - name: Abläufe im Browser
+        run: npm run test:browser
+
       - name: Linux-Pakete bauen
         run: npm run tauri:build:linux
 

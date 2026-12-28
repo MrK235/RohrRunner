@@ -60,7 +60,7 @@ Die zusätzlichen Kältemittel R134a, R404A, R407C, R449A und R452A werden über
 
 Für die Saugleitung gilt die Taupunkttemperatur plus eingestellte Überhitzung. Für die Flüssigkeitsleitung wird eine konstante Flüssigkeitstemperatur `T_liquid = T_condensation − subcooling` angesetzt. Bei zeotropen Gemischen werden Blasen- und Taupunkt getrennt behandelt.
 
-R744 wird ab einer Verflüssigungstemperatur am kritischen Punkt `304.1282 K` (etwa `30.98 °C`) abgewiesen. Druckgas-/Gaskühlerzustände werden nicht ausgewertet. Die UI-Startwerte (R513A/R448A: 25 K Überhitzung, 2 K Unterkühlung, 1 K Flüssigkeitsverlustgrenze, 28 bar Überdruck; R744 zusätzlich 5 °C Verflüssigung und 100 bar Überdruck) sind Eingabevorgaben, keine technische Freigabe oder allgemeingültige Auslegungswerte. Gespeicherte Projekte behalten ihre eigenen Einstellungen.
+R744 wird ab einer Verflüssigungstemperatur am kritischen Punkt `304.1282 K` (etwa `30.98 °C`) abgewiesen. Druckgas-/Gaskühlerzustände werden nicht ausgewertet. Die UI-Startwerte (R513A/R448A: 20 K Sauggasüberhitzung, davon 7 K Nutzüberhitzung, 2 K Unterkühlung, 1 K Flüssigkeitsverlustgrenze, 28 bar Überdruck; R744 zusätzlich 5 °C Verflüssigung und 100 bar Überdruck) sind Eingabevorgaben, keine technische Freigabe oder allgemeingültige Auslegungswerte. Gespeicherte Projekte behalten ihre eigenen Einstellungen; fehlen ihnen Angaben zur Überhitzung, gelten weiter die früheren Vorgaben (25 K, Nutzüberhitzung leer).
 
 ## 4. Lastfälle und Massenströme
 
@@ -69,6 +69,8 @@ Zuerst wird eine Grund-Enthalpiedifferenz bestimmt:
 ```text
 Δh₀ = h(Saugzustand am Anlagenstart) − h(Flüssigkeitszustand am Anlagenstart)
 ```
+
+`h(Saugzustand)` wird mit der **Nutzüberhitzung am Verdampfer** gebildet. Nur dieser Anteil der Überhitzung kühlt die Kühlstelle. Neue Projekte starten mit 7 K. Ist das Feld leer, etwa bei älteren Projekten, zählt die gesamte Sauggasüberhitzung als Nutzkälte; das ist nicht konservativ. Entstehen von 25 K nur 6 K im Verdampfer, liegt der Massenstrom je nach Kältemittel etwa 12 bis 17 % höher. Dichte und Viskosität der Saugleitung verwenden weiterhin die gesamte Überhitzung. Das Ergebnis nennt die verwendete Annahme.
 
 Der erste Massenstromansatz je Kühlstelle lautet `Q / Δh₀`. Für die Pfade und Rohrgrößen betrachtet der Solver getrennte Endpunkt-Lastfälle: Eine Ziel-Kühlstelle wird mit 100 % ihrer Leistung angesetzt; alle anderen Kühlstellen laufen mit der eingestellten Gleichzeitigkeit `s`.
 
@@ -99,7 +101,7 @@ Eine manuell festgelegte Größe muss in der gewählten Rohrserie enthalten und 
 
 ## 6. Druckverluste
 
-Der Rechenkern verwendet Darcy-Weisbach und einen Swamee-Jain-Näherungswert für turbulente Strömung. Für den laminaren Bereich gilt:
+Der Rechenkern verwendet Darcy-Weisbach und die explizite Näherung nach Haaland für turbulente Strömung. Für den laminaren Bereich gilt:
 
 ```text
 f = 64 / Re                         bei Re < 2300
@@ -136,9 +138,15 @@ Am Anlagenstart werden Saugdruck aus Verdampfung und Taupunkt sowie Flüssigkeit
 
 Die automatische Wahl beginnt mit der kleinsten druckzulässigen Größe. Für Saugleitungen wird zunächst eine Größe gesucht, die die maximale Geschwindigkeit im anfänglichen Flussansatz einhält. Danach werden Endpunkt-Lastfälle mit den aktuellen Größen gerechnet. Bei Grenzverletzungen wird die betroffene automatische Größe abhängig von der Überschreitung angehoben; nahe der Grenze werden kleinere Schritte gewählt. Nach jedem Upgrade wird das Netz für den Lastfall neu gerechnet, der den nächsten Schritt bestimmt; die übrigen Lastfälle werden mit ihren vorigen Überschreitungen als obere Schranke geführt und erst neu gerechnet, wenn sie entscheidend werden, spätestens für das Endergebnis. Bei Gleichzeitigkeit 1 teilen alle Endpunkt-Lastfälle einen Netzzustand. Die obere Iterationsgrenze deckt alle möglichen Katalogstufen aller automatischen Leitungen ab, statt eine feste kleine Zahl von Upgrades vorzugeben.
 
-Wird eine Rohrgröße direkt im aktuellen Ergebnis geändert, ist der folgende Lauf eine Nachrechnung: Alle übrigen Rohrgrößen werden für diesen Lauf auf die zuletzt berechneten Größen festgehalten, auch wenn sie in der Oberfläche weiterhin als „Automatisch“ geführt werden. Nur die geänderte Größe darf neu gewählt werden, falls sie ausdrücklich auf „Automatisch“ gestellt wird. Massenströme, Druckverluste, Endpunktwerte und Grenzwertmeldungen werden trotzdem neu gerechnet; neue Grenzwertverletzungen können deshalb sichtbar werden. Ein ausdrücklich gestarteter vollständiger Berechnungslauf dimensioniert automatische Größen wieder neu. Bei veralteten Ergebnissen erfolgt stattdessen ein vollständiger Lauf.
+Wird eine Rohrgröße im Ergebnis oder bei den Rohrdaten geändert und ist „Übrige Größen beibehalten“ eingeschaltet (Vorgabe), ist der folgende Lauf eine Nachrechnung: Alle übrigen Rohrgrößen werden für diesen Lauf auf die zuletzt berechneten Größen festgehalten, auch wenn sie in der Oberfläche weiterhin als „Automatisch“ geführt werden. Nur die geänderte Größe darf neu gewählt werden, falls sie ausdrücklich auf „Automatisch“ gestellt wird. Massenströme, Druckverluste, Endpunktwerte und Grenzwertmeldungen werden trotzdem neu gerechnet; neue Grenzwertverletzungen können deshalb sichtbar werden. Ein ausdrücklich gestarteter vollständiger Berechnungslauf dimensioniert automatische Größen wieder neu. Bei veralteten Ergebnissen erfolgt stattdessen ein vollständiger Lauf.
 
 Wenn Grenzverletzungen auftreten, wertet eine Upgrade-Heuristik die betroffenen Pfade aus. Sie vergrößert eine automatische Rohrgröße anhand des Druckverlustanteils und des erwarteten Querschnittsgewinns. Der Schritt hängt von der Überschreitung ab und wird nahe dem Grenzwert kleiner. Manuelle Größen werden nicht geändert. Der Durchlauf ist durch alle möglichen Katalogübergänge des Netzes begrenzt; anschließend wird das Netz erneut ausgewertet und mögliche Grenzverletzungen werden angezeigt.
+
+**Höhenunterschied in der Flüssigkeitsleitung:** Der statische Anteil hängt nicht vom Durchmesser ab. Bei steigender Leitung prüft der Solver deshalb zuerst, ob die Grenze mit der größten Kataloggröße aller automatischen Abschnitte erreichbar wäre. Ist sie das nicht, wird die Leitung nur noch nach ihrem Reibungsanteil gegen dieselbe Grenze ausgelegt. Der Verstoß bleibt sichtbar und nennt den Höhenunterschied als Ursache. Ist die Grenze erreichbar, bleibt es bei der bisherigen Auswahl; knapp unter der Grenze kann das weiterhin große Rohre ergeben. Für die Saugleitung gilt diese Prüfung nicht, weil die Gassäule dort nur einen kleinen Anteil hat.
+
+**Kleinster Einzelbetrieb:** Für jede Saug-Steigleitung mit mehreren Kühlstellen wird zusätzlich die Geschwindigkeit berechnet, wenn nur die kleinste angeschlossene Kühlstelle läuft. Unterschreitet sie den Mindestwert, erscheint ein Hinweis. Er ändert die Bewertung „Grenzen eingehalten“ nicht und ersetzt keinen Nachweis der Ölrückführung. Kühlstellen mit eigener Leistungsregelung können noch weiter darunter liegen.
+
+**Fehlende Eingaben:** Leere Pflichtfelder brechen die Berechnung mit Feldname ab. Sie werden nicht als 0 gerechnet. `precheck` sammelt vor dem Start alle erkennbaren Mängel des Netzes und der Eingaben.
 
 Geprüft werden:
 
