@@ -132,6 +132,7 @@ body{min-width:0}
 .endpoint-result.check,.endpoint-result.limit{box-shadow:none}.endpoint-result.check.selected,.endpoint-result.limit.selected{box-shadow:0 0 0 1px color-mix(in srgb,var(--select) 40%,transparent),inset 3px 0 var(--select)}
 
 #network .outside-pdf text,#network .node-name-label.outside-pdf{fill:#fff;stroke:#15212a}
+#network .annotation-leader{stroke:#42cdb2;opacity:.9;pointer-events:none}
 
 .advanced-settings{padding:14px 20px 16px;border-bottom:1px solid var(--divider)}
 .advanced-settings summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;list-style:none;color:var(--label);font-size:var(--fs-xs);font-weight:600}

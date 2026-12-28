@@ -4,10 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const allTests = ['tests/editor.test.mjs', 'tests/drawing-tools.test.mjs', 'tests/engine.test.mjs', 'tests/browser-shell.test.mjs', 'tests/worker-start.test.mjs', 'tests/zip.test.mjs', 'tests/materials.test.mjs'];
+const allTests = ['tests/editor.test.mjs', 'tests/drawing-tools.test.mjs', 'tests/plan-label-export.test.mjs', 'tests/engine.test.mjs', 'tests/browser-shell.test.mjs', 'tests/worker-start.test.mjs', 'tests/zip.test.mjs', 'tests/materials.test.mjs'];
 const testByGroup = {
   editor: 'tests/editor.test.mjs',
   drawing: 'tests/drawing-tools.test.mjs',
+  plan: 'tests/plan-label-export.test.mjs',
   engine: 'tests/engine.test.mjs',
   shell: 'tests/browser-shell.test.mjs',
   worker: 'tests/worker-start.test.mjs',
@@ -32,12 +33,12 @@ function groupsFor(file) {
     return match ? [match[0]] : ['all'];
   }
   if (file === 'src/editor-core.js') return ['editor'];
-  if (file === 'src/app.js') return ['editor', 'drawing', 'shell', 'worker', 'materials'];
+  if (file === 'src/app.js') return ['editor', 'drawing', 'plan', 'shell', 'worker', 'materials'];
   if (file === 'src/materials.js') return ['materials'];
   if (file === 'src/engine.js' || file === 'src/stoffdaten.js' || file === 'src/fast-data.js' || file.startsWith('data/')) return ['engine'];
   if (file === 'src/worker.js' || file === 'src/worker-bundle.js' || file === 'scripts/build-worker-bundle.mjs') return ['engine', 'worker'];
   if (file === 'src/zip.js') return ['zip'];
-  if (file === 'index.html' || file === 'src/style.css') return ['editor', 'shell', 'worker'];
+  if (file === 'index.html' || file === 'src/style.css') return ['editor', 'plan', 'shell', 'worker'];
   if (file === 'package.json' || file === 'scripts/test.mjs') return ['all'];
   if (file.endsWith('.md') || file === '.gitignore') return [];
   return ['all'];

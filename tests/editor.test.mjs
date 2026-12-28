@@ -185,9 +185,9 @@ test('eine von PDF.js abgelöste PDF wird vor dem Projektexport wiederhergestell
 
 test('Rohrangaben an senkrechter Leitung haben Vorrang vor Kühlstellennamen', () => {
   const app = read('src/app.js');
-  const layout = app.slice(app.indexOf('function layoutNetworkLabels(){'), app.indexOf('function drawNetwork(){'));
+  const layout = app.slice(app.indexOf('function layoutNetworkLabels('), app.indexOf('function drawNetwork(){'));
   const displayLabel = app.match(/function displaySizeLabel\(row\)\{[^\n]*\}/)?.[0];
-  assert.ok(layout.indexOf('const annotations=[]') < layout.indexOf('const nodeLabels=new Map()'));
+  assert.ok(layout.indexOf("place(spec,spec.dimension,'dimension'") < layout.indexOf("place(spec,spec.lengthText,'length'"));
   const edge = { id: 'e', from: 's', to: 'e1', points: [{ x: 100, y: 20 }, { x: 100, y: 140 }] };
   const sandbox = {
     baseScale: 1, zoom: 1, dirty: false,
@@ -204,17 +204,40 @@ test('Rohrangaben an senkrechter Leitung haben Vorrang vor Kühlstellennamen', (
   const result = sandbox.layout();
   assert.equal(result.annotations.length, 2);
   assert.ok(result.annotations[0].x < 100 && result.annotations[1].x > 100);
-  assert.ok(result.annotations.every(item => Math.abs(item.y - 80) < 1));
-  assert.ok(result.nodeLabels.get('e2').dx > 0);
+  assert.ok(Math.abs(result.annotations.find(item=>item.key==='dimension').y - 80) < 1);
+  assert.ok(result.nodeLabels.has('e2'));
   edge.points = [{ x: 100, y: 20 }, { x: 100, y: 50 }, { x: 300, y: 50 }];
   const longestSegmentResult = sandbox.layout();
   assert.equal(longestSegmentResult.annotations.length, 2);
-  assert.ok(longestSegmentResult.annotations.every(item => Math.abs(item.x - 200) < 1));
+  assert.ok(Math.abs(longestSegmentResult.annotations.find(item=>item.key==='dimension').x - 200) < 1);
   sandbox.project.lastResult.fluid = 'R744';
   sandbox.project.lastResult.rows[0].sizeId = '19.05x1.19';
   sandbox.project.lastResult.rows[1].sizeId = '34.92x2.17';
   const inchResult = sandbox.layout();
   assert.equal(inchResult.annotations[0].text, '3/4" / 1-3/8"');
+
+  // Kurze, eng benachbarte Leitungen erzwingen Ausweichpositionen auch bei kleinem Zoom.
+  const crowdedNodes=[],crowdedEdges=[],rows=[];
+  for(let i=0;i<12;i++){
+    const a={id:`a${i}`,type:'junction',name:`T-${i}`,x:100+i*2,y:100},b={id:`b${i}`,type:'endpoint',name:`Kühlstelle ${i}`,x:100+i*2,y:106};
+    crowdedNodes.push(a,b);crowdedEdges.push({id:`pipe${i}`,from:a.id,to:b.id,points:[a,b]});
+    rows.push({edgeId:`pipe${i}`,type:'suction',sizeLabel:`${i+10} × 1 mm`,lengthM:2});
+  }
+  crowdedEdges.push({id:'zero',from:'a0',to:'b0',points:[{x:100,y:100},{x:100,y:100}]});
+  rows.push({edgeId:'zero',type:'suction',sizeLabel:'9 × 1 mm',lengthM:0});
+  sandbox.project={nodes:crowdedNodes,edges:crowdedEdges,lastResult:{rows}};
+  for(const zoom of [.1,.35,1,3]){
+    sandbox.zoom=zoom;
+    const result=sandbox.layout(),dimensions=result.annotations.filter(item=>item.key==='dimension');
+    assert.equal(dimensions.length,crowdedEdges.length,`Zoom ${zoom}`);
+    assert.equal(new Set(dimensions.map(item=>item.edgeId)).size,crowdedEdges.length);
+    assert.ok(dimensions.some(item=>item.leader),'enge Rohre erhalten eine Zuordnungslinie');
+    const height=Math.max(9.5,Math.min(14,10.5*Math.sqrt(zoom)))*1.4;
+    const boxes=result.annotations.map(item=>sandbox.labelBox(item.x*result.scale,item.y*result.scale,item.width,height));
+    for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++)assert.equal(sandbox.overlaps(boxes[i],boxes[j],0),false,`Beschriftungen bei Zoom ${zoom}`);
+  }
+  const limited=sandbox.layout({left:0,top:0,right:10,bottom:10});
+  assert.equal(limited.dimensionEntries.length,crowdedEdges.length,'PDF-Übersicht enthält auch im Plan nicht platzierbare Größen');
 });
 
 test('Ergebnis-Nachrechnung hält alle anderen Rohrgrößen fest, ohne den Editor zu ändern', () => {
@@ -274,8 +297,7 @@ test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente
   assert.match(html, /src="src\/zip\.js"/);
   assert.match(app, /RohrRunnerZip\.create\(files\)/);
   assert.match(app, /planPdfBytes\(\)/);
-  assert.match(app, /vertical\?dimWidth:height/);
-  assert.match(app, /vertical\?lenWidth:height/);
+  assert.match(app, /vertical\?width:height/);
   assert.match(app, /document\.addEventListener\('click'.*\[data-close\]/s);
 
   const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]));
