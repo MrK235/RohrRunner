@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+# 1.3.2 — PDF-Gesamtbericht und Steigleitungen
+
+- Der PDF-Export ergänzt den Rohrnetzplan um einen mehrseitigen Gesamtbericht mit Vorgaben, Berechnungsergebnissen und Materialliste.
+- Steigleitungen werden auf der zugehörigen Rohrstrecke gekennzeichnet; die genaue Einbauposition ist damit nicht festgelegt.
+- Ohne aktuelle Berechnung enthält der Bericht die Vorgaben und einen entsprechenden Hinweis statt veralteter Ergebnisse und Materialmengen.
+
+
 # 1.3.1 — Leitungsführung und Beschriftung
 
 - Automatische rechtwinklige Wegsuche berücksichtigt vorhandene Leitungen und ermöglicht auch Umwege beim nachträglichen Anschließen.
