@@ -198,3 +198,53 @@ test('fehlende Größen der doppelten Steigleitung werden vorgeschlagen, unzulä
   assert.equal(suctionRow(context.solve(doubled({ riserLengthM: 0 }))).riserDouble, undefined);
   assert.equal(suctionRow(context.solve(doubled({ riserSizeId: '108x2.5' }))).riserDouble, true);
 });
+
+test('vorgegebene minimale Teillast in Prozent ersetzt den kleinsten Einzelbetrieb und zählt zur Bewertung', () => {
+  const at = (percent, extra) => context.solve(extra ? doubled(extra) : tree(), { minPartLoadPercent: percent });
+  // Leer bleibt das bisherige Ergebnis.
+  for (const blank of [null, '', undefined]) assert.deepEqual(at(blank).rows, context.solve(tree()).rows);
+  // Die Geschwindigkeit folgt dem Anteil der angeschlossenen Leistung.
+  const full = suctionRow(at(100)), half = suctionRow(at(50)), third = suctionRow(at(30));
+  assert.ok(Math.abs(full.partLoadVelocityMS / full.riserVelocityMinMS - 1) < 0.02);
+  assert.ok(Math.abs(half.partLoadVelocityMS / full.partLoadVelocityMS - 0.5) < 0.01);
+  assert.ok(Math.abs(third.partLoadVelocityMS / full.partLoadVelocityMS - 0.3) < 0.01);
+  // 4 von 24 kW entsprechen dem Einzelbetrieb der kleinen Kühlstelle.
+  assert.ok(Math.abs(suctionRow(at(100 * 4 / 24)).partLoadVelocityMS / suctionRow(context.solve(tree())).partLoadVelocityMS - 1) < 0.01);
+  const single = at(30), issue = single.issues.find(item => item.type === 'oil-return');
+  assert.equal(single.valid, false);
+  assert.equal(single.notices.length, 0);
+  assert.equal(issue.severity, 'check');
+  assert.equal(issue.targetId, undefined);
+  assert.match(issue.message, /^Steigleitung Start ↔ T-1: Bei minimaler Teillast von 30 % \(7,2 kW\) sinkt die Geschwindigkeit auf 4,\d m\/s \(Mindestwert 7 m\/s\)/);
+  assert.ok(single.model.assumptions.some(text => /minimaler Teillast von 30 %/.test(text)));
+  assert.equal(at(80).valid, true);
+});
+
+test('Vorschlag der doppelten Steigleitung richtet sich nach der vorgegebenen Teillast', () => {
+  const small = percent => {
+    const result = context.solve(doubled(), { minPartLoadPercent: percent }), row = suctionRow(result);
+    assert.equal(result.valid, true, `${percent} %`);
+    assert.ok(row.partLoadVelocityMS >= defaults.minVelocityMS, `${percent} %`);
+    return parseFloat(row.riserSizeId);
+  };
+  assert.ok(small(10) < small(25) && small(25) < small(50));
+  const weak = context.solve(doubled({ riserSmallSizeId: '22x1', riserLargeSizeId: '35x1.5' }), { minPartLoadPercent: 10 });
+  assert.match(weak.issues[0].message, /^Doppelte Steigleitung Start ↔ T-1: Bei minimaler Teillast von 10 % \(2,4 kW\) erreicht die kleine Leitung allein/);
+  // Auch eine einzige Kühlstelle hat mit Vorgabe eine Teillast.
+  const alone = line(20, 10);
+  Object.assign(alone.edges[0], { suctionRiser: true, riserLengthM: 4 });
+  assert.equal(context.solve(alone).rows[0].partLoadVelocityMS, undefined);
+  assert.ok(context.solve(alone, { minPartLoadPercent: 40 }).rows[0].partLoadVelocityMS > 0);
+  // Höchstens der größte Durchfluss der Lastfälle.
+  const capped = suctionRow(context.solve(doubled({ riserSmallSizeId: '22x1', riserLargeSizeId: '35x1.5' }), { minPartLoadPercent: 100, simultaneity: 0 }));
+  assert.ok(capped.partLoadVelocityMS <= capped.riserSmallVelocityMS * 1.02);
+});
+
+test('minimale Teillast wird auf ihren Bereich geprüft', () => {
+  for (const value of [0, 101, -5]) {
+    assert.throws(() => context.solve(tree(), { minPartLoadPercent: value }), error => error.field === 'minPartLoadPercent' && /1 bis 100/.test(error.message));
+    assert.ok(engine.precheck(tree(), 1, { ...defaults, minPartLoadPercent: value }).some(item => item.field === 'minPartLoadPercent'));
+  }
+  assert.equal(engine.precheck(tree(), 1, { ...defaults, minPartLoadPercent: null }).length, 0);
+  assert.equal(engine.precheck(tree(), 1, { ...defaults, minPartLoadPercent: 25 }).length, 0);
+});

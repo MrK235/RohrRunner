@@ -209,8 +209,8 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.click('#riserApply');
       assert.equal(await app.count('#riserDialog[open]'), 0);
       assert.equal((await kind())[index], 'doppelt');
-      assert.match(await app.text('.riser-open:not([hidden])'), /^2 × Steigleitung/);
-      assert.equal(await app.text('#network .riser-marker text'), '2S');
+      assert.match(await app.text('.riser-open:not([hidden])'), /^S\+ Steigleitung/);
+      assert.equal(await app.text('#network .riser-marker text'), 'S+');
       const after = await materials(), riser = 'Steigleitung · Saugleitung', hose = 'Armaflex Schlauch · Steigleitung';
       assert.equal(sum(before[riser]), 4);
       assert.equal(sum(after[riser]), 8, 'Rohr für beide Leitungen');
@@ -237,6 +237,39 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await (await nth('.edge-card [data-edge-riser="enabled"]', index)).click();
       assert.equal((await kind())[index], 'ja', 'Abschalten entfernt auch die doppelte Ausführung');
       assert.equal(await app.count('#network .riser-marker'), 0);
+    }),
+    sub('Minimale Teillast in Prozent prüft Steigleitungen und gilt nur im Kältemittelkreis', async app => {
+      await app.sample();
+      await app.click('#tabTerminals');
+      const index = await app.page.$$eval('.edge-card', cards => cards.findIndex(card => /Start/.test(card.querySelector('b').textContent)));
+      await (await app.page.$$('.edge-card [data-edge-riser="enabled"]'))[index].click();
+      await (await app.page.$$('.edge-card [data-edge-riser="length"]'))[index].click({ clickCount: 3 }); await app.page.keyboard.type('4'); await app.page.keyboard.press('Tab');
+      assert.equal(await app.value('[data-setting="minPartLoadPercent"]'), '', 'neue Projekte ohne Vorgabe');
+      await app.calculate();
+      assert.equal(await app.count('#issues .issue'), 0, 'ohne Vorgabe nur ein Hinweis');
+      await app.setting('minPartLoadPercent', '30');
+      assert.equal(await app.count('#calcBadge.draft'), 1, 'neue Vorgabe macht das Ergebnis alt');
+      await app.calculate();
+      assert.match(await app.text('#issues .issue'), /Bei minimaler Teillast von 30 % \(6,0 kW\) sinkt die Geschwindigkeit/);
+      const checked = () => app.page.waitForFunction(() => !document.getElementById('riserApply').disabled);
+      await app.click('.riser-open:not([hidden])'); await checked();
+      assert.equal(await app.count('#riserPreview.check .riser-metrics>div'), 3);
+      await app.click('#riserTabDouble'); await checked();
+      assert.match(await app.text('#riserPreview.ok'), /Teillast 30 % · nur kleine Leitung/);
+      await app.click('#riserApply');
+      assert.equal(await app.count('#issues .issue'), 0);
+      assert.equal(await app.text('.riser-open.success:not([hidden])'), 'S+ Steigleitung OK');
+      await app.setting('minPartLoadPercent', '120');
+      await app.click('#calculate');
+      assert.match(await app.text('#calculationError'), /Minimale Teillast ist außerhalb des zulässigen Bereichs \(1 bis 100\)/);
+      const hidden = () => app.page.$eval('[data-setting="minPartLoadPercent"]', input => input.closest('label').classList.contains('hidden') && document.getElementById('partLoadNote').classList.contains('hidden'));
+      assert.equal(await hidden(), false);
+      await app.setting('mode', 'secondary');
+      assert.equal(await hidden(), true);
+      await app.calculate();
+      await app.setting('mode', 'refrigerant');
+      await app.click('#resetSettings');
+      assert.equal(await app.value('[data-setting="minPartLoadPercent"]'), '', 'Zurücksetzen leert die Vorgabe');
     }),
     sub('Steigleitungswarnung steht einmal an der Rohrstrecke, nicht an den Kühlstellen dahinter', async app => {
       await app.sample();

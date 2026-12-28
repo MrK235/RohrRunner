@@ -83,7 +83,9 @@
         edgesById = new Map(project.edges.map(edge => [edge.id, edge])),
         endpoints = result.endpoints || [],
         hasRiser = result.rows.some(row => row.riserLengthM > 0),
-        hasDoubleRiser = result.rows.some(row => row.riserDouble);
+        hasDoubleRiser = result.rows.some(row => row.riserDouble),
+        partLoadGiven = Number(settings.minPartLoadPercent) > 0,
+        showPartLoad = hasDoubleRiser || (hasRiser && partLoadGiven);
       const edgeState = id => csvIssueState(issues, issue => issue.edgeId === id || issue.edgeIds?.includes(id)),
         nodeState = id => csvIssueState(issues, issue => issue.targetId === id || issue.targetIds?.includes(id));
       const pipeLines = [];
@@ -134,10 +136,10 @@
           ...(hasDoubleRiser
             ? [
                 sl?.riserLengthM ? (sl.riserDouble ? 'doppelt' : 'einfach') : '',
-                sl?.riserDouble ? displaySizeLabel({...sl, sizeId: sl.riserLargeSizeId}) : '',
-                sl?.riserLengthM ? csvNumber(sl.partLoadVelocityMS) : ''
+                sl?.riserDouble ? displaySizeLabel({...sl, sizeId: sl.riserLargeSizeId}) : ''
               ]
             : []),
+          ...(showPartLoad ? [sl?.riserLengthM ? csvNumber(sl.partLoadVelocityMS) : ''] : []),
           edgeState(edge.id)
         ]);
       }
@@ -162,6 +164,9 @@
         ['Druckverlust Flüssigkeitsleitung max.', csvNumber(settings.liquidLimitK), 'K'],
         ['Sauggasgeschwindigkeit max.', csvNumber(settings.maxVelocityMS), 'm/s'],
         ['Steigleitung Mindestgeschwindigkeit', csvNumber(settings.minVelocityMS), 'm/s'],
+        partLoadGiven
+          ? ['Minimale Teillast', csvNumber(settings.minPartLoadPercent, 1), '% der Gesamtleistung']
+          : ['Minimale Teillast', 'kleinste Kühlstelle allein', ''],
         ['Auslegungsdruck', csvNumber(settings.designPressureBar, 1), 'bar Ü'],
         ['Rohrrauheit', csvNumber(settings.roughnessMicroM, 1), 'µm'],
         ['Reibungszuschlag', csvNumber(settings.fittingsFactor), '–'],
@@ -230,9 +235,8 @@
           'Verdampfungstemperatur [°C]',
           'Flüssigkeitstemperatur [°C]',
           ...(hasRiser ? ['Steigleitung Rohr', 'Steigleitung min. Geschwindigkeit [m/s]'] : []),
-          ...(hasDoubleRiser
-            ? ['Steigleitung Ausführung', 'Steigleitung zweites Rohr', 'Steigleitung kleinster Einzelbetrieb [m/s]']
-            : []),
+          ...(hasDoubleRiser ? ['Steigleitung Ausführung', 'Steigleitung zweites Rohr'] : []),
+          ...(showPartLoad ? ['Steigleitung bei Teillast [m/s]'] : []),
           'Status'
         ],
         ...pipeLines,

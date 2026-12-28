@@ -59,6 +59,7 @@
     suctionLimitK: 2,
     liquidLimitK: 1,
     minVelocityMS: 7,
+    minPartLoadPercent: null,
     maxVelocityMS: 30,
     designPressureBar: 28,
     roughnessMicroM: 1.5,
@@ -788,6 +789,7 @@
       'suctionLimitK',
       'liquidLimitK',
       'minVelocityMS',
+      'minPartLoadPercent',
       'maxVelocityMS',
       'designPressureBar',
       'roughnessMicroM'
@@ -818,6 +820,7 @@
         !['R134A', 'R404A', 'R407C', 'R449A', 'R452A'].includes(document.querySelector('[data-setting="fluid"]')?.value)
     );
     $('usefulSuperheatNote').classList.toggle('hidden', secondary);
+    $('partLoadNote').classList.toggle('hidden', secondary);
     $('secondaryFreezeNote').classList.toggle('hidden', !secondary);
     $('freezeTemperatureField').classList.toggle('hidden', !secondary);
     const concentrationInput = document.querySelector('[data-setting="glycolConcentrationMassPercent"]'),
@@ -1006,7 +1009,7 @@
     hit.classList.add('riser-hit');
     circle.classList.add('riser-circle');
     group.classList.toggle('double', Boolean(marker.double));
-    text.textContent = marker.double ? '2S' : 'S';
+    text.textContent = marker.double ? 'S+' : 'S';
     text.setAttribute('text-anchor', 'middle');
     text.setAttribute('dominant-baseline', 'central');
     group.append(title, hit, circle, text);
@@ -2692,7 +2695,7 @@
     );
   }
   const riserLabel = ok => (ok ? 'Steigleitung OK' : 'Steigleitung prüfen');
-  const riserText = (edge, ok) => `${edge?.pipeRiserDouble ? '2 × ' : ''}${riserLabel(ok)}`;
+  const riserText = (edge, ok) => `${edge?.pipeRiserDouble ? 'S+ ' : ''}${riserLabel(ok)}`;
   const riserKind = edge => (edge.pipeRiser && edge.pipeRiserDouble ? 'doppelt' : 'ja');
   function setRiserButton(button, edge, result) {
     const ok = Boolean(edge && riserSuccess(edge, result));
@@ -3263,15 +3266,20 @@
         : 'Ölrückführung: Mindestgeschwindigkeit eingehalten';
     const metric = (label, value) =>
         `<div><span>${label}</span><strong>${format(value, 1)} <small>m/s</small></strong></div>`,
-      partLoad = Number.isFinite(row.partLoadVelocityMS)
-        ? `Teillast · ${row.partLoadSmallOnly ? 'nur kleine Leitung' : 'beide Leitungen'}`
-        : 'Teillast · nur eine Kühlstelle';
+      percent = Number(result.settings.minPartLoadPercent),
+      partLoad = `Teillast${percent > 0 ? ` ${String(percent).replace('.', ',')} %` : ''}`,
+      partLoadState = !Number.isFinite(row.partLoadVelocityMS)
+        ? 'nur eine Kühlstelle'
+        : row.partLoadSmallOnly
+          ? 'nur kleine Leitung'
+          : 'beide Leitungen';
     preview.innerHTML = `<div class="riser-status">${low ? '!' : '✓'} ${status}</div><div class="riser-metrics">${metric('Erforderlich mindestens', Number(result.settings.minVelocityMS))}${
       row.riserDouble
-        ? metric(partLoad, row.partLoadVelocityMS) +
+        ? metric(`${partLoad} · ${partLoadState}`, row.partLoadVelocityMS) +
           metric('Kleine Leitung · beide offen', row.riserSmallVelocityMS) +
           metric('Große Leitung · beide offen', row.riserLargeVelocityMS)
-        : metric('Aktuell mindestens', row.riserVelocityMinMS)
+        : metric(percent > 0 ? 'Auslegungslast' : 'Aktuell mindestens', row.riserVelocityMinMS) +
+          (percent > 0 ? metric(partLoad, row.partLoadVelocityMS) : '')
     }</div>`;
   }
   function openRiserDialog(edge) {

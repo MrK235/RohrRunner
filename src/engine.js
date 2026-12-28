@@ -38,6 +38,9 @@
   };
   const isBlank = value => value === undefined || value === null || String(value).trim() === '';
   const usesUsefulSuperheat = settings => !isBlank(settings.usefulSuperheatK);
+  // Leer: Als Teillast läuft nur die kleinste Kühlstelle hinter der Steigleitung.
+  const PART_LOAD_FIELD = ['Minimale Teillast', 1, 100];
+  const usesPartLoad = settings => !isBlank(settings.minPartLoadPercent);
   const formatNumber = value => String(value).replace('.', ',');
   const fixed = (value, digits) => value.toFixed(digits).replace('.', ',');
   // Knappe Überschreitungen erhalten zusätzliche Stellen, damit nicht zweimal derselbe Wert dasteht.
@@ -514,6 +517,7 @@
       ? setting(settings, 'usefulSuperheatK', ['Nutzüberhitzung am Verdampfer', 0.1, sh])
       : sh;
     if (f === 'R744' && tc + 273.15 >= 304.1282) fail('Transkritisches R744 wird in dieser Version nicht ausgelegt.');
+    const partLoadPercent = usesPartLoad(settings) ? setting(settings, 'minPartLoadPercent', PART_LOAD_FIELD) : null;
     const sourceData = data;
     data = root.RohrnetzFastData?.create(data, settings) || data;
     const rootP = data.saturationAtTemperature(f, te + 273.15).dewPressurePa,
@@ -1086,14 +1090,44 @@
         catalog
       );
     }
-    // Volllast und kleinster Einzelbetrieb der Strecke, bewertet mit der Gasdichte am Eintritt. Ohne kleineren
-    // Einzelbetrieb nimmt nur dieser Vorschlag die halbe Volllast als Teillast an.
+    // Teillast einer Steigleitung: der vorgegebene Anteil der dahinter angeschlossenen Leistung, höchstens ihr
+    // größter Durchfluss. Ohne Vorgabe läuft nur die kleinste Kühlstelle; bei einer einzigen gibt es dann keine.
+    function partLoadOf(edge) {
+      const behind = terminalsByEdge.get(edge.id).map(id => finalScenarios.find(s => s.targetId === id)),
+        ownFlow = s => s.massByNode.get(s.targetId),
+        smallest = behind.reduce((a, b) => (b.coolingKW < a.coolingKW ? b : a)),
+        inletPa = smallest.lineResults.get(`${edge.id}:suction`).pIn;
+      if (partLoadPercent === null)
+        return behind.length < 2
+          ? null
+          : {
+              flow: ownFlow(smallest),
+              inletPa,
+              targetId: smallest.targetId,
+              cause: `Läuft nur ${smallest.name},`
+            };
+      const share = partLoadPercent / 100,
+        sum = valueOf => behind.reduce((total, s) => total + valueOf(s), 0);
+      return {
+        flow: Math.min(
+          share * sum(ownFlow),
+          Math.max(...behind.map(s => s.lineResults.get(`${edge.id}:suction`).flow))
+        ),
+        inletPa,
+        cause: `Bei minimaler Teillast von ${formatNumber(partLoadPercent)} % (${fixed(share * sum(s => s.coolingKW), 1)} kW)`
+      };
+    }
+    // Volllast und Teillast der Strecke, bewertet mit der Gasdichte am Eintritt. Ohne vorgegebene Teillast und ohne
+    // kleineren Einzelbetrieb nimmt nur dieser Vorschlag die halbe Volllast als Teillast an.
     function doubleRiserSizes(edge) {
       const key = `${edge.id}:suction`,
         behind = finalScenarios.filter(s => terminalsByEdge.get(edge.id).includes(s.targetId)),
         full = behind.reduce((a, b) => (b.lineResults.get(key).flow > a.lineResults.get(key).flow ? b : a)),
         line = full.lineResults.get(key),
-        alone = Math.min(...behind.map(s => s.massByNode.get(s.targetId))),
+        partFlow =
+          partLoadPercent === null
+            ? Math.min(partLoadOf(edge)?.flow ?? Infinity, line.flow / 2)
+            : partLoadOf(edge).flow,
         props = fluidProps('suction', line.pIn),
         rho = props.densityKgM3,
         mu = props.viscosityPaS * margin,
@@ -1108,7 +1142,7 @@
         smallSize: sizeById(edge.riserSmallSizeId),
         largeSize: sizeById(edge.riserLargeSizeId),
         fullFlowM3S: line.flow / rho,
-        partFlowM3S: Math.min(alone, line.flow / 2) / rho,
+        partFlowM3S: partFlow / rho,
         minVelocityMS: vmin,
         slowest: (a, b) => {
           const share = splitParallelFlow(
@@ -1292,69 +1326,59 @@
           branchCount: runs.length
         });
       }
-    // Kleinster Einzelbetrieb je Steigleitung: nur die kleinste angeschlossene Kühlstelle läuft.
-    // Das ist ein Hinweis außerhalb der eingestellten Lastfälle und ändert die Bewertung nicht.
+    // Teillast je Steigleitung. Ohne Vorgabe ist sie bei einfachen Steigleitungen ein Hinweis außerhalb der
+    // eingestellten Lastfälle. Eine vorgegebene Teillast ist ein Auslegungskriterium und zählt zur Bewertung,
+    // ebenso jede Teillast einer doppelten Steigleitung, deren Zweck sie ist.
     const notices = [];
     for (const edge of edges) {
-      const targets = terminalsByEdge.get(edge.id);
-      if (!hasRiser(edge) || targets.length < 2) continue;
-      const smallest = targets
-          .map(id => finalScenarios.find(s => s.targetId === id))
-          .reduce((a, b) => (b.coolingKW < a.coolingKW ? b : a)),
-        key = `${edge.id}:suction`,
-        line = smallest.lineResults.get(key),
+      const load = hasRiser(edge) ? partLoadOf(edge) : null;
+      if (!load) continue;
+      const double = doubleRisers.has(edge.id),
         alone = smallOnly =>
-          segment(
-            edge,
-            'suction',
-            smallest.massByNode.get(smallest.targetId),
-            line.pIn,
-            selected.get(key),
-            true,
-            smallOnly
-          ),
+          segment(edge, 'suction', load.flow, load.inletPa, selected.get(`${edge.id}:suction`), true, smallOnly),
         row = rows.find(item => item.edgeId === edge.id && item.type === 'suction');
       let r = alone(false);
-      if (doubleRisers.has(edge.id)) {
+      if (double) {
         if (r.riserVMin < vmin - 1e-6) r = alone(true);
         row.partLoadSmallOnly = r.smallOnly;
       }
       row.partLoadVelocityMS = r.riserVMin;
-      if (doubleRisers.has(edge.id)) {
-        // Die Teillast ist der Zweck der doppelten Steigleitung und zählt deshalb zur Bewertung.
-        if (r.riserVMin < vmin - 1e-6 && row.riserVelocityMinMS >= vmin - 1e-6)
-          issues.push({
-            edgeId: edge.id,
-            type: 'oil-return',
-            severity: 'check',
-            value: r.riserVMin,
-            limit: vmin,
-            unit: 'm/s',
-            message: `Doppelte Steigleitung ${edgeLabel(edge)}: Läuft nur ${smallest.name}, erreicht die kleine Leitung allein ${fixed(r.riserVMin, 1)} m/s (Mindestwert ${formatNumber(vmin)} m/s). Ölrückführung prüfen.`
-          });
-        if (r.riserVMax > vmax + 1e-6)
-          notices.push({
-            type: 'part-load',
-            severity: 'info',
-            edgeId: edge.id,
-            targetId: smallest.targetId,
-            value: r.riserVMax,
-            limit: vmax,
-            unit: 'm/s',
-            message: `Doppelte Steigleitung ${edgeLabel(edge)}: Läuft nur ${smallest.name}, steigt die Geschwindigkeit in der kleinen Leitung auf ${exceeded(r.riserVMax, vmax, 1)} m/s (Höchstwert ${formatNumber(vmax)} m/s).`
-          });
-        continue;
-      }
-      if (r.riserVMin < vmin - 1e-6 && row.riserVelocityMinMS >= vmin - 1e-6)
-        notices.push({
-          type: 'part-load',
-          severity: 'info',
+      const finding = {
           edgeId: edge.id,
-          targetId: smallest.targetId,
+          ...(load.targetId ? {targetId: load.targetId} : {}),
+          unit: 'm/s'
+        },
+        tooSlow = r.riserVMin < vmin - 1e-6 && row.riserVelocityMinMS >= vmin - 1e-6,
+        slow = `${fixed(r.riserVMin, 1)} m/s (Mindestwert ${formatNumber(vmin)} m/s). Ölrückführung prüfen.`;
+      if (tooSlow && (double || partLoadPercent !== null))
+        issues.push({
+          edgeId: edge.id,
+          type: 'oil-return',
+          severity: 'check',
           value: r.riserVMin,
           limit: vmin,
           unit: 'm/s',
-          message: `Teillast an ${edge.label || `Steigleitung ${graph.byId.get(edge.from)?.name || edge.from} ↔ ${graph.byId.get(edge.to)?.name || edge.to}`}: Läuft nur ${smallest.name}, sinkt die Geschwindigkeit auf ${fixed(r.riserVMin, 1)} m/s (Mindestwert ${formatNumber(vmin)} m/s). Ölrückführung prüfen.`
+          message: double
+            ? `Doppelte Steigleitung ${edgeLabel(edge)}: ${load.cause} erreicht die kleine Leitung allein ${slow}`
+            : `Steigleitung ${edgeLabel(edge)}: ${load.cause} sinkt die Geschwindigkeit auf ${slow}`
+        });
+      else if (tooSlow)
+        notices.push({
+          ...finding,
+          type: 'part-load',
+          severity: 'info',
+          value: r.riserVMin,
+          limit: vmin,
+          message: `Teillast an ${edge.label || `Steigleitung ${edgeLabel(edge)}`}: ${load.cause} sinkt die Geschwindigkeit auf ${slow}`
+        });
+      if (double && r.riserVMax > vmax + 1e-6)
+        notices.push({
+          ...finding,
+          type: 'part-load',
+          severity: 'info',
+          value: r.riserVMax,
+          limit: vmax,
+          message: `Doppelte Steigleitung ${edgeLabel(edge)}: ${load.cause} steigt die Geschwindigkeit in der kleinen Leitung auf ${exceeded(r.riserVMax, vmax, 1)} m/s (Höchstwert ${formatNumber(vmax)} m/s).`
         });
     }
     const valid = issues.length === 0;
@@ -1388,7 +1412,9 @@
           usesUsefulSuperheat(settings)
             ? `Nutzkälte mit ${formatNumber(useful)} K Überhitzung am Verdampfer, Stoffwerte der Saugleitung mit ${formatNumber(sh)} K`
             : `Die gesamte Sauggasüberhitzung von ${formatNumber(sh)} K zählt als Nutzkälte`,
-          'Teillast nur für die eingestellte Gleichzeitigkeit; kleinster Einzelbetrieb von Steigleitungen als Hinweis',
+          partLoadPercent === null
+            ? 'Teillast nur für die eingestellte Gleichzeitigkeit; kleinster Einzelbetrieb von Steigleitungen als Hinweis'
+            : `Teillast nur für die eingestellte Gleichzeitigkeit; Steigleitungen zusätzlich bei minimaler Teillast von ${formatNumber(partLoadPercent)} % der jeweils angeschlossenen Leistung`,
           ...(doubleRisers.size
             ? [
                 'Doppelte Steigleitung: gleicher Druckverlust in beiden Leitungen; bei Teillast schließt der Ölsiphon die große Leitung. Umschaltpunkt, Ölmenge im Siphon und Zwischenlasten sind nicht berechnet'
@@ -1500,6 +1526,7 @@
     for (const key of [...keys, ...common]) check(key);
     if (!secondary && usesUsefulSuperheat(settings) && Number(settings.superheatK) >= 0.1)
       check('usefulSuperheatK', ['Nutzüberhitzung am Verdampfer', 0.1, Number(settings.superheatK)]);
+    if (!secondary && usesPartLoad(settings)) check('minPartLoadPercent', PART_LOAD_FIELD);
     return problems;
   }
   root.RohrRunnerEngine = {calculate, analyze, precheck, frictionFactor, diameter: diOf, sizeLabel: sizeLabelOf};

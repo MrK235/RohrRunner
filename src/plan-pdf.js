@@ -170,7 +170,7 @@
       for (const marker of riserMarkers) {
         const p = conv(marker);
         page.drawCircle({x: p.x, y: p.y, size: 6, color: white, borderColor: pipe, borderWidth: 1});
-        const symbol = marker.double ? '2S' : 'S',
+        const symbol = marker.double ? 'S+' : 'S',
           symbolSize = marker.double ? 6 : 7;
         page.drawText(symbol, {
           x: p.x - bold.widthOfTextAtSize(symbol, symbolSize) / 2,
@@ -267,7 +267,7 @@
         page.drawText(
           safe(
             riserMarkers.some(marker => marker.double)
-              ? 'S = Steigleitung, 2S = doppelt; Lage offen'
+              ? 'S = Steigleitung, S+ = doppelt; Lage offen'
               : 'S = Steigleitung auf Strecke; Lage offen'
           ),
           {
@@ -572,6 +572,7 @@
         liquidLimitK: ['Druckverlust Flüssigkeitsl. max.', 'K'],
         maxVelocityMS: ['Sauggasgeschwindigkeit max.', 'm/s'],
         minVelocityMS: ['Steigleitung Mindestgeschw.', 'm/s'],
+        minPartLoadPercent: ['Minimale Teillast', '%'],
         secondaryFluid: ['Kälteträger'],
         glycolConcentrationMassPercent: ['Glykolkonzentration', 'Masse-%'],
         supplyTemperatureC: ['Vorlauftemperatur', '°C'],
@@ -659,6 +660,8 @@
             !(key === 'glycolConcentrationMassPercent' && settings.secondaryFluid === 'WATER')
         )
         .map(key => {
+          if (key === 'minPartLoadPercent' && !(Number(settings[key]) > 0))
+            return [settingNames[key][0], 'kleinste Kühlstelle'];
           const [name, unit = ''] = settingNames[key],
             text = typeof settings[key] === 'string' && tools.settingText?.(key);
           return [name, `${text || value(settings[key])} ${unit}`.trim()];
@@ -742,11 +745,11 @@
             ...column(pipes, 'Steigleitung min. Geschwindigkeit [m/s]', hasDouble ? 74 : 110, {
               head: 'Geschwindigkeit min.'
             }),
-            ...column(pipes, 'Steigleitung kleinster Einzelbetrieb [m/s]', 74, {head: 'Kleinster Einzelbetrieb'})
+            ...column(pipes, 'Steigleitung bei Teillast [m/s]', 74, {head: 'Bei Teillast'})
           ],
           risers,
           hasDouble
-            ? 'Im Plan mit S, doppelte Steigleitungen mit 2S markiert. Die Markierung bezeichnet die Rohrstrecke, nicht die genaue Einbaulage. Doppelte Steigleitungen: Länge je Leitung, Rohr = kleine Leitung, zweites Rohr = große Leitung mit Ölsiphon.'
+            ? 'Im Plan mit S, doppelte Steigleitungen mit S+ markiert. Die Markierung bezeichnet die Rohrstrecke, nicht die genaue Einbaulage. Doppelte Steigleitungen: Länge je Leitung, Rohr = kleine Leitung, zweites Rohr = große Leitung mit Ölsiphon.'
             : 'Im Plan mit S markiert. Die Markierung bezeichnet die Rohrstrecke, nicht die genaue Einbaulage.'
         );
       table(

@@ -247,6 +247,7 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .riser-preview{min-height:60px;margin-top:20px;padding:15px;border:1px solid #465a5f;border-radius:9px;background:#15232b;color:#c6d8d7;font-size:var(--fs-sm);line-height:1.5}
 .riser-status{font-weight:700;margin-bottom:13px}
 .riser-metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.riser-metrics:has(>:nth-child(3):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
 .riser-metrics>div{display:flex;flex-direction:column;gap:4px;min-width:0;padding:10px;border:1px solid #ffffff18;border-radius:6px}
 .riser-metrics span{color:var(--label-2);font-size:var(--fs-xs)}
 .riser-metrics strong{font:600 1.1875rem var(--mono)}
