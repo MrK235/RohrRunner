@@ -1,6 +1,6 @@
 # RohrRunner Code Review mit UI/UX-Prüfung
 
-Prüfdatum: 22. Dezember 2026. Geprüfter Stand: **1.2.9**, Commit `20aba2d`. Vorgänger: [Review vom 26. November 2026](../2026-11-26/REVIEW.md) mit [erstem](../2026-11-26/FOLLOWUP.md) und [zweitem](../2026-11-26/FOLLOWUP-2.md) Folgebericht.
+Prüfdatum: 22. Dezember 2026. Geprüfter Stand: **1.2.9**, Commit `6b8b499`. Vorgänger: [Review vom 26. November 2026](../2026-11-26/REVIEW.md) mit [erstem](../2026-11-26/FOLLOWUP.md) und [zweitem](../2026-11-26/FOLLOWUP-2.md) Folgebericht.
 
 ## Ergebnis
 

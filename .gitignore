@@ -7,6 +7,9 @@ Thumbs.db
 !.env.example
 *.[Pp][Dd][Ff]
 *.rohrrunner
+*.rohrtanplan
+*-projektpaket*.zip
+.claude/
 tmp/
 src-tauri/target/
 src-tauri/gen/

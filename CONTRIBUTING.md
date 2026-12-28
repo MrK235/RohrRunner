@@ -16,10 +16,12 @@
 
 ## Datenschutz in Beiträgen
 
-Öffentliche Issues und Pull Requests dürfen keine Kundenpläne, Gebäudegrundrisse, echten `.rohrrunner`-Projektdateien oder personenbezogenen Daten enthalten. Solche Dateien werden durch `.gitignore` ausgeschlossen. Für Beispiele synthetische Netze und PDFs ohne vertrauliche Metadaten verwenden.
+Öffentliche Issues und Pull Requests dürfen keine Kundenpläne, Gebäudegrundrisse, echten `.rohrrunner`-Projektdateien oder personenbezogenen Daten enthalten. `.gitignore` schließt PDF-Dateien, `.rohrrunner`-Dateien und exportierte Projektpakete aus. Für Beispiele synthetische Netze und PDFs ohne vertrauliche Metadaten verwenden.
 
 ## Pull Requests
 
-Bitte beschreibe Zweck, sichtbare Auswirkungen, geänderte Berechnungsannahmen und Testabdeckung. Bei normalen Änderungen bleibt die Versionsnummer unverändert. Nur bei einem ausdrücklich beauftragten Release wird ausschließlich die Patchnummer in `x.y.z` erhöht; Minor- und Major-Releases erfolgen nur nach gesonderter Freigabe.
+Bitte beschreibe Zweck, sichtbare Auswirkungen, geänderte Berechnungsannahmen und Testabdeckung. Bei normalen Änderungen bleibt die Versionsnummer unverändert. Nur bei einem ausdrücklich beauftragten Release wird sie erhöht: auf die gewünschte Zielversion, ohne Angabe nur die Patchnummer in `x.y.z`.
 
-Bei einem Release Versionsnummer in `package.json`, Versionsanzeigen in `index.html` und `README.md` sowie Eintrag in `CHANGELOG.md` gemeinsam aktualisieren. Tests und manuelle Prüfungen mit Umfang und Grenzen dokumentieren. Änderungen nach der Prüfung committen; Push und GitHub-Release nur nach ausdrücklichem Auftrag.
+Bei einem Release gemeinsam aktualisieren: `package.json`, die Versionsanzeigen in `index.html` und `README.md`, die Desktop-Versionen in `src-tauri/tauri.conf.json` und `src-tauri/Cargo.toml`, beide Lockdateien, den Cache-Namen in `sw.js` und oben in `CHANGELOG.md` einen neuen Eintrag. Tests und manuelle Prüfungen mit Umfang und Grenzen dokumentieren. Änderungen nach der Prüfung committen; Push und GitHub-Release nur nach ausdrücklichem Auftrag.
+
+Beiträge werden unter der [Unlicense](LICENSE) veröffentlicht und dürfen damit frei weiterverwendet werden.
