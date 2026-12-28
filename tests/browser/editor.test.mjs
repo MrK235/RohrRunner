@@ -133,7 +133,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.count('#riserDialog[open]'), 0, 'ohne Ergebnis kein Dialog');
       await app.calculate();
       await app.click('#tabResults');
-      assert.equal(await app.text('.riser-open.success:not([hidden])'), 'Steigleitung OK');
+      assert.equal(await app.text('.riser-result .riser-state.success'), 'OK');
       assert.equal(await marker(), true);
       // Aus dem Plan öffnen: rechnet ohne weiteren Klick, auch nach neuer Größe und Länge
       await app.click('#network .riser-marker');
@@ -155,7 +155,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await checked();
       await app.click('#riserDialog .dialog-actions [data-close]');
       assert.equal(await app.value('.edge-card [data-edge-riser="length"]'), '4', 'Abbrechen ändert nichts');
-      await app.click('.riser-open:not([hidden])');
+      await app.click('.riser-result');
       await checked();
       await app.page.select('#riserSize', smaller);
       await checked();
@@ -171,7 +171,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.calculate();
       assert.equal(await marker(), false);
       await app.click('#tabResults');
-      assert.equal(await app.text('.riser-open:not(.success):not([hidden])'), 'Steigleitung prüfen');
+      assert.equal(await app.text('.riser-result .riser-state:not(.success)'), 'prüfen');
       await app.setting('mode', 'secondary');
       assert.equal(await app.count('#network .riser-marker'), 0);
     }),
@@ -226,6 +226,59 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.count('#network .riser-marker'), 1);
       assert.deepEqual([await field('enabled'), await field('length')], [true, '4']);
     }),
+    sub('Steigleitungsliste lässt sich abarbeiten, Rohrstrecken bleiben davon unberührt', async app => {
+      await app.sample();
+      await app.click('#tabTerminals');
+      for (let i = 0; i < 3; i++) {
+        await (await app.page.$$('.edge-card [data-edge-riser="enabled"]'))[i].click();
+        await (await app.page.$$('.edge-card [data-edge-riser="length"]'))[i].click({ clickCount: 3 }); await app.page.keyboard.type('4'); await app.page.keyboard.press('Tab');
+      }
+      await app.setting('minPartLoadPercent', '100');
+      await app.setting('maxVelocityMS', '15');
+      await app.calculate();
+      const checked = () => app.page.waitForFunction(() => !document.getElementById('riserApply').disabled),
+        names = selector => app.page.$$eval(selector, items => items.map(item => item.querySelector('b, .riser-name').textContent)),
+        focused = () => app.page.evaluate(() => document.activeElement.dataset.riser && document.activeElement.querySelector('.riser-name').textContent),
+        apply = async (row, size) => {
+          await (await app.page.$$('.riser-result'))[row].click(); await checked();
+          await app.page.select('#riserSize', size); await checked(); await app.click('#riserApply');
+        };
+      // Gleiche Reihenfolge und Namen wie die Rohrstrecken, zwischen Kühlstellen und Rohrstrecken.
+      const all = await names('.riser-result');
+      assert.deepEqual(all, await names('.result-section'));
+      assert.deepEqual(await app.page.$$eval('#results>details>summary', items => items.map(item => item.firstChild.textContent)), ['Kühlstellen', 'Steigleitungen', 'Rohrstrecken']);
+      assert.equal(await app.text('.riser-count'), 'alle OK');
+      assert.equal(await app.count('#issues .issue'), 0);
+      // Zwei Steigleitungen zu eng: eine Zeile oben, der Grund am Eintrag, die Rohrstrecken bleiben ungefärbt.
+      await apply(0, '22x1'); await apply(2, '35x1.5');
+      assert.equal(await app.text('.riser-count'), '2 von 3 prüfen');
+      assert.deepEqual(await app.page.$$eval('#issues .issue', items => items.map(item => item.textContent).filter(text => !/Druckverlust/.test(text))), ['2 von 3 Steigleitungen prüfen']);
+      assert.match(await app.text('.riser-result.limit .riser-reason'), /^Volllast [\d,]+ m\/s, über 15 m\/s$/);
+      assert.equal(await app.count('.result-section .result-metric.limit:nth-child(2)'), 0, 'Geschwindigkeit der Rohrstrecken');
+      assert.equal(await app.count('.result-section .riser-state'), 0);
+      // Übernehmen führt zum nächsten offenen Eintrag, auch über das Listenende hinweg.
+      assert.equal(await focused(), all[0]);
+      await app.click('#issues .issue:last-child');
+      assert.equal(await focused(), all[0]);
+      await app.page.keyboard.press('Enter'); await checked();
+      await app.click('#riserReset'); await checked(); await app.click('#riserApply');
+      assert.equal(await focused(), all[2]);
+      // Entfernen aus der Liste: Der erledigte Eintrag verschwindet, zugeklappte Gruppen bleiben zu.
+      await app.click('.pipe-results>summary');
+      await (await app.page.$$('.riser-result'))[2].click(); await checked();
+      await app.click('#riserRemove');
+      await app.page.waitForFunction(() => document.querySelectorAll('.riser-result').length === 2 && document.querySelector('#calcBadge.valid'));
+      assert.deepEqual(await app.page.$$eval('#results>details', items => items.map(item => item.open)), [true, true, false]);
+      assert.equal(await app.text('.riser-count'), 'alle OK');
+      assert.equal(await focused(), all[0]);
+      // Eine Änderung am Netz macht auch die Liste alt.
+      await app.setting('evaporationC', '-12');
+      await app.click('#tabResults');
+      assert.equal(await app.text('.riser-count'), 'neu berechnen');
+      assert.equal(await app.count('.riser-state.success'), 0);
+      await app.setting('mode', 'secondary'); await app.calculate();
+      assert.equal(await app.count('.riser-results'), 0);
+    }),
     sub('Doppelte Steigleitung wird im Reiter ausgelegt und erscheint in allen Listen', async app => {
       await app.sample();
       await app.click('#tabTerminals');
@@ -241,7 +294,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       const sum = rows => rows.reduce((total, [, value]) => total + value, 0), before = await materials(),
         length = await app.page.$$eval('#results .result-length', items => items.map(item => item.textContent));
       await app.click('#tabResults');
-      await app.click('.riser-open:not([hidden])');
+      await app.click('.riser-result');
       await checked();
       assert.equal(await app.page.$eval('#riserTabSingle', tab => tab.getAttribute('aria-selected')), 'true');
       // Reiterwechsel mit Klick und Pfeiltaste; die Größen schlägt die Berechnung vor.
@@ -261,7 +314,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.click('#riserApply');
       assert.equal(await app.count('#riserDialog[open]'), 0);
       assert.equal((await kind())[index], 'doppelt');
-      assert.match(await app.text('.riser-open:not([hidden])'), /^S\+ Steigleitung/);
+      assert.match(await app.text('.riser-result .riser-pipes'), /^doppelt \d+ × [\d,]+ \+ \d+ × [\d,]+ mm$/);
       assert.equal(await app.text('#network .riser-marker text'), 'S+');
       const after = await materials(), riser = 'Steigleitung · Saugleitung', hose = 'Armaflex Schlauch · Steigleitung';
       assert.equal(sum(before[riser]), 4);
@@ -300,12 +353,16 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.setting('minPartLoadPercent', '');
       await app.calculate();
       assert.equal(await app.count('#issues .issue'), 0, 'ohne Vorgabe nur ein Hinweis');
+      assert.match(await app.text('.riser-result .riser-reason.notice'), /^Hinweis: Teillast \(8,0 kW\)/);
+      assert.equal(await app.count('#resultNotices .issue'), 0);
+      assert.equal(await app.text('.riser-count'), 'OK');
       await app.setting('minPartLoadPercent', '30');
       assert.equal(await app.count('#calcBadge.draft'), 1, 'neue Vorgabe macht das Ergebnis alt');
       await app.calculate();
-      assert.match(await app.text('#issues .issue'), /Bei minimaler Teillast von 30 % \(6,0 kW\) sinkt die Geschwindigkeit/);
+      assert.equal(await app.text('#issues .issue'), 'Steigleitung prüfen');
+      assert.match(await app.text('.riser-result.check .riser-reason'), /^Teillast \(6,0 kW\) [\d,]+ m\/s, unter 7 m\/s: Ölrückführung prüfen$/);
       const checked = () => app.page.waitForFunction(() => !document.getElementById('riserApply').disabled);
-      await app.click('.riser-open:not([hidden])'); await checked();
+      await app.click('.riser-result'); await checked();
       assert.equal(await app.count('#riserPreview.check .riser-card.low .riser-value.low'), 1, 'nur die Teillast ist orange');
       assert.equal(await app.count('#riserPreview .riser-card.low .riser-value.ok'), 1);
       await app.click('#riserTabDouble'); await checked();
@@ -313,14 +370,14 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       assert.match(await app.text('#riserPreview .riser-card[data-riser-card="large"]'), /Öl verschließt/);
       await app.click('#riserApply');
       assert.equal(await app.count('#issues .issue'), 0);
-      assert.equal(await app.text('.riser-open.success:not([hidden])'), 'S+ Steigleitung OK');
+      assert.equal(await app.text('.riser-result .riser-state.success'), 'OK');
       // Am Anschluss einer einzelnen Kühlstelle gibt es keine Teillast.
       await app.click('#tabTerminals');
       const end = await app.page.$$eval('.edge-card', cards => cards.findIndex(card => /^Kühlstelle/.test(card.querySelector('b').textContent)));
       await (await app.page.$$('.edge-card [data-edge-riser="enabled"]'))[end].click();
       await (await app.page.$$('.edge-card [data-edge-riser="length"]'))[end].click({ clickCount: 3 }); await app.page.keyboard.type('2'); await app.page.keyboard.press('Tab');
       await app.calculate();
-      const opened = await app.page.$$eval('.riser-open:not([hidden])', buttons => { const button = buttons.find(item => /^Steigleitung/.test(item.textContent)); button.click(); return buttons.length; });
+      const opened = await app.page.$$eval('.riser-result', buttons => { const button = buttons.find(item => /einfach/.test(item.textContent)); button.click(); return buttons.length; });
       assert.equal(opened, 2); await checked();
       assert.match(await app.text('#riserPreview .riser-card[data-riser-card="single"]'), /Teillastimmer 100 %/);
       await app.click('#riserTabDouble'); await checked();
@@ -346,7 +403,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await (await app.page.$$('.edge-card [data-edge-riser="length"]'))[index].click({ clickCount: 3 }); await app.page.keyboard.type('4'); await app.page.keyboard.press('Tab');
       await app.calculate();
       const checked = () => app.page.waitForFunction(() => !document.getElementById('riserApply').disabled);
-      await app.click('.riser-open:not([hidden])'); await checked();
+      await app.click('.riser-result'); await checked();
       await app.click('#riserTabDouble'); await checked();
       const pipe = () => app.page.$$eval('#riserDrawing .rf-line:not(.rf-main)', items => Math.max(...items.map(item => item.getBBox().height > 90 ? item.getBBox().width : 0)));
       const before = await pipe(), smaller = await app.page.$eval('#riserLargeSize', select => select.options[select.selectedIndex - 1].value);
@@ -393,7 +450,7 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
         await app.page.setViewport({ width: 1440, height: 900 });
       }
     }),
-    sub('Steigleitungswarnung steht einmal an der Rohrstrecke, nicht an den Kühlstellen dahinter', async app => {
+    sub('Steigleitungswarnung steht einmal in der Steigleitungsliste, nicht an Rohrstrecke und Kühlstellen', async app => {
       await app.sample();
       await app.setting('minVelocityMS', '30');
       await app.click('#tabTerminals');
@@ -405,9 +462,10 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await lengths[index].click({ clickCount: 3 }); await app.page.keyboard.type('4'); await app.page.keyboard.press('Tab');
       await app.calculate();
       const messages = await app.page.$$eval('#issues .issue', items => items.map(item => item.textContent).filter(text => /Steigleitung/.test(text)));
-      assert.equal(messages.length, 1);
-      assert.match(messages[0], /^Steigleitung .*Start/);
-      assert.equal(await app.count('.result-section.check, .result-section.limit'), 1);
+      assert.deepEqual(messages, ['Steigleitung prüfen']);
+      assert.match(await app.text('.riser-result:is(.check, .limit)'), /^T-1 ↔ Start.*Ölrückführung prüfen$/);
+      assert.equal(await app.count('.riser-result'), 1);
+      assert.equal(await app.count('.result-section.check, .result-section.limit'), 0);
       assert.equal(await app.count('.endpoint-result.check, .endpoint-result.limit'), 0);
     }),
     sub('manuelle Kälteträgergröße behält die automatische Größe als Vergleich', async app => {

@@ -320,8 +320,8 @@ test('Update-Prüfung lässt sich dauerhaft abschalten', () => {
   toggle.checked=true;toggle.onchange();assert.equal(calls.length,1);assert.equal(stored['rohrrunner.updateCheck.v1'],'1');
 });
 
-test('Steigleitungsbutton erscheint bei jeder berechneten Saugleitung mit Steigleitung, auch ohne Warnung', () => {
-  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function showRiserButton('),app.indexOf('  function riserSuccess(')).trim();
+test('Steigleitungsliste enthält jede berechnete Saugleitung mit Steigleitung, auch ohne Warnung', () => {
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function riserInResult('),app.indexOf('  function riserSuccess(')).trim();
   const visible=runInNewContext(`(${source})`,{riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},result={rows:[{edgeId:'e',type:'suction'}],issues:[]};
   assert.equal(visible(edge,result),true);
@@ -329,9 +329,6 @@ test('Steigleitungsbutton erscheint bei jeder berechneten Saugleitung mit Steigl
   assert.equal(visible(edge,null),false);
   edge.pipeRiserLengthM=0;assert.equal(visible(edge,result),false);
   edge.pipeRiserLengthM=2;edge.pipeRiser=false;assert.equal(visible(edge,result),false);
-  assert.match(app,/setRiserButton\(riserButton,edge,result\)/);
-  assert.match(app,/setRiserButton\(button,edge,project\.lastResult\)/);
-  assert.match(read('src/style.css'),/\.riser-open\[hidden\]\{display:none\}/);
 });
 
 test('Steigleitung ist ohne gesonderte Prüfung grün, wenn das aktuelle Ergebnis die Mindestgeschwindigkeit einhält', () => {
@@ -353,18 +350,17 @@ test('Steigleitung ist ohne gesonderte Prüfung grün, wenn das aktuelle Ergebni
   edge.riserLargeSizeId='28x1.5';assert.equal(success(edge,result),false,'andere große Leitung');
   delete edge.pipeRiserDouble;assert.equal(success(edge,result),false,'als doppelte Steigleitung berechnet');
   assert.match(app,/riserLabel=ok=>\(?ok\?'Steigleitung OK':'Steigleitung prüfen'/);
-  assert.match(app,/syncRiserButtons\(\);drawNetwork\(\);scheduleSave\(\)/);
-  assert.match(read('src/style.css'),/\.riser-open\.success\{/);
+  assert.match(app,/syncRiserList\(\);drawNetwork\(\);scheduleSave\(\)/);
 });
 
-test('Rohrstrecken zeigen Gesamtlänge und nur normale Geschwindigkeiten samt Steigleitungsbutton', () => {
+test('Rohrstrecken zeigen Gesamtlänge und nur die Geschwindigkeiten ihres eigenen Rohrs', () => {
   const app=compactSource('src/app.js');
-  const result=app.slice(app.indexOf('function showResult('),app.indexOf('const endpoints=document.createElement',app.indexOf('function showResult(')));
-  assert.match(result,/titleRow\.append\(title,riserButton,resultLength\(sl\?\.lengthM\?\?fl\?\.lengthM\)\)/);
+  const result=app.slice(app.indexOf('function showResult('),app.indexOf("resultGroup('pipe-results'",app.indexOf('function showResult(')));
+  assert.match(result,/titleRow\.append\(title,resultLength\(sl\?\.lengthM\?\?fl\?\.lengthM\)\)/);
   assert.match(result,/resultLine\(selectFor\('suction',sl\),\[\[format\(sl\?\.temperatureDropK,2\),'K',dropState\('suction'\)\],\[format\(sl\?\.velocityMS,1\),'m\/s',velocityState\]\]\)/);
   assert.match(result,/resultLine\(selectFor\('liquid',fl\),\[\[format\(fl\?\.temperatureDropK,2\),'K',dropState\('liquid'\)\],\[format\(fl\?\.velocityMS,1\),'m\/s',''\]\]\)/);
   assert.doesNotMatch(result,/riserVelocityMinMS|\+ ↑/);
-  assert.match(read('src/style.css'),/\.riser-open\{[^}]*margin:4px 0 0/);
+  assert.match(result,/resultStatusByEdge\(\{\.\.\.result,issues:pipeIssues\}\)/,'Steigleitungen färben die Rohrstrecke nicht');
 });
 
 test('Steigleitung bleibt in Berechnung, CSV und Materialmengen als zusätzliche Sauglänge erhalten', () => {
@@ -397,7 +393,7 @@ test('Gesamtlänge summiert Planstrecke, zusätzliche Rohrlänge und vertikale S
   const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function terminalRouteLength('),app.indexOf('  function updateLengthDisplays(')).trim();
   const node={id:'cold',type:'endpoint'};
   const project={calibration:1,nodes:[{id:'plant',type:'start'},node],edges:[{from:'plant',to:'cold',extraLengthM:1,pipeRiser:true,pipeRiserLengthM:3,points:[{x:0,y:0},{x:4,y:0}]}]};
-  const riser=app.slice(app.indexOf('function shownRiserLength('),app.indexOf('  function showRiserButton(')).trim(),currentSettings={mode:'refrigerant'};
+  const riser=app.slice(app.indexOf('function shownRiserLength('),app.indexOf('  function riserInResult(')).trim(),currentSettings={mode:'refrigerant'};
   const length=runInNewContext(`(()=>{${riser};return ${source}})()`,{project,currentSettings,edgePoints:edge=>edge.points});
   assert.equal(length(node),8);
   currentSettings.mode='secondary';assert.equal(length(node),5,'Kälteträgerkreis zeigt keine Steigleitung');
@@ -412,7 +408,7 @@ test('Zusätzliche Längen aktualisieren beide Längenanzeigen bei Eingabe, übr
   const app=compactSource('src/app.js');
   const route=app.slice(app.indexOf('function terminalRouteLength('),app.indexOf('  function updateLengthDisplays(')).trim();
   const update=app.slice(app.indexOf('function updateLengthDisplays('),app.indexOf('  function renderTerminals(')).trim();
-  const riser=app.slice(app.indexOf('function shownRiserLength('),app.indexOf('  function syncRiserButtons(')).trim();
+  const riser=app.slice(app.indexOf('function shownRiserLength('),app.indexOf('  function syncResultSelection(')).trim();
   const node={id:'cold',type:'endpoint'};
   const edge={id:'pipe',from:'plant',to:'cold',extraLengthM:3,pipeRiser:true,pipeRiserLengthM:5,points:[{x:0,y:0},{x:4,y:0}]};
   const project={calibration:1,nodes:[{id:'plant',type:'start'},node],edges:[edge]};
