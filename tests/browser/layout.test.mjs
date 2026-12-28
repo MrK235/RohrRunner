@@ -8,7 +8,7 @@ test.after(() => session.stop());
 // Zellen, deren Inhalt breiter ist als ihr Platz oder die aus der Seitenleiste ragen.
 const overflowing = app => app.page.evaluate(() => {
   const panel = document.getElementById('results').getBoundingClientRect();
-  return [...document.querySelectorAll('#results .result-table-header>*, #results .result-title-row>*, #results .result-line-values, #results .result-metric, #results .endpoint-table-header>*, #results .endpoint-result>*, #results .riser-results>summary, #results .riser-result>*')]
+  return [...document.querySelectorAll('#results .result-title-row>*, #results .result-line-name, #results .result-line-values, #results .result-metric, #results .endpoint-table-header>*, #results .endpoint-result>*, #results .riser-results>summary, #results .riser-result>*')]
     .filter(cell => { const box = cell.getBoundingClientRect(), range = document.createRange(); range.selectNodeContents(cell); const content = range.getBoundingClientRect();
       return box.width && (content.width > box.width + 1 || box.right > panel.right + 1 || box.left < panel.left - 1); })
     .map(cell => `${cell.parentElement.className}: ${cell.textContent.trim().slice(0, 30)}`);
@@ -24,15 +24,22 @@ test('Oberfläche im Browser', { concurrency: parallel(4) }, async t => {
       await app.click('.edge-card [data-edge-riser="enabled"]'); await app.field('.edge-card [data-edge-riser="length"]', '4');
       await app.setting('mode', mode);
       await app.calculate();
+      assert.equal(await app.count('.result-table-header'), 0);
       assert.equal(await app.count('.riser-result'), mode === 'refrigerant' ? 1 : 0);
-      for (const width of [300, 340, 390, 430, 490, 600]) {
+      for (const width of [300, 340, 375, 390, 430, 490, 600]) {
         await setWidth(app, width);
         assert.deepEqual(await overflowing(app), [], `${width} px`);
         // Messwerte stehen in jeder Breite direkt unter ihrer Rohrgröße.
         assert.ok(await app.page.$$eval('.result-line', lines => lines.length && lines.every(line => {
-          const size = line.querySelector('select').getBoundingClientRect(), values = line.querySelector('.result-line-values').getBoundingClientRect();
-          return values.top >= size.bottom && Math.abs(values.left - size.left) < 1 && values.right <= size.right + 1;
+          const box = line.getBoundingClientRect(), size = line.querySelector('select').getBoundingClientRect(), values = line.querySelector('.result-line-values').getBoundingClientRect();
+          return values.top >= size.bottom && Math.abs(values.left - box.left) < 1 && values.right <= size.right + 1;
         })), `${width} px: Messwerte unter der Rohrgröße`);
+        // Kurzname vor der Rohrgröße, Formelzeichen vor dem Wert; schmal bleiben nur die Einheiten.
+        const secondary = mode === 'secondary', wide = width >= (secondary ? 390 : 375);
+        assert.deepEqual(await app.page.$$eval('.result-section:first-child .result-line-name', names => names.map(name => name.textContent)), secondary ? ['VL', 'RL'] : ['SL', 'FL']);
+        const [loss, speed] = await app.page.$$eval('.result-section:first-child .result-line:first-child .result-metric', metrics => metrics.map(metric => metric.innerText));
+        assert.match(loss, new RegExp(`^${wide ? (secondary ? 'Δp ' : 'ΔT ') : ''}[\\d,]+ ${secondary ? 'kPa' : 'K'}$`), `${width} px`);
+        assert.match(speed, new RegExp(`^${wide ? 'v ' : ''}[\\d,]+ m/s$`), `${width} px`);
         assert.equal(await app.page.$eval('.result-table', element => element.scrollWidth > element.clientWidth + 1), false, `${width} px scrollt`);
       }
     })),

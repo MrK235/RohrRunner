@@ -229,7 +229,6 @@ html[data-theme="light"] .result-metric { color: #26373d; }
 html[data-theme="light"] .secondary-summary-item { background: #f4f8f8; border-color: #d2dcdf; }
 html[data-theme="light"] .secondary-summary-item b,
 html[data-theme="light"] .secondary-endpoint-result span { color: #34474d; }
-html[data-theme="light"] .result-table-header,
 html[data-theme="light"] .endpoint-table-header,
 html[data-theme="light"] .endpoint-results { border-color: #d2dcdf; }
 html[data-theme="light"] .result-section,
@@ -324,9 +323,7 @@ html[data-theme="light"] .field-unit input:focus-visible { outline: 0; }
 }
 
 /* Lesbarkeit: kleine Beschriftungen im hellen Design mit mindestens 4,5:1 Kontrast */
-html[data-theme="light"] .result-table-header,
 html[data-theme="light"] .endpoint-table-header,
-html[data-theme="light"] .result-table-header small,
 html[data-theme="light"] .endpoint-table-header small,
 html[data-theme="light"] .bottom-bar,
 html[data-theme="light"] .terminal-name,

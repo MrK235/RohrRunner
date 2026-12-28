@@ -73,7 +73,7 @@ Projekt- und Planinhalte werden im aktuellen Anwendungsablauf nicht an einen Pro
 
 `src/app.js` erstellt eine unveränderliche Kopie der Knoten und Leitungen und sendet diese mit Maßstab und Betriebseinstellungen an den Worker. `src/engine.js` prüft zuerst, ob das Netz genau einen Anlagenstart besitzt, verbunden, kreisfrei, rechtwinklig und maßstäblich ist. `precheck` sammelt vorher alle erkennbaren Mängel für die Prüfliste. Der Solver arbeitet auf Kopien und verändert die Projektdaten nicht. Ungültige Lasten oder Knotengrade brechen mit einer verständlichen Eingabemeldung ab.
 
-Der Solver liefert Ergebniszeilen pro Leitung und Typ (`suction`, `liquid`), Endpunktwerte und Grenzwertmeldungen. Manuelle Größen bleiben fest; automatische Größen werden aus der passenden Katalogserie gewählt. Nach Abschluss zeigt die UI das Ergebnis an und gibt die CSV-Exporte frei.
+Der Solver liefert Ergebniszeilen pro Leitung und Typ (`suction`, `liquid`), Endpunktwerte und Grenzwertmeldungen. Meldungen zu Steigleitungen (`oil-return` zu langsam, `riser-velocity` zu schnell) und ihre Teillasthinweise (`part-load`) tragen zusätzlich `detail`, die Kurzform ohne Streckennamen für die Liste der Steigleitungen; CSV und PDF verwenden den vollständigen Text in `message`. Manuelle Größen bleiben fest; automatische Größen werden aus der passenden Katalogserie gewählt. Nach Abschluss zeigt die UI das Ergebnis an und gibt die CSV-Exporte frei.
 
 ## Export und Öffnen
 
