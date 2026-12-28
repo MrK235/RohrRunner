@@ -214,6 +214,30 @@ test('Kühlstelle wird nachträglich an eine bestehende Hauptleitung angeschloss
   assert.equal(cxt.project.edges.reduce((sum,e)=>sum+(e.extraLengthM||0),0),8);
 });
 
+test('Beide Eckrichtungen belegt: Umweg verbindet ohne überlappende Rohrstrecken',()=>{
+  for(const vertical of [false,true])for(const reverse of [false,true]){
+    const make=(id,x,y)=>vertical?node(id,y,x):node(id,x,y);
+    const a=make('a',0,0),b=make('b',100,100),c=make('c',30,0),d=make('d',70,100);
+    const {context:cxt}=drawingHarness({nodes:[a,b,c,d],edges:[line('first',a,c),line('second',d,b)]});
+    const from=reverse?b:a,to=reverse?a:b;
+    const route=topologyEditor.finishPipeRoute([from],to,vertical?'y':'x',cxt.project);
+    assert.ok(route.length>=4,JSON.stringify(route));
+    assert.equal(cxt.addConnection(from.id,to.id,route),true);
+    assert.equal(cxt.project.edges.length,3);
+    assertGeometry(cxt.project);
+  }
+});
+
+test('Umweg erhält manuell gesetzte Ecken und einen teilbelegten geraden Anschluss',()=>{
+  const a=node('a',0,50),corner=node('corner',0,0),b=node('b',100,0),c=node('c',30,0);
+  const network={nodes:[a,corner,b,c],edges:[line('occupied',corner,c)]};
+  const route=topologyEditor.finishPipeRoute([a,corner],b,'x',network);
+  assert.deepEqual(JSON.parse(JSON.stringify(route.slice(0,2))),[{x:0,y:50},{x:0,y:0}]);
+  const {context:cxt}=drawingHarness(network);
+  assert.equal(cxt.addConnection(a.id,b.id,route),true);
+  assertGeometry(cxt.project);
+});
+
 test('Anschlussreparatur nutzt bekannte Knoten-IDs und lässt größere Abweichungen stehen',()=>{
   const a=node('a',0,0),b=node('b',51,0),c=node('c',100,50);
   const network={nodes:[a,b,c],edges:[{...line('small',a,b),points:[a,{x:50,y:0}]},{...line('large',b,c),points:[b,{x:51,y:40},{x:100,y:40}]}]};

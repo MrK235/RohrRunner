@@ -53,12 +53,11 @@
     return dedupe(route);
   }
 
-  // Keep committed corners and only change the final automatic bend when it
-  // would otherwise lie on an existing pipe.
+  // Keep committed corners; search a small set of orthogonal detours when
+  // neither of the direct approaches avoids existing pipes.
   function finishPipeRoute(points, target, axis, network) {
     const preferred = finishOrthogonal(points, target, axis);
     const last = points.at(-1);
-    if (Math.abs(last.x-target.x)<=EPSILON || Math.abs(last.y-target.y)<=EPSILON) return preferred;
     const chosen = axis || chooseAxis(last, target);
     const alternative = finishOrthogonal(points, target, chosen === 'x' ? 'y' : 'x');
     const paths = network.edges.map(edge => edge.points || [network.nodes.find(n=>n.id===edge.from), network.nodes.find(n=>n.id===edge.to)]);
@@ -71,7 +70,42 @@
         Math.min(Math.max(p[along],q[along]),Math.max(r[along],t[along]))-
         Math.max(Math.min(p[along],q[along]),Math.min(r[along],t[along]))>EPSILON);
     })));
-    return overlaps(preferred) && !overlaps(alternative) ? alternative : preferred;
+    if (!overlaps(preferred)) return preferred;
+    if (!overlaps(alternative)) return alternative;
+
+    // A completely duplicated straight pipe is an explicit duplicate, not a
+    // request to invent a parallel connection between the same endpoints.
+    if ((Math.abs(last.x-target.x)<=EPSILON || Math.abs(last.y-target.y)<=EPSILON) &&
+        paths.some(path => path && path.slice(1).some((end,i) =>
+          path[i] && end && pointOnSegment(last,path[i],end) && pointOnSegment(target,path[i],end)))) return preferred;
+
+    const step = Math.max(10, Math.min(40, Math.max(Math.abs(last.x-target.x),Math.abs(last.y-target.y))/4));
+    const coordinates = (a,b) => [...new Set([(a+b)/2,a-step,a+step,b-step,b+step])];
+    const xs=coordinates(last.x,target.x),ys=coordinates(last.y,target.y),candidates=[];
+    const add = bends => {
+      const route=dedupe([...points,...bends,target]);
+      if (!isOrthogonal(route) || overlaps(route)) return;
+      // Avoid retracing or crossing the already drawn part of this same pipe.
+      for(let i=2;i<route.length;i++){
+        const a=route[i-2],b=route[i-1],c=route[i];
+        if(pointOnSegment(c,a,b) || pointOnSegment(a,b,c)) return;
+      }
+      for(let i=1;i<route.length;i++)for(let j=i+2;j<route.length;j++){
+        const a=route[i-1],b=route[i],c=route[j-1],d=route[j];
+        if(segmentIntersection(a,b,c,d) || pointOnSegment(a,c,d) || pointOnSegment(b,c,d) ||
+           pointOnSegment(c,a,b) || pointOnSegment(d,a,b)) return;
+      }
+      const length=route.slice(1).reduce((sum,p,i)=>sum+Math.abs(p.x-route[i].x)+Math.abs(p.y-route[i].y),0);
+      candidates.push({route,length});
+    };
+    for(const x of xs)add([{x,y:last.y},{x,y:target.y}]);
+    for(const y of ys)add([{x:last.x,y},{x:target.x,y}]);
+    for(const x of xs)for(const y of ys){
+      add([{x,y:last.y},{x,y},{x:target.x,y}]);
+      add([{x:last.x,y},{x,y},{x,y:target.y}]);
+    }
+    candidates.sort((a,b)=>a.length-b.length || a.route.length-b.route.length);
+    return candidates[0]?.route || preferred;
   }
 
   function dedupe(points) {
