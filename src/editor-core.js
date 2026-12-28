@@ -864,7 +864,7 @@
           if (!best || clearance > best.clearance) best = {p, clearance};
         }
       }
-      if (best) markers.push({edgeId: edge.id, ...best.p});
+      if (best) markers.push({edgeId: edge.id, ...best.p, ...(edge.pipeRiserDouble ? {double: true} : {})});
     }
     return markers;
   }

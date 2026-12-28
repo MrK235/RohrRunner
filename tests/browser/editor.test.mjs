@@ -175,6 +175,69 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.setting('mode', 'secondary');
       assert.equal(await app.count('#network .riser-marker'), 0);
     }),
+    sub('Doppelte Steigleitung wird im Reiter ausgelegt und erscheint in allen Listen', async app => {
+      await app.sample();
+      await app.click('#tabTerminals');
+      const index = await app.page.$$eval('.edge-card', cards => cards.findIndex(card => /Start/.test(card.querySelector('b').textContent)));
+      const nth = async (selector, position) => (await app.page.$$(selector))[position];
+      await (await nth('.edge-card [data-edge-riser="enabled"]', index)).click();
+      await (await nth('.edge-card [data-edge-riser="length"]', index)).click({ clickCount: 3 }); await app.page.keyboard.type('4'); await app.page.keyboard.press('Tab');
+      await app.calculate();
+      const checked = () => app.page.waitForFunction(() => !document.getElementById('riserApply').disabled),
+        kind = () => app.page.$$eval('.edge-card .edge-riser span:last-child', items => items.map(item => item.textContent)),
+        materials = () => app.page.$$eval('#materials .material-section', sections => Object.fromEntries(sections.map(section => [section.querySelector('b').textContent,
+          [...section.querySelectorAll('.material-row')].map(row => [row.querySelector('span').textContent, parseFloat(row.querySelector('b').textContent.replace(',', '.'))])])));
+      const sum = rows => rows.reduce((total, [, value]) => total + value, 0), before = await materials(),
+        length = await app.page.$$eval('#results .result-length', items => items.map(item => item.textContent));
+      await app.click('#tabResults');
+      await app.click('.riser-open:not([hidden])');
+      await checked();
+      assert.equal(await app.page.$eval('#riserTabSingle', tab => tab.getAttribute('aria-selected')), 'true');
+      // Reiterwechsel mit Klick und Pfeiltaste; die Größen schlägt die Berechnung vor.
+      await app.click('#riserTabDouble');
+      await checked();
+      assert.equal(await app.count('#riserPanel label[data-riser-kind="single"]:not([hidden])'), 0);
+      const sizes = [await app.value('#riserSmallSize'), await app.value('#riserLargeSize')];
+      assert.ok(sizes.every(Boolean) && parseFloat(sizes[0]) <= parseFloat(sizes[1]), sizes.join());
+      assert.equal(await app.count('#riserPreview .riser-metrics>div'), 4);
+      await app.page.focus('#riserTabDouble'); await app.page.keyboard.press('ArrowLeft');
+      await checked();
+      assert.equal(await app.count('#riserPreview .riser-metrics>div'), 2);
+      await app.page.keyboard.press('ArrowRight');
+      await checked();
+      assert.deepEqual([await app.value('#riserSmallSize'), await app.value('#riserLargeSize')], sizes);
+      await app.click('#riserApply');
+      assert.equal(await app.count('#riserDialog[open]'), 0);
+      assert.equal((await kind())[index], 'doppelt');
+      assert.match(await app.text('.riser-open:not([hidden])'), /^2 × Steigleitung/);
+      assert.equal(await app.text('#network .riser-marker text'), '2S');
+      const after = await materials(), riser = 'Steigleitung · Saugleitung', hose = 'Armaflex Schlauch · Steigleitung';
+      assert.equal(sum(before[riser]), 4);
+      assert.equal(sum(after[riser]), 8, 'Rohr für beide Leitungen');
+      assert.equal(sum(after[hose]), 8, 'Dämmung für beide Leitungen');
+      assert.deepEqual(after.Rohrleitung, before.Rohrleitung, 'übrige Rohre unverändert');
+      assert.equal(sum(after['T-Stücke · gleich']), sum(before['T-Stücke · gleich']) + 2);
+      assert.equal(sum(after['Ölsiphon · doppelte Steigleitung']), 1);
+      assert.deepEqual(await app.page.$$eval('#results .result-length', items => items.map(item => item.textContent)), length, 'Trassenlänge unverändert');
+      // Eine neue Netzberechnung behält Ausführung und Größen.
+      await app.calculate();
+      assert.deepEqual((await materials())[riser], after[riser]);
+      await app.click('#network .riser-marker');
+      await checked();
+      assert.equal(await app.page.$eval('#riserTabDouble', tab => tab.getAttribute('aria-selected')), 'true');
+      assert.deepEqual([await app.value('#riserSmallSize'), await app.value('#riserLargeSize')], sizes);
+      // Zurück zur einfachen Ausführung
+      await app.click('#riserTabSingle'); await checked(); await app.click('#riserApply');
+      assert.equal((await kind())[index], 'ja');
+      assert.equal(sum((await materials())[riser]), 4);
+      assert.equal((await materials())['Ölsiphon · doppelte Steigleitung'], undefined);
+      await app.page.keyboard.down('Control'); await app.page.keyboard.press('z'); await app.page.keyboard.up('Control');
+      assert.equal((await kind())[index], 'doppelt', 'Rückgängig stellt die Ausführung wieder her');
+      await app.click('#tabTerminals');
+      await (await nth('.edge-card [data-edge-riser="enabled"]', index)).click();
+      assert.equal((await kind())[index], 'ja', 'Abschalten entfernt auch die doppelte Ausführung');
+      assert.equal(await app.count('#network .riser-marker'), 0);
+    }),
     sub('Steigleitungswarnung steht einmal an der Rohrstrecke, nicht an den Kühlstellen dahinter', async app => {
       await app.sample();
       await app.setting('minVelocityMS', '30');

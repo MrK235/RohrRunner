@@ -28,6 +28,7 @@ R04 ist laut [zweitem Folgebericht](docs/reviews/2026-11-26/FOLLOWUP-2.md) umges
 | R744 | Nur unterkritische Fälle; transkritische Verflüssigung wird abgewiesen. | Druckgas-/Gaskühlerseite ist nicht implementiert. |
 | Rohrdimensionierung | Die automatische Wahl vergrößert Rohrgrößen mit einer begrenzten Heuristik. | Sie garantiert kein globales Kostenoptimum. Manuelle Größen und Grenzwertmeldungen fachlich prüfen. |
 | Steigleitung im Kälteträgerkreis | Die im Kältemittelkreis eingetragene Steigleitungslänge wird im Kälteträgerkreis weder angezeigt noch gerechnet; der Wert bleibt gespeichert. | Senkrechte Rohrlängen im Kälteträgerkreis als zusätzliche Rohrleitung eintragen, sonst fehlt ihr Druckverlust. |
+| Doppelte Steigleitung | Gerechnet werden „beide Leitungen offen“ und „nur kleine Leitung offen“. Der kleinste Einzelbetrieb ist die kleinste angeschlossene Kühlstelle. | Leistungsgeregelte Kühlstellen oder Verdichter können darunter liegen; Teillast, Umschaltpunkt und Siphon gesondert prüfen. Details: `PLAN.md`. |
 | Hydraulisches Modell | Stationäre, einphasige Rechnung mit vereinfachten/konfigurierten Randbedingungen. | Keine Teillast-Ölrückführung, zeitabhängige Last, Ventilauslegung oder Herstellerfreigabe. Details: `PLAN.md`. |
 
 ## Fehler melden

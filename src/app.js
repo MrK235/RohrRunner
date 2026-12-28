@@ -269,9 +269,13 @@
         input.tagName === 'SELECT' ? input.value : input.value.trim() === '' ? null : Number(input.value);
     return s;
   }
+  // Rohrgrößen der einfachen und der doppelten Steigleitung einer Strecke
+  const RISER_SIZE_KEYS = ['riserSizeId', 'riserSmallSizeId', 'riserLargeSizeId'];
   function hasManualPipeSizes() {
     return project.edges.some(
-      edge => edge.riserSizeId || ['suction', 'liquid'].some(type => edge.thermal?.[type]?.mode === 'manual')
+      edge =>
+        RISER_SIZE_KEYS.some(key => edge[key]) ||
+        ['suction', 'liquid'].some(type => edge.thermal?.[type]?.mode === 'manual')
     );
   }
   function setInspectorTab(id) {
@@ -998,10 +1002,11 @@
     group.classList.toggle('success', ok);
     group.dataset.riser = edge.id;
     group.setAttribute('transform', `translate(${marker.x} ${marker.y})`);
-    title.textContent = riserLabel(ok);
+    title.textContent = riserText(edge, ok);
     hit.classList.add('riser-hit');
     circle.classList.add('riser-circle');
-    text.textContent = 'S';
+    group.classList.toggle('double', Boolean(marker.double));
+    text.textContent = marker.double ? '2S' : 'S';
     text.setAttribute('text-anchor', 'middle');
     text.setAttribute('dominant-baseline', 'central');
     group.append(title, hit, circle, text);
@@ -1010,7 +1015,7 @@
       group.classList.add('clickable');
       group.setAttribute('tabindex', '0');
       group.setAttribute('role', 'button');
-      group.setAttribute('aria-label', `${riserLabel(ok)}: ${name(edge.from)} zu ${name(edge.to)}`);
+      group.setAttribute('aria-label', `${riserText(edge, ok)}: ${name(edge.from)} zu ${name(edge.to)}`);
       const open = e => {
         e.stopPropagation();
         selection = {kind: 'edge', id: edge.id};
@@ -1529,7 +1534,7 @@
       circle.setAttribute('r', RISER_RADIUS_PX / scale);
       circle.style.strokeWidth = `${1.6 / scale}px`;
       group.querySelector('.riser-hit').setAttribute('r', 12 / scale);
-      group.querySelector('text').style.fontSize = `${10.5 / scale}px`;
+      group.querySelector('text').style.fontSize = `${(group.classList.contains('double') ? 8.5 : 10.5) / scale}px`;
     }
     for (const label of net.querySelectorAll('.length-annotation text,.dimension-annotation text,.node-name-label')) {
       label.style.fontSize = `${fontSize}px`;
@@ -2500,6 +2505,8 @@
         .forEach(item => item.classList.toggle('hidden', secondary));
       const enabled = card.querySelector('[data-edge-riser="enabled"]'),
         riserLength = card.querySelector('[data-edge-riser="length"]');
+      const kind = enabled.nextElementSibling;
+      kind.textContent = riserKind(edge);
       enabled.checked = Boolean(edge.pipeRiser);
       riserLength.value = String(Number(edge.pipeRiserLengthM) || 0);
       riserLength.disabled = !enabled.checked;
@@ -2509,9 +2516,13 @@
         edge.pipeRiser = enabled.checked;
         if (!edge.pipeRiser) {
           edge.pipeRiserLengthM = 0;
+          delete edge.pipeRiserDouble;
+          delete edge.riserSmallSizeId;
+          delete edge.riserLargeSizeId;
           if (!nodes.get(edge.from)?.suctionRiser && !nodes.get(edge.to)?.suctionRiser && !edge.suctionRiser)
             delete edge.riserSizeId;
         }
+        kind.textContent = riserKind(edge);
         riserLength.disabled = !enabled.checked;
         riserLength.closest('label').classList.toggle('disabled', !enabled.checked);
         riserLength.value = String(Number(edge.pipeRiserLengthM) || 0);
@@ -2671,17 +2682,23 @@
       row &&
       !project.resultStale &&
       riserLengthFor(edge) > 0 &&
-      (!edge.riserSizeId || row.riserSizeId === edge.riserSizeId) &&
+      Boolean(edge.pipeRiserDouble) === Boolean(row.riserDouble) &&
+      (edge.pipeRiserDouble
+        ? (!edge.riserSmallSizeId || row.riserSizeId === edge.riserSmallSizeId) &&
+          (!edge.riserLargeSizeId || row.riserLargeSizeId === edge.riserLargeSizeId)
+        : !edge.riserSizeId || row.riserSizeId === edge.riserSizeId) &&
       Math.abs(row.riserLengthM - riserLengthFor(edge)) < 1e-9 &&
       !result.issues.some(issue => issue.type === 'oil-return' && issue.edgeId === edge.id)
     );
   }
   const riserLabel = ok => (ok ? 'Steigleitung OK' : 'Steigleitung prüfen');
+  const riserText = (edge, ok) => `${edge?.pipeRiserDouble ? '2 × ' : ''}${riserLabel(ok)}`;
+  const riserKind = edge => (edge.pipeRiser && edge.pipeRiserDouble ? 'doppelt' : 'ja');
   function setRiserButton(button, edge, result) {
     const ok = Boolean(edge && riserSuccess(edge, result));
     button.hidden = !(edge && showRiserButton(edge, result));
     button.classList.toggle('success', ok);
-    button.textContent = riserLabel(ok);
+    button.textContent = riserText(edge, ok);
   }
   function syncRiserButtons() {
     for (const section of document.querySelectorAll('.result-section[data-edge]')) {
@@ -2950,7 +2967,9 @@
       if (row.type !== 'suction' || !riserLength) return [{...row, riser: false}];
       return [
         {...row, lengthM: Math.max(0, row.lengthM - riserLength), riser: false},
-        {...row, sizeId: row.riserSizeId || row.sizeId, lengthM: riserLength, riser: true}
+        {...row, sizeId: row.riserSizeId || row.sizeId, lengthM: riserLength, riser: true},
+        // Beide Leitungen einer doppelten Steigleitung haben die eingegebene Länge.
+        ...(row.riserDouble ? [{...row, sizeId: row.riserLargeSizeId, lengthM: riserLength, riser: true}] : [])
       ].filter(item => item.lengthM > 0);
     });
   }
@@ -2995,24 +3014,34 @@
         result.rows,
         ['suction', 'liquid'],
         materialOuterDiameter
-      );
+      ),
+      riserFittings = window.RohrRunnerMaterials.doubleRiserFittings(result.rows, materialOuterDiameter);
     const teeGroups = materialGroups(
-      teeTakeoff.tees,
+      [...teeTakeoff.tees, ...riserFittings.tees],
       item => item.diameterMm,
       item => `Ø ${diameterText(item.diameterMm)} mm`,
       () => 1,
       item => item.diameterMm
     );
     const reducerGroups = materialGroups(
-      teeTakeoff.reducers,
+      [...teeTakeoff.reducers, ...riserFittings.reducers],
       item => `${item.outerMm}:${item.innerMm}`,
       item => `${diameterText(item.outerMm)}a–${diameterText(item.innerMm)}i mm`,
       () => 1,
       item => item.outerMm * 1000 + item.innerMm
     );
+    const siphonGroups = materialGroups(
+      riserFittings.siphons,
+      item => item.diameterMm,
+      item => `Ø ${diameterText(item.diameterMm)} mm`,
+      () => 1,
+      item => item.diameterMm
+    );
     const appendTeeMaterials = () => {
       box.append(groupRows('T-Stücke · gleich', 'Stk.', teeGroups, 'label', 'value', 0));
       box.append(groupRows('Reduzierungen / Absatznippel', 'Stk.', reducerGroups, 'label', 'value', 0));
+      if (siphonGroups.length)
+        box.append(groupRows('Ölsiphon · doppelte Steigleitung', 'Stk.', siphonGroups, 'label', 'value', 0));
     };
     if (result.mode === 'secondary') {
       const connectionLabel = row => {
@@ -3222,7 +3251,7 @@
       return;
     }
     $('riserCurrent').textContent =
-      `SL ${displaySizeLabel(row)} · ${format(row.lengthM - row.riserLengthM, 1)} m + ↑ ${format(row.riserLengthM, 1)} m`;
+      `SL ${displaySizeLabel(row)} · ${format(row.lengthM - row.riserLengthM, 1)} m + ↑ ${row.riserDouble ? '2 × ' : ''}${format(row.riserLengthM, 1)} m`;
     const oilIssues = result.issues.filter(issue => issue.edgeId === edgeId && issue.type === 'oil-return');
     const critical = oilIssues.some(issue => issue.severity === 'critical'),
       low = oilIssues.length > 0;
@@ -3232,7 +3261,18 @@
       : low
         ? 'Ölrückführung: Mindestgeschwindigkeit unterschritten'
         : 'Ölrückführung: Mindestgeschwindigkeit eingehalten';
-    preview.innerHTML = `<div class="riser-status">${low ? '!' : '✓'} ${status}</div><div class="riser-metrics"><div><span>Erforderlich mindestens</span><strong>${format(Number(result.settings.minVelocityMS), 1)} <small>m/s</small></strong></div><div><span>Aktuell mindestens</span><strong>${format(row.riserVelocityMinMS, 1)} <small>m/s</small></strong></div></div>`;
+    const metric = (label, value) =>
+        `<div><span>${label}</span><strong>${format(value, 1)} <small>m/s</small></strong></div>`,
+      partLoad = Number.isFinite(row.partLoadVelocityMS)
+        ? `Teillast · ${row.partLoadSmallOnly ? 'nur kleine Leitung' : 'beide Leitungen'}`
+        : 'Teillast · nur eine Kühlstelle';
+    preview.innerHTML = `<div class="riser-status">${low ? '!' : '✓'} ${status}</div><div class="riser-metrics">${metric('Erforderlich mindestens', Number(result.settings.minVelocityMS))}${
+      row.riserDouble
+        ? metric(partLoad, row.partLoadVelocityMS) +
+          metric('Kleine Leitung · beide offen', row.riserSmallVelocityMS) +
+          metric('Große Leitung · beide offen', row.riserLargeVelocityMS)
+        : metric('Aktuell mindestens', row.riserVelocityMinMS)
+    }</div>`;
   }
   function openRiserDialog(edge) {
     if (calculationStatusTimer !== null) return toast('Berechnung läuft noch.');
@@ -3243,7 +3283,6 @@
           : result?.rows?.find(item => item.edgeId === edge.id && item.type === 'suction');
     if (!row) return toast('Bitte zuerst das Netz berechnen.');
     const dialog = $('riserDialog'),
-      size = $('riserSize'),
       relation = resultEdgeOrder().edgeNodes.get(edge.id),
       nodeName = id => project.nodes.find(node => node.id === id)?.name || id;
     const diameter = id =>
@@ -3255,27 +3294,55 @@
     dialog.dataset.edgeId = edge.id;
     $('riserTitle').textContent =
       `${nodeName(relation?.child || edge.to)} ↔ ${nodeName(relation?.parent || edge.from)}`;
-    size.replaceChildren();
-    for (const option of available) size.append(new Option(option.label, option.id));
-    size.value =
-      [edge.riserSizeId, row.riserSizeId, row.sizeId].find(id => available.some(item => item.id === id)) || '';
+    const known = (...ids) => ids.find(id => available.some(item => item.id === id)) || '',
+      current = row.riserDouble ? null : row.riserSizeId;
+    for (const [id, value] of [
+      ['riserSize', known(edge.riserSizeId, current, row.sizeId)],
+      ['riserSmallSize', known(edge.riserSmallSizeId, row.riserDouble && row.riserSizeId)],
+      ['riserLargeSize', known(edge.riserLargeSizeId, row.riserDouble && row.riserLargeSizeId)]
+    ]) {
+      const select = $(id);
+      select.replaceChildren();
+      for (const option of available) select.append(new Option(option.label, option.id));
+      select.value = value;
+    }
+    setRiserTab(Boolean(edge.pipeRiserDouble));
     $('riserLength').value = String(riserLengthFor(edge));
     renderRiserPreview(result, edge.id);
     dialog.showModal();
     checkRiserDialog();
+  }
+  // Reiter „Einfach“ und „Doppelt“ des Steigleitungsdialogs
+  function setRiserTab(double) {
+    $('riserDialog').dataset.double = double ? '1' : '';
+    for (const [id, selected] of [
+      ['riserTabSingle', !double],
+      ['riserTabDouble', double]
+    ]) {
+      const tab = $(id);
+      tab.classList.toggle('active', selected);
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    }
+    $('riserPanel').setAttribute('aria-labelledby', double ? 'riserTabDouble' : 'riserTabSingle');
+    for (const item of document.querySelectorAll('[data-riser-kind]'))
+      item.hidden = (item.dataset.riserKind === 'double') !== double;
   }
   async function checkRiserDialog() {
     const dialog = $('riserDialog'),
       token = (dialog._runId || 0) + 1,
       edge = project.edges.find(item => item.id === dialog.dataset.edgeId),
       length = Editor.parseDecimal($('riserLength').value),
+      double = Boolean(dialog.dataset.double),
       sizeId = $('riserSize').value,
+      smallSizeId = double ? $('riserSmallSize').value : '',
+      largeSizeId = double ? $('riserLargeSize').value : '',
       preview = $('riserPreview'),
       badge = $('riserCalcBadge');
     dialog._runId = token;
     dialog._checked = null;
     $('riserApply').disabled = true;
-    if (!edge || !Number.isFinite(length) || length <= 0 || !sizeId) {
+    if (!edge || !Number.isFinite(length) || length <= 0 || (!double && !sizeId)) {
       preview.className = 'riser-preview limit';
       preview.textContent = 'Bitte eine Steigleitungslänge größer 0 m und eine Rohrgröße eingeben.';
       badge.className = 'badge riser-calc-badge draft hidden';
@@ -3290,7 +3357,13 @@
     candidateEdge.pipeRiserLengthM = length;
     candidateEdge.riserLengthM = length;
     candidateEdge.suctionRiser = true;
-    candidateEdge.riserSizeId = sizeId;
+    candidateEdge.pipeRiserDouble = candidateEdge.doubleRiser = double;
+    if (double) {
+      // Ohne Auswahl schlägt die Berechnung beide Größen vor.
+      candidateEdge.riserSmallSizeId = smallSizeId;
+      candidateEdge.riserLargeSizeId = largeSizeId;
+      delete candidateEdge.riserSizeId;
+    } else candidateEdge.riserSizeId = sizeId;
     preview.className = 'riser-preview pending';
     preview.textContent = 'Steigleitung wird geprüft …';
     const started = performance.now(),
@@ -3333,7 +3406,12 @@
         item.manual = original?.thermal?.[item.type]?.mode === 'manual';
       }
       if (token !== dialog._runId || !dialog.open) return null;
-      dialog._checked = {edgeId: edge.id, sizeId, length, result, settings};
+      dialog._checked = {edgeId: edge.id, double, sizeId, length, result, settings};
+      if (double) {
+        const row = result.rows.find(item => item.edgeId === edge.id && item.type === 'suction');
+        dialog._checked.smallSizeId = $('riserSmallSize').value = row.riserSizeId;
+        dialog._checked.largeSizeId = $('riserLargeSize').value = row.riserLargeSizeId;
+      }
       renderRiserPreview(result, edge.id);
       $('riserApply').disabled = false;
       // Bewertet wird diese Steigleitung; den Stand des ganzen Netzes zeigt das Hauptfenster.
@@ -3364,7 +3442,14 @@
     dialog._checked = null;
     $('riserApply').disabled = true;
     remember();
-    edge.riserSizeId = checked.sizeId;
+    if (checked.double) {
+      edge.pipeRiserDouble = true;
+      edge.riserSmallSizeId = checked.smallSizeId;
+      edge.riserLargeSizeId = checked.largeSizeId;
+    } else {
+      delete edge.pipeRiserDouble;
+      edge.riserSizeId = checked.sizeId;
+    }
     edge.pipeRiserLengthM = checked.length;
     project.settings = checked.settings;
     showResult(checked.result, 0);
@@ -3421,7 +3506,8 @@
       const pipeLength = edge.pipeRiser ? Number(edge.pipeRiserLengthM) || 0 : 0;
       edge.riserLengthM = pipeLength;
       edge.suctionRiser = edge.riserLengthM > 0;
-      if (!edge.suctionRiser) delete edge.riserSizeId;
+      edge.doubleRiser = edge.suctionRiser && Boolean(edge.pipeRiserDouble);
+      if (!edge.suctionRiser || edge.doubleRiser) delete edge.riserSizeId;
     }
     if (!locked?.rows) return calculation;
     const byId = new Map(calculation.edges.map(edge => [edge.id, edge]));
@@ -4086,7 +4172,7 @@
       for (const type of ['suction', 'liquid'])
         if (edge.thermal?.[type]?.mode === 'manual')
           edge.thermal[type] = {...edge.thermal[type], mode: 'auto', sizeId: null};
-    for (const edge of project.edges) delete edge.riserSizeId;
+    for (const edge of project.edges) for (const key of RISER_SIZE_KEYS) delete edge[key];
     delete project.lastResult;
     delete project.resultStale;
     dirty = true;
@@ -4733,10 +4819,30 @@
     dialog._checked = null;
     $('riserApply').disabled = true;
   }
-  $('riserSize').addEventListener('change', () => {
-    resetRiserCheck();
-    checkRiserDialog();
-  });
+  for (const id of ['riserSize', 'riserSmallSize', 'riserLargeSize'])
+    $(id).addEventListener('change', () => {
+      resetRiserCheck();
+      checkRiserDialog();
+    });
+  for (const [id, other] of [
+    ['riserTabSingle', 'riserTabDouble'],
+    ['riserTabDouble', 'riserTabSingle']
+  ]) {
+    const select = tab => {
+      if ($(tab).getAttribute('aria-selected') === 'true') return;
+      setRiserTab(tab === 'riserTabDouble');
+      resetRiserCheck();
+      checkRiserDialog();
+    };
+    $(id).addEventListener('click', () => select(id));
+    $(id).addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      const next = e.key === 'Home' ? 'riserTabSingle' : e.key === 'End' ? 'riserTabDouble' : other;
+      $(next).focus();
+      select(next);
+    });
+  }
   // Beim Tippen erst nach kurzer Pause rechnen.
   $('riserLength').addEventListener('input', () => {
     resetRiserCheck();

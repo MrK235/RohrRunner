@@ -170,10 +170,12 @@
       for (const marker of riserMarkers) {
         const p = conv(marker);
         page.drawCircle({x: p.x, y: p.y, size: 6, color: white, borderColor: pipe, borderWidth: 1});
-        page.drawText('S', {
-          x: p.x - bold.widthOfTextAtSize('S', 7) / 2,
-          y: p.y - 2.5,
-          size: 7,
+        const symbol = marker.double ? '2S' : 'S',
+          symbolSize = marker.double ? 6 : 7;
+        page.drawText(symbol, {
+          x: p.x - bold.widthOfTextAtSize(symbol, symbolSize) / 2,
+          y: p.y - (marker.double ? 2.2 : 2.5),
+          size: symbolSize,
           font: bold,
           color: pipe
         });
@@ -262,13 +264,20 @@
       });
       page.drawText(safe('Länge in m · Rohrmaße in mm'), {x: legendX + 97, y: top - 23, size: 8, font, color: muted});
       if (riserMarkers.length)
-        page.drawText(safe('S = Steigleitung auf Strecke; Lage offen'), {
-          x: legendX + 97,
-          y: top - 34,
-          size: 7,
-          font,
-          color: muted
-        });
+        page.drawText(
+          safe(
+            riserMarkers.some(marker => marker.double)
+              ? 'S = Steigleitung, 2S = doppelt; Lage offen'
+              : 'S = Steigleitung auf Strecke; Lage offen'
+          ),
+          {
+            x: legendX + 97,
+            y: top - 34,
+            size: 7,
+            font,
+            color: muted
+          }
+        );
       const paperPerUnitMm = (s * 25.4) / 72,
         ratio = project.calibration > 0 ? (project.calibration * 1000) / paperPerUnitMm : null,
         ratioText = ratio
@@ -718,19 +727,27 @@
         'Reihenfolge von der Kühlstelle zum Start. Längen einschließlich Zusatz- und Steigleitungslängen.'
       );
       const riser = cell(pipes, 'davon Steigleitung [m]'),
-        risers = pipes.rows.filter(row => Number(riser(row).replace(',', '.')) > 0);
+        risers = pipes.rows.filter(row => Number(riser(row).replace(',', '.')) > 0),
+        hasDouble = has(pipes, 'Steigleitung Ausführung');
       if (risers.length)
         table(
           'Steigleitungen',
           [
             ...column(pipes, 'Nr.', 22),
             route(pipes),
-            ...column(pipes, 'davon Steigleitung [m]', 80, {head: 'Länge'}),
-            ...sizeColumn(pipes, 'Steigleitung Rohr', 90),
-            ...column(pipes, 'Steigleitung min. Geschwindigkeit [m/s]', 110, {head: 'Geschwindigkeit min.'})
+            ...column(pipes, 'Steigleitung Ausführung', 58, {align: 'left', head: 'Ausführung'}),
+            ...column(pipes, 'davon Steigleitung [m]', hasDouble ? 40 : 80, {head: 'Länge'}),
+            ...sizeColumn(pipes, 'Steigleitung Rohr', hasDouble ? 62 : 90),
+            ...sizeColumn(pipes, 'Steigleitung zweites Rohr', 62, {head: 'Zweites Rohr'}),
+            ...column(pipes, 'Steigleitung min. Geschwindigkeit [m/s]', hasDouble ? 74 : 110, {
+              head: 'Geschwindigkeit min.'
+            }),
+            ...column(pipes, 'Steigleitung kleinster Einzelbetrieb [m/s]', 74, {head: 'Kleinster Einzelbetrieb'})
           ],
           risers,
-          'Im Plan mit S markiert. Die Markierung bezeichnet die Rohrstrecke, nicht die genaue Einbaulage.'
+          hasDouble
+            ? 'Im Plan mit S, doppelte Steigleitungen mit 2S markiert. Die Markierung bezeichnet die Rohrstrecke, nicht die genaue Einbaulage. Doppelte Steigleitungen: Länge je Leitung, Rohr = kleine Leitung, zweites Rohr = große Leitung mit Ölsiphon.'
+            : 'Im Plan mit S markiert. Die Markierung bezeichnet die Rohrstrecke, nicht die genaue Einbaulage.'
         );
       table(
         'Rohrstrecken im Detail',
@@ -773,6 +790,12 @@
       shownRiser = edge => !isSecondary && edge.pipeRiser,
       heights = edge => ['suction', 'liquid'].map(type => Number(edge.thermal?.[type]?.deltaZ) || 0),
       sizeText = id => String(id).replace(/x/g, ' × ').replace(/\./g, ','),
+      riserChoice = edge => {
+        const ids = edge.pipeRiserDouble ? [edge.riserSmallSizeId, edge.riserLargeSizeId] : [edge.riserSizeId];
+        if (!ids.every(Boolean)) return 'automatisch';
+        // Zwei Rohre ohne Leerzeichen im Maß, damit die schmale Spalte zwischen ihnen umbricht.
+        return edge.pipeRiserDouble ? ids.map(id => sizeText(id).replace(/ /g, '')).join(' + ') : sizeText(ids[0]);
+      },
       choice = (edge, type) =>
         edge.thermal?.[type]?.mode === 'manual' ? sizeText(edge.thermal[type].sizeId || 'manuell') : 'automatisch',
       special = project.edges.filter(
@@ -803,13 +826,16 @@
                   unit: 'm',
                   w: 58,
                   align: 'right',
-                  get: edge => (shownRiser(edge) ? value(Number(edge.pipeRiserLengthM) || 0) : '–')
+                  get: edge =>
+                    shownRiser(edge)
+                      ? `${edge.pipeRiserDouble ? '2 × ' : ''}${value(Number(edge.pipeRiserLengthM) || 0)}`
+                      : '–'
                 },
                 {
                   head: 'Rohr Steigl.',
                   w: 60,
                   align: 'right',
-                  get: edge => (!shownRiser(edge) ? '–' : edge.riserSizeId ? sizeText(edge.riserSizeId) : 'automatisch')
+                  get: edge => (shownRiser(edge) ? riserChoice(edge) : '–')
                 },
                 {head: 'Rohr SL', w: 62, align: 'right', get: edge => choice(edge, 'suction')},
                 {head: 'Rohr FL', w: 62, align: 'right', get: edge => choice(edge, 'liquid')}

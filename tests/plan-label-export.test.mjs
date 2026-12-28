@@ -89,6 +89,27 @@ test('Gesamtbericht enthält Vorgaben, Ergebnisse und Material; Steigleitung ist
   }
 });
 
+test('Doppelte Steigleitung erscheint in Plan, Legende und Bericht mit beiden Rohren', async () => {
+  const pages = [], font = {widthOfTextAtSize: (text, size) => text.length * size * .5};
+  const page = () => ({text: [], drawText(text) {this.text.push(text)}, drawLine() {}, drawRectangle() {}, drawCircle() {}, drawPage() {}});
+  const doc = {addPage() {const item = page(); pages.push(item); return item;}, insertPage(index) {const item = page(); pages.splice(index, 0, item); return item;}, embedFont: async () => font, setTitle() {}, setCreator() {}, setProducer() {}, save: async () => new Uint8Array([1])};
+  const context = createContext({window: {PDFLib: {PDFDocument: {create: async () => doc}, StandardFonts: {}, rgb: () => 0}}});
+  runInContext(pdfSource, context);
+  const a = {id: 'a', name: 'Start', type: 'start', x: 0, y: 0}, b = {id: 'b', name: 'K1', type: 'endpoint', x: 100, y: 0, coolingKW: 3};
+  const project = {name: 'Netz', calibration: .05, nodes: [a, b], edges: [{id: 'e', from: 'a', to: 'b', points: [a, b], pipeRiser: true, pipeRiserLengthM: 4, pipeRiserDouble: true, riserSmallSizeId: '15x1', riserLargeSizeId: '22x1'}], settings: {mode: 'refrigerant'}, lastResult: {totalCoolingKW: 3}};
+  const rows = [['Rohrstrecken (von der Kühlstelle zum Start)'],
+    ['Nr.', 'Von', 'Nach', 'Länge [m]', 'davon Steigleitung [m]', 'Saugleitung', 'Steigleitung Rohr', 'Steigleitung min. Geschwindigkeit [m/s]', 'Steigleitung Ausführung', 'Steigleitung zweites Rohr', 'Steigleitung kleinster Einzelbetrieb [m/s]', 'Status'],
+    ['1', 'K1', 'Start', '9,00', '4,00', '28 × 1,5 mm', '15 × 1 mm', '9,10', 'doppelt', '22 × 1 mm', '8,40', 'OK']];
+  await context.window.RohrRunnerPlanPdf.create({project, currentResult: project.lastResult}, {
+    edgePoints: item => item.points, riserMarkers: () => globalThis.RohrRunnerEditor.riserMarkers(project, item => item.points), format: (number, digits) => Number(number).toFixed(digits),
+    layoutLabels: () => ({annotations: [], nodeLabels: new Map(), dimensionEntries: []}), calculationRows: () => rows, materialRows: () => []});
+  assert.ok(pages.at(-1).text.includes('2S') && !pages.at(-1).text.includes('S'));
+  assert.ok(pages.at(-1).text.includes('S = Steigleitung, 2S = doppelt; Lage offen'));
+  const report = pages.slice(0, -1).flatMap(item => item.text);
+  for (const text of ['Ausführung', 'doppelt', '15 × 1', '22 × 1', '9,10', '8,40', '2 × 4']) assert.ok(report.includes(text), text);
+  assert.ok(report.join(' ').includes('15×1 + 22×1'), 'Vorgabe je Rohrstrecke nennt beide Rohre');
+});
+
 test('Plan-PDF benennt gedrehte Grundrisse, Kälteträger und fremde Buchstaben richtig', async () => {
   const texts = async ({ rotate = 0, hasPlan = false, mode = 'refrigerant', name = 'Netz' }) => {
     const pages = [], winAnsi = /^[\u0020-\u007e\u00a0-\u00ff–—„“”‚‘’•…€ŠšŽžŒœŸƒˆ˜†‡‰‹›™]*$/;

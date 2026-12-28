@@ -232,6 +232,13 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .riser-calc-badge.running i{background:var(--cyan);box-shadow:0 0 10px #65c8dc99;animation:status-pulse 1.1s ease-in-out infinite alternate}
 .riser-calc-badge.valid{border-color:#379c75}
 .riser-calc-badge.warning{border-color:var(--warn-line)}
+.riser-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:0 0 14px;padding:4px;border:1px solid var(--line-strong);border-radius:8px}
+.riser-tab{height:32px;border:1px solid transparent;border-radius:6px;background:transparent;color:#8da0a5;font-size:var(--fs-xs);font-weight:600}
+.riser-tab:hover{color:#dbe7e8;background:#1b2b34}
+.riser-tab.active{color:var(--mint);background:#1b372f;border-color:#295a4b}
+.riser-tab:focus-visible{outline:2px solid var(--mint);outline-offset:1px}
+.riser-dialog[data-double="1"] .riser-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+.riser-dialog [data-riser-kind][hidden]{display:none}
 .riser-fields{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px}
 .riser-fields label{display:flex;flex-direction:column;gap:7px;color:var(--label-2);font-size:var(--fs-xs);margin:0}
 .riser-fields select{width:100%;height:34px;padding:0 8px;border:1px solid var(--field-line);border-radius:5px;background:var(--field);color:var(--field-text)}
@@ -250,7 +257,7 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .riser-preview.pending{border-style:dashed;color:var(--label-2)}
 .riser-note{margin:12px 0 0!important;font-size:var(--fs-xs)!important}
 .riser-dialog .dialog-actions{margin-top:20px;flex-wrap:wrap}
-@media(max-width:480px){.riser-fields{grid-template-columns:1fr}}
+@media(max-width:480px){.riser-fields,.riser-dialog[data-double="1"] .riser-fields{grid-template-columns:1fr}}
 .topbar .project-title{flex:0 1 180px;max-width:180px;min-width:0;overflow:hidden}
 .topbar .project-title input{display:block;width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .topbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(max-content,1fr);column-gap:16px}

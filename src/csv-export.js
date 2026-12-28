@@ -82,7 +82,8 @@
       const {edgeNodes, orderedEdges} = resultEdgeOrder(),
         edgesById = new Map(project.edges.map(edge => [edge.id, edge])),
         endpoints = result.endpoints || [],
-        hasRiser = result.rows.some(row => row.riserLengthM > 0);
+        hasRiser = result.rows.some(row => row.riserLengthM > 0),
+        hasDoubleRiser = result.rows.some(row => row.riserDouble);
       const edgeState = id => csvIssueState(issues, issue => issue.edgeId === id || issue.edgeIds?.includes(id)),
         nodeState = id => csvIssueState(issues, issue => issue.targetId === id || issue.targetIds?.includes(id));
       const pipeLines = [];
@@ -128,6 +129,13 @@
             ? [
                 sl?.riserLengthM ? displaySizeLabel({...sl, sizeId: sl.riserSizeId}) : '',
                 sl?.riserLengthM ? csvNumber(sl.riserVelocityMinMS) : ''
+              ]
+            : []),
+          ...(hasDoubleRiser
+            ? [
+                sl?.riserLengthM ? (sl.riserDouble ? 'doppelt' : 'einfach') : '',
+                sl?.riserDouble ? displaySizeLabel({...sl, sizeId: sl.riserLargeSizeId}) : '',
+                sl?.riserLengthM ? csvNumber(sl.partLoadVelocityMS) : ''
               ]
             : []),
           edgeState(edge.id)
@@ -222,6 +230,9 @@
           'Verdampfungstemperatur [°C]',
           'Flüssigkeitstemperatur [°C]',
           ...(hasRiser ? ['Steigleitung Rohr', 'Steigleitung min. Geschwindigkeit [m/s]'] : []),
+          ...(hasDoubleRiser
+            ? ['Steigleitung Ausführung', 'Steigleitung zweites Rohr', 'Steigleitung kleinster Einzelbetrieb [m/s]']
+            : []),
           'Status'
         ],
         ...pipeLines,

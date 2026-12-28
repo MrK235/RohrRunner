@@ -134,6 +134,24 @@ test('Veraltete Ergebnisse werden nicht exportiert und CSV-Namen sind keine Form
   for(const button of state({lastResult:{},resultStale:false}))assert.ok(!button.disabled&&/exportieren$/.test(button.title));
 });
 
+test('Berechnungs-CSV nennt beide Rohre einer doppelten Steigleitung nur bei Bedarf', () => {
+  const root={};runInNewContext(read('src/csv-export.js'),{window:root});
+  const nodes=[{id:'s',name:'Start'},{id:'t',name:'T-1'},{id:'k',name:'K1'}],edges=[{id:'m',from:'s',to:'t'},{id:'a',from:'t',to:'k'}];
+  const table=rows=>{
+    const lines=root.RohrRunnerCsv.create({getProject:()=>({name:'Netz',nodes,edges,lastResult:{settings:{},rows,issues:[],endpoints:[]}}),catalog:{series:[]},version:()=>'',displaySizeLabel:row=>row.sizeId,terminalRouteLength:()=>1,
+      materialsElement:()=>null,resultEdgeOrder:()=>({orderedEdges:edges,edgeNodes:new Map()})}).calculationCsv(true),start=lines.findIndex(row=>row[0]==='Nr.');
+    return {head:lines[start],rows:lines.slice(start+1,start+3),overview:lines};
+  };
+  const single={edgeId:'a',type:'suction',sizeId:'28x1.5',lengthM:6,riserLengthM:2,riserSizeId:'22x1',riserVelocityMinMS:8};
+  const double={edgeId:'m',type:'suction',sizeId:'42x1.5',lengthM:14,riserLengthM:4,riserDouble:true,riserSizeId:'22x1',riserLargeSizeId:'35x1.5',riserVelocityMinMS:11.5,partLoadVelocityMS:8.6};
+  const plain=table([single]);assert.ok(!plain.head.includes('Steigleitung zweites Rohr'));
+  const {head,rows,overview}=table([double,single]),cell=(row,name)=>row[head.indexOf(name)];
+  for(const row of rows)assert.equal(row.length,head.length);
+  assert.deepEqual(['davon Steigleitung [m]','Steigleitung Rohr','Steigleitung min. Geschwindigkeit [m/s]','Steigleitung Ausführung','Steigleitung zweites Rohr','Steigleitung kleinster Einzelbetrieb [m/s]'].map(name=>cell(rows[0],name)),['4,00','22x1','11,50','doppelt','35x1.5','8,60']);
+  assert.deepEqual(['Steigleitung Ausführung','Steigleitung zweites Rohr','Steigleitung kleinster Einzelbetrieb [m/s]'].map(name=>cell(rows[1],name)),['einfach','','']);
+  assert.deepEqual([...overview.find(row=>row[0]==='Trassenlänge gesamt')],['Trassenlänge gesamt','20,0','m'],'die Trasse zählt die Steigleitung einmal');
+});
+
 test('Kälteträger-CSV folgt der Ergebnisansicht und nennt Strecken in Fließrichtung', () => {
   const root={};runInNewContext(read('src/csv-export.js'),{window:root});
   const nodes=[{id:'s',name:'Start'},{id:'t',name:'T-1'},{id:'k1',name:'K1'},{id:'k2',name:'K2'}];
@@ -322,6 +340,11 @@ test('Steigleitung ist ohne gesonderte Prüfung grün, wenn das aktuelle Ergebni
   edge.pipeRiserLengthM=2;edge.riserSizeId='15x1';assert.equal(success(edge,result),false,'andere Größe als berechnet');
   delete edge.riserSizeId;assert.equal(success(edge,result),true,'automatische Größe');
   assert.equal(success(edge,null),false);assert.equal(success(edge,{rows:[],issues:[]}),false);
+  Object.assign(edge,{pipeRiserDouble:true,riserSizeId:'18x1',riserSmallSizeId:'15x1',riserLargeSizeId:'22x1'});
+  assert.equal(success(edge,result),false,'als einfache Steigleitung berechnet');
+  result.rows=[{edgeId:'e',type:'suction',riserDouble:true,riserSizeId:'15x1',riserLargeSizeId:'22x1',riserLengthM:2}];assert.equal(success(edge,result),true);
+  edge.riserLargeSizeId='28x1.5';assert.equal(success(edge,result),false,'andere große Leitung');
+  delete edge.pipeRiserDouble;assert.equal(success(edge,result),false,'als doppelte Steigleitung berechnet');
   assert.match(app,/riserLabel=ok=>\(?ok\?'Steigleitung OK':'Steigleitung prüfen'/);
   assert.match(app,/syncRiserButtons\(\);drawNetwork\(\);scheduleSave\(\)/);
   assert.match(read('src/style.css'),/\.riser-open\.success\{/);
@@ -347,6 +370,8 @@ test('Steigleitung bleibt in Berechnung, CSV und Materialmengen als zusätzliche
     {type:'suction',lengthM:6,riserLengthM:1,sizeId:'22x1',riserSizeId:'18x1'},
     {type:'liquid',lengthM:9,riserLengthM:0,sizeId:'12x1'}]);
   assert.deepEqual(rows.map(row=>[row.lengthM,row.sizeId,row.riser]),[[7,'22x1',false],[2,'22x1',true],[5,'22x1',false],[1,'18x1',true],[9,'12x1',false]]);
+  const double=split([{type:'suction',lengthM:9,riserLengthM:2,sizeId:'42x1.5',riserDouble:true,riserSizeId:'22x1',riserLargeSizeId:'35x1.5'}]);
+  assert.deepEqual(double.map(row=>[row.lengthM,row.sizeId,row.riser]),[[7,'42x1.5',false],[2,'22x1',true],[2,'35x1.5',true]],'beide Leitungen zählen mit voller Länge');
   assert.match(app, /\[true,'Steigleitung · Saugleitung'\]/);
   assert.match(app, /row\.riser===riser/);
   assert.match(app, /'davon Steigleitung \[m\]'/);
@@ -415,6 +440,11 @@ test('alte Kühlstellenlängen wandern einmalig auf die angeschlossene Rohrstrec
   assert.equal(project.edges[0].extraLengthM,3);
   assert.equal(project.edges[0].pipeRiserLengthM,7);
   assert.equal(forCalculation().edges[0].riserLengthM,7);
+  assert.equal(forCalculation().edges[0].doubleRiser,false);
+  Object.assign(project.edges[0],{pipeRiserDouble:true,riserSmallSizeId:'15x1',riserLargeSizeId:'22x1'});
+  const double=forCalculation().edges[0];
+  assert.deepEqual([double.doubleRiser,double.riserSizeId,double.riserSmallSizeId,double.riserLargeSizeId],[true,undefined,'15x1','22x1']);
+  assert.equal(project.edges[0].riserSizeId,'18x1','die Größe der einfachen Ausführung bleibt gespeichert');
   project.edges[0].pipeRiser=false;
   const disabled=forCalculation().edges[0];
   assert.equal(disabled.suctionRiser,false);
@@ -504,6 +534,10 @@ test('Steigleitungsdialog zeigt ausschließlich relevante Geschwindigkeiten und 
   assert.match(preview.innerHTML,/8\.4/);
   assert.match(preview.innerHTML,/7\.0/);
   assert.doesNotMatch(preview.innerHTML,/0\.42|Steigleitung.*m<\/strong>/);
+  const double={edgeId:'d',type:'suction',lengthM:9,riserLengthM:3,riserDouble:true,riserVelocityMinMS:11.5,riserSmallVelocityMS:11.5,riserLargeVelocityMS:15.6,partLoadVelocityMS:8.6,partLoadSmallOnly:true};
+  result.rows.push(double);render(result,'d');
+  for(const text of ['7.0','11.5','15.6','8.6','nur kleine Leitung','Große Leitung'])assert.ok(preview.innerHTML.includes(text),text);
+  assert.match(current.textContent,/2 × 3\.0 m/);
   result.issues=[{type:'oil-return',edgeId:'e',severity:'check'}];render(result,'e');
   assert.match(preview.className,/check/);
   assert.doesNotMatch(html,/riserCheck/);

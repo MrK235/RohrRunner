@@ -26,5 +26,26 @@
     return {tees, reducers};
   }
 
-  return {teePositions};
+  // Eine doppelte Steigleitung zweigt unten vom Saugrohr ab und mündet oben wieder ein: zwei T-Stücke in der Größe
+  // des Saugrohrs mit den nötigen Reduzierungen, dazu ein Ölsiphon am Fuß der großen Leitung.
+  function doubleRiserFittings(rows, diameterOf) {
+    const tees = [],
+      reducers = [],
+      siphons = [];
+    for (const row of rows) {
+      if (!row.riserDouble || !(Number(row.riserLengthM) > 0)) continue;
+      const outerMm = diameterOf(row),
+        smallMm = diameterOf({...row, sizeId: row.riserSizeId}),
+        largeMm = diameterOf({...row, sizeId: row.riserLargeSizeId});
+      if (![outerMm, smallMm, largeMm].every(diameter => diameter > 0)) continue;
+      for (let i = 0; i < 2; i++) {
+        tees.push({diameterMm: outerMm, value: 1});
+        for (const innerMm of [smallMm, largeMm]) if (innerMm < outerMm) reducers.push({outerMm, innerMm, value: 1});
+      }
+      siphons.push({diameterMm: largeMm, value: 1});
+    }
+    return {tees, reducers, siphons};
+  }
+
+  return {teePositions, doubleRiserFittings};
 });

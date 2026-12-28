@@ -119,3 +119,82 @@ test('Berechnung verändert die Projektdaten nicht', () => {
   context.solve(project);
   assert.equal(JSON.stringify(project), before);
 });
+
+const suctionRow = result => result.rows.find(row => row.edgeId === 'm' && row.type === 'suction');
+const doubled = (extra = {}) => {
+  const project = tree();
+  Object.assign(project.edges[0], { doubleRiser: true, ...extra });
+  return project;
+};
+
+test('doppelte Steigleitung teilt den Gasstrom bei gleichem Druckverlust auf beide Leitungen auf', () => {
+  const sizes = { riserSmallSizeId: '22x1', riserLargeSizeId: '35x1.5' }, inner = { small: 20, large: 32 };
+  const result = context.solve(doubled(sizes)), row = suctionRow(result);
+  assert.equal(row.riserDouble, true);
+  assert.deepEqual([row.riserSizeId, row.riserLargeSizeId], ['22x1', '35x1.5']);
+  assert.equal(row.lengthM, 14, 'die Steigleitungslänge zählt in der Trasse einmal');
+  assert.equal(row.riserLengthM, 4);
+  assert.equal(result.rows.find(item => item.edgeId === 'm' && item.type === 'liquid').lengthM, 10);
+  // Volumenstrom beider Leitungen zusammen entspricht dem einer einfachen Steigleitung.
+  const single = tree();
+  single.edges[0].thermal = { suction: { mode: 'manual', sizeId: '42x1.5' } };
+  const plain = suctionRow(context.solve(single)), total = row.riserSmallVelocityMS * inner.small ** 2 + row.riserLargeVelocityMS * inner.large ** 2;
+  assert.ok(Math.abs(total / (plain.riserVelocityMinMS * 39 ** 2) - 1) < 0.03, String(total / (plain.riserVelocityMinMS * 39 ** 2)));
+  // Gleicher Druckverlust: λ/d·v² stimmt überein, die engere Leitung ist deshalb langsamer.
+  const ratio = row.riserLargeVelocityMS / row.riserSmallVelocityMS;
+  assert.ok(ratio > (inner.large / inner.small) ** 0.5 && ratio < (inner.large / inner.small) ** 0.8, String(ratio));
+  assert.equal(row.riserVelocityMinMS, row.riserSmallVelocityMS);
+  // Zwei gleiche Leitungen führen je die Hälfte.
+  const equal = suctionRow(context.solve(doubled({ riserSmallSizeId: '28x1.5', riserLargeSizeId: '28x1.5' })));
+  assert.ok(Math.abs(equal.riserSmallVelocityMS / equal.riserLargeVelocityMS - 1) < 1e-6);
+});
+
+test('kleine Leitung trägt den kleinsten Einzelbetrieb allein und zählt zur Bewertung', () => {
+  const sizes = { riserSmallSizeId: '22x1', riserLargeSizeId: '35x1.5' }, good = context.solve(doubled(sizes)), row = suctionRow(good);
+  assert.equal(good.valid, true);
+  assert.equal(good.notices.length, 0, 'der Teillasthinweis der einfachen Steigleitung entfällt');
+  assert.equal(row.partLoadSmallOnly, true);
+  assert.ok(row.partLoadVelocityMS >= defaults.minVelocityMS);
+  assert.ok(good.model.assumptions.some(text => /Doppelte Steigleitung/.test(text)));
+  // Zu große kleine Leitung: Volllast reicht, Teillast nicht.
+  const weak = context.solve(doubled({ riserSmallSizeId: '28x1.5', riserLargeSizeId: '35x1.5' })), issue = weak.issues.find(item => item.type === 'oil-return');
+  assert.equal(weak.valid, false);
+  assert.equal(issue.severity, 'check');
+  assert.equal(issue.edgeId, 'm');
+  assert.ok(issue.value < issue.limit);
+  assert.match(issue.message, /^Doppelte Steigleitung Start ↔ T-1: Läuft nur Klein/);
+  // Zu große Leitungen zusammen: schon die Volllast ist zu langsam.
+  const slow = context.solve(doubled({ riserSmallSizeId: '42x1.5', riserLargeSizeId: '54x1.5' })), full = slow.issues.filter(item => item.type === 'oil-return');
+  assert.equal(full.length, 1);
+  assert.match(full[0].message, /\(beide Leitungen offen\)/);
+});
+
+test('kleinere Lastfälle schließen die große Leitung erst unter der Mindestgeschwindigkeit', () => {
+  const sizes = { riserSmallSizeId: '22x1', riserLargeSizeId: '35x1.5' };
+  // Gleichzeitigkeit 0: Im Lastfall „Klein“ führt die kleine Leitung allein, im Lastfall „Groß“ sind beide offen.
+  const result = context.solve(doubled(sizes), { simultaneity: 0 }), row = suctionRow(result);
+  assert.equal(result.valid, true);
+  assert.ok(row.riserVelocityMinMS < row.riserSmallVelocityMS);
+  assert.ok(Math.abs(row.riserVelocityMinMS / row.partLoadVelocityMS - 1) < 0.02);
+  // Als einfache Steigleitung wäre derselbe Lastfall ein Verstoß.
+  assert.equal(context.solve(tree(), { simultaneity: 0 }).valid, false);
+});
+
+test('fehlende Größen der doppelten Steigleitung werden vorgeschlagen, unzulässige abgewiesen', () => {
+  for (const simultaneity of [1, 0.7, 0]) {
+    const result = context.solve(doubled(), { simultaneity }), row = suctionRow(result);
+    assert.equal(result.valid, true, `Gleichzeitigkeit ${simultaneity}`);
+    assert.ok(row.riserSizeId && row.riserLargeSizeId);
+    assert.ok(parseFloat(row.riserSizeId) <= parseFloat(row.riserLargeSizeId) && parseFloat(row.riserLargeSizeId) <= parseFloat(row.sizeId));
+  }
+  assert.equal(suctionRow(context.solve(doubled({ riserSmallSizeId: '18x1' }))).riserSizeId, '18x1', 'eine gewählte Größe bleibt');
+  assert.equal(suctionRow(context.solve(doubled({ riserLargeSizeId: '28x1.5' }))).riserLargeSizeId, '28x1.5');
+  assert.throws(() => context.solve(doubled({ riserSmallSizeId: '35x1.5', riserLargeSizeId: '22x1' })), /kleine Steigleitung darf nicht größer als die große sein/);
+  assert.throws(() => context.solve(doubled({ riserSmallSizeId: '1x1', riserLargeSizeId: '22x1' })), /nicht verfügbar/);
+  const narrow = doubled({ riserSmallSizeId: '22x1', riserLargeSizeId: '42x1.5' });
+  narrow.edges[0].thermal = { suction: { mode: 'manual', sizeId: '35x1.5' } };
+  assert.throws(() => context.solve(narrow), /darf nicht größer als das Saugrohr sein/);
+  // Ohne Länge gibt es keine Steigleitung, eine ungenutzte Größe der einfachen Ausführung stört nicht.
+  assert.equal(suctionRow(context.solve(doubled({ riserLengthM: 0 }))).riserDouble, undefined);
+  assert.equal(suctionRow(context.solve(doubled({ riserSizeId: '108x2.5' }))).riserDouble, true);
+});

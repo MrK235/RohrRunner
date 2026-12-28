@@ -6,7 +6,7 @@ import { createContext, runInContext } from 'node:vm';
 const context = { console };
 context.globalThis = context;
 runInContext(readFileSync(new URL('../src/materials.js', import.meta.url), 'utf8'), createContext(context));
-const { teePositions } = context.RohrRunnerMaterials;
+const { teePositions, doubleRiserFittings } = context.RohrRunnerMaterials;
 
 test('gleiche T-Stücke und nötige Absatznippel werden je Abzweig und Leitungsart gezählt', () => {
   const nodes = [{ id: 't1', type: 'junction' }, { id: 't2', type: 'junction' }];
@@ -39,4 +39,17 @@ test('gleiche Anschlussgrößen erzeugen keine Reduzierung', () => {
   const result = teePositions(nodes, edges, rows, ['suction'], row => row.diameterMm);
   assert.equal(result.tees.length, 1);
   assert.equal(result.reducers.length, 0);
+});
+
+test('doppelte Steigleitung braucht zwei T-Stücke, passende Reduzierungen und einen Ölsiphon', () => {
+  const rows = [
+    { edgeId: 'a', type: 'suction', sizeId: '42x1.5', riserLengthM: 4, riserDouble: true, riserSizeId: '22x1', riserLargeSizeId: '35x1.5' },
+    { edgeId: 'b', type: 'suction', sizeId: '35x1.5', riserLengthM: 3, riserDouble: true, riserSizeId: '18x1', riserLargeSizeId: '35x1.5' },
+    { edgeId: 'c', type: 'suction', sizeId: '42x1.5', riserLengthM: 4, riserSizeId: '22x1' },
+    { edgeId: 'a', type: 'liquid', sizeId: '18x1', riserLengthM: 0 }
+  ];
+  const result = doubleRiserFittings(rows, row => parseFloat(row.sizeId));
+  assert.deepEqual(Array.from(result.tees, item => item.diameterMm), [42, 42, 35, 35]);
+  assert.deepEqual(Array.from(result.reducers, item => `${item.outerMm}a-${item.innerMm}i`), ['42a-22i', '42a-35i', '42a-22i', '42a-35i', '35a-18i', '35a-18i']);
+  assert.deepEqual(Array.from(result.siphons, item => item.diameterMm), [35, 35]);
 });

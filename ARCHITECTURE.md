@@ -32,7 +32,7 @@ Die Berechnung läuft über `Worker`. Unter `file://` lädt die App das generier
 | `src/project-store.js` | IndexedDB-Zugriff mit Revisionen, Konflikterkennung und Sicherungsständen |
 | `src/csv-export.js` | Berechnungs- und Material-CSV |
 | `src/plan-pdf.js` | Rohrnetz-PDF: Gesamtbericht in A4 und Plan mit Schriftfeld in A3, bei geladenem Grundriss zusätzlich mit diesem |
-| `src/materials.js` | Ermittelt T-Stücke und Reduzierungen für die Materialliste |
+| `src/materials.js` | Ermittelt T-Stücke, Reduzierungen und Ölsiphons für die Materialliste |
 | `src/zip.js` | Schreibt und liest ZIP-Archive für Projektpakete ohne zusätzliche Laufzeitabhängigkeit |
 | `src/update-check.js` | Abschaltbare Prüfung auf eine neuere GitHub-Veröffentlichung |
 | `src/desktop-cache.js` | Entfernt in der Desktop-App Service Worker und Cache früherer Versionen |
