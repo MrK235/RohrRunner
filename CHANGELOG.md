@@ -1,5 +1,25 @@
 # Änderungsprotokoll
 
+# 1.3.3 — Steigleitungsprüfung, PDF-Bericht und Ergebnisliste
+
+**Steigleitungen**
+
+- Jede Berechnung bewertet die Steigleitungen mit. Ergebnisliste und Rohrschema zeigen den Status: grün, wenn die Mindestgeschwindigkeit im aktuellen Ergebnis eingehalten ist, sonst orange. Ein Klick auf das S im Rohrschema öffnet die Prüfung.
+- Der Steigleitungsdialog rechnet beim Öffnen und nach jeder Änderung selbsttätig nach; übernommen wird erst mit „Übernehmen und schließen“. Seine Statusfarbe richtet sich nur nach der geprüften Steigleitung.
+- Die Prüfung ist für jede berechnete Steigleitung erreichbar, auch ohne vorherige Warnung.
+- Eine zu geringe Geschwindigkeit wird einmal an der betroffenen Rohrstrecke gemeldet statt an jeder Kühlstelle dahinter. Gespeicherte Ergebnisse mit der früheren Zuordnung müssen neu berechnet werden.
+
+**PDF**
+
+- Der Gesamtbericht steht in A4 hochkant mit Tabellen vor dem Plan; die Rohrdimensionen sind in der Rohrtabelle enthalten.
+- Bei geladenem Grundriss enthält ein einziges PDF beide Pläne, ohne und mit Grundriss.
+
+**Ergebnisliste**
+
+- Messwerte stehen in jeder Breite der Seitenleiste direkt unter der zugehörigen Rohrgröße, die Länge in der Titelzeile.
+- Eine Auswahl im Plan zeigt den Listeneintrag mittig statt angeschnitten am Rand.
+
+
 # 1.3.2 — PDF-Gesamtbericht und Steigleitungen
 
 - Der PDF-Export ergänzt den Rohrnetzplan um einen mehrseitigen Gesamtbericht mit Vorgaben, Berechnungsergebnissen und Materialliste.
