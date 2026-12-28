@@ -130,7 +130,8 @@
           ...(hasRiser
             ? [
                 sl?.riserLengthM ? displaySizeLabel({...sl, sizeId: sl.riserSizeId}) : '',
-                sl?.riserLengthM ? csvNumber(sl.riserVelocityMinMS) : ''
+                sl?.riserLengthM ? csvNumber(sl.riserVelocityMinMS) : '',
+                sl?.riserLengthM ? csvNumber(sl.riserVelocityMaxMS) : ''
               ]
             : []),
           ...(hasDoubleRiser
@@ -238,7 +239,13 @@
           'Druckverlust FL [bar]',
           'Verdampfungstemperatur [°C]',
           'Flüssigkeitstemperatur [°C]',
-          ...(hasRiser ? ['Steigleitung Rohr', 'Steigleitung min. Geschwindigkeit [m/s]'] : []),
+          ...(hasRiser
+            ? [
+                'Steigleitung Rohr',
+                'Steigleitung min. Geschwindigkeit [m/s]',
+                'Steigleitung max. Geschwindigkeit [m/s]'
+              ]
+            : []),
           ...(hasDoubleRiser ? ['Steigleitung Ausführung', 'Steigleitung zweites Rohr'] : []),
           ...(showPartLoad ? ['Steigleitung Teillast [kW]', 'Steigleitung bei Teillast [m/s]'] : []),
           'Status'

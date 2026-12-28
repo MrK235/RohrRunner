@@ -118,7 +118,7 @@ test('markierte gemeinsame Rohrstrecke meldet die Mindestgeschwindigkeit einmal 
   assert.doesNotMatch(risers[0].message,/Kühlstelle [AB]/);
   assert.equal(risers[0].value,result.rows.find(row=>row.edgeId==='main'&&row.type==='suction').riserVelocityMinMS);
   const app=compactSource('src/app.js'),fn=app.slice(app.indexOf('function resultStatusByEdge('),app.indexOf('  function endpointStates(')).trim();
-  const status=runInContext(`(${fn})`,createContext({project:{...plan,calibration:1,settings:{...settings,minVelocityMS:30}},RohrRunnerEngine:context.RohrRunnerEngine}))(result);
+  const status=runInContext(`(${fn})`,createContext({project:{...plan,calibration:1,settings:{...settings,minVelocityMS:30}},RohrRunnerEngine:context.RohrRunnerEngine,RISER_ISSUES:['oil-return','riser-velocity']}))(result);
   assert.ok(['check','limit'].includes(status.get('main:suction')));
   assert.equal(status.has('branch-b:suction'),false);
 });
@@ -235,7 +235,7 @@ test('SL zum Start und FL zu den Kühlstellen sind unabhängig von Zeichenreihen
   for(const row of original.rows){const other=result.rows.find(item=>item.edgeId===row.edgeId&&item.type===row.type);assert.ok(other);for(const field of ['pressureDropPa','velocityMS','temperatureDropK','flowKgS'])assert.ok(Math.abs(row[field]-other[field])<1e-6,`${row.edgeId} ${row.type} ${field}`)}
   for(const end of original.endpoints){const other=result.endpoints.find(item=>item.id===end.id);for(const field of ['suctionK','liquidK','remainingSubcoolingK'])assert.ok(Math.abs(end[field]-other[field])<1e-6,`${end.id} ${field}`)}
   const app=compactSource('src/app.js'),fn=app.slice(app.indexOf('function resultStatusByEdge('),app.indexOf('  function endpointStates(')).trim();
-  const statusByEdge=runInContext(`(${fn})`,createContext({project:{...reversed,calibration:1,settings:input},RohrRunnerEngine:context.RohrRunnerEngine}));
+  const statusByEdge=runInContext(`(${fn})`,createContext({project:{...reversed,calibration:1,settings:input},RohrRunnerEngine:context.RohrRunnerEngine,RISER_ISSUES:['oil-return','riser-velocity']}));
   const flaggedRows=result.rows.map(row=>row.type==='liquid'&&['main','branch-a'].includes(row.edgeId)?{...row,temperatureDropK:2}:row);
   const status=statusByEdge({...result,rows:flaggedRows,issues:[{type:'liquid',targetId:'cold-a'}]});
   assert.ok(status.has('main:liquid')&&status.has('branch-a:liquid'));
@@ -252,7 +252,7 @@ test('summierter Druckverlust markiert die Kühlstelle, nicht unkritische Einzel
   assert.equal(suction[0].targetId,'cold-a');
   assert.equal(suction[0].edgeIds.length,0);
   const app=compactSource('src/app.js'),fn=app.slice(app.indexOf('function resultStatusByEdge('),app.indexOf('  function endpointStates(')).trim();
-  const status=runInContext(`(${fn})`,createContext({project:{...plan,calibration:1,settings:input},RohrRunnerEngine:context.RohrRunnerEngine}))(result);
+  const status=runInContext(`(${fn})`,createContext({project:{...plan,calibration:1,settings:input},RohrRunnerEngine:context.RohrRunnerEngine,RISER_ISSUES:['oil-return','riser-velocity']}))(result);
   assert.equal(status.has('main:suction'),false);
   assert.equal(status.has('branch-a:suction'),false);
 });

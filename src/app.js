@@ -272,6 +272,8 @@
   }
   // Rohrgrößen der einfachen und der doppelten Steigleitung einer Strecke
   const RISER_SIZE_KEYS = ['riserSizeId', 'riserSmallSizeId', 'riserLargeSizeId'];
+  // Zu langsam (Ölrückführung) oder zu schnell: Beides betrifft die Steigleitung, nicht das Rohr der Strecke.
+  const RISER_ISSUES = ['oil-return', 'riser-velocity'];
   function hasManualPipeSizes() {
     return project.edges.some(
       edge =>
@@ -627,6 +629,8 @@
     return !!(
       candidate.lastResult &&
       !candidate.resultStale &&
+      // Ältere Ergebnisse prüften Steigleitungen nicht auf die Höchstgeschwindigkeit.
+      !candidate.lastResult.rows?.some(row => row.riserLengthM > 0 && !Number.isFinite(row.riserVelocityMaxMS)) &&
       !candidate.lastResult.issues?.some(
         issue =>
           (issue.type === 'velocity' && !issue.edgeId) ||
@@ -2678,7 +2682,7 @@
       riserLengthFor(edge) > 0 && Boolean(result?.rows?.some(row => row.type === 'suction' && row.edgeId === edge.id))
     );
   }
-  // Jede Berechnung bewertet die Steigleitungen mit; grün heißt: aktuelles Ergebnis ohne Unterschreitung.
+  // Jede Berechnung bewertet die Steigleitungen mit; grün heißt: aktuelles Ergebnis innerhalb beider Grenzen.
   function riserSuccess(edge, result) {
     const row = result?.rows?.find(item => item.edgeId === edge.id && item.type === 'suction');
     return Boolean(
@@ -2691,7 +2695,7 @@
           (!edge.riserLargeSizeId || row.riserLargeSizeId === edge.riserLargeSizeId)
         : !edge.riserSizeId || row.riserSizeId === edge.riserSizeId) &&
       Math.abs(row.riserLengthM - riserLengthFor(edge)) < 1e-9 &&
-      !result.issues.some(issue => issue.type === 'oil-return' && issue.edgeId === edge.id)
+      !result.issues.some(issue => RISER_ISSUES.includes(issue.type) && issue.edgeId === edge.id)
     );
   }
   const riserLabel = ok => (ok ? 'Steigleitung OK' : 'Steigleitung prüfen');
@@ -3642,7 +3646,7 @@
         for (const id of issue.edgeIds) status.set(`${id}:${issue.type === 'suction' ? 'suction' : 'liquid'}`, 'limit');
         continue;
       }
-      if (issue.type === 'oil-return') {
+      if (RISER_ISSUES.includes(issue.type)) {
         const edge = project.edges.find(item => item.id === issue.edgeId);
         if (edge) {
           const key = `${edge.id}:suction`,
@@ -3665,7 +3669,6 @@
           directLimit =
             issue.type === 'phase' ||
             (issue.type === 'velocity' && row?.velocityMS > Number(project.settings.maxVelocityMS)) ||
-            (issue.type === 'oil-return' && issue.severity === 'critical') ||
             (issue.type === 'suction' && row?.temperatureDropK > Number(project.settings.suctionLimitK)) ||
             (issue.type === 'liquid' && row?.temperatureDropK > Number(project.settings.liquidLimitK)),
           next = directLimit ? 'limit' : 'check',

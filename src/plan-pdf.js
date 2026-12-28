@@ -738,13 +738,12 @@
           [
             ...column(pipes, 'Nr.', 22),
             route(pipes),
-            ...column(pipes, 'Steigleitung Ausführung', 58, {align: 'left', head: 'Ausführung'}),
-            ...column(pipes, 'davon Steigleitung [m]', hasDouble ? 40 : 80, {head: 'Länge'}),
-            ...sizeColumn(pipes, 'Steigleitung Rohr', hasDouble ? 58 : 90),
-            ...sizeColumn(pipes, 'Steigleitung zweites Rohr', 58, {head: 'Zweites Rohr'}),
-            ...column(pipes, 'Steigleitung min. Geschwindigkeit [m/s]', hasDouble ? 64 : 90, {
-              head: 'Geschwindigkeit min.'
-            }),
+            ...column(pipes, 'Steigleitung Ausführung', 54, {align: 'left', head: 'Ausführung'}),
+            ...column(pipes, 'davon Steigleitung [m]', hasDouble ? 38 : 70, {head: 'Länge'}),
+            ...sizeColumn(pipes, 'Steigleitung Rohr', hasDouble ? 54 : 80),
+            ...sizeColumn(pipes, 'Steigleitung zweites Rohr', 54, {head: 'Zweites Rohr'}),
+            ...column(pipes, 'Steigleitung min. Geschwindigkeit [m/s]', 42, {head: 'min.', group: 'Geschwindigkeit'}),
+            ...column(pipes, 'Steigleitung max. Geschwindigkeit [m/s]', 42, {head: 'max.', group: 'Geschwindigkeit'}),
             ...column(pipes, 'Steigleitung Teillast [kW]', 46, {head: 'Teillast'}),
             ...column(pipes, 'Steigleitung bei Teillast [m/s]', 52, {head: 'Bei Teillast'})
           ],
