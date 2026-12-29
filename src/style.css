@@ -462,9 +462,9 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .riser-result:hover{background:#253640}
 .riser-result:is(.check,.limit){border-color:var(--warn-line);background:var(--warn-bg)}
 .riser-result:is(.check,.limit):hover{background:#393024}
-.riser-result.selected{border-color:var(--select);box-shadow:0 0 0 1px color-mix(in srgb,var(--select) 40%,transparent),inset 3px 0 var(--select)}
-/* Auch nach einem Mausklick sichtbar: Der Fokus zeigt, wo es in der Liste weitergeht. */
-.riser-result:focus{outline:2px solid var(--mint);outline-offset:1px}
+/* Genau eine Markierung in der Liste: Der Fokus zeigt, wo es weitergeht, und geht der Auswahl vor. */
+.riser-result:focus,.riser-results:not(:has(.riser-result:focus)) .riser-result.selected{border-color:var(--select);box-shadow:0 0 0 1px color-mix(in srgb,var(--select) 40%,transparent),inset 3px 0 var(--select)}
+.riser-result:focus{outline:2px solid transparent}
 .riser-name{color:var(--text-2);font-weight:650;overflow-wrap:anywhere}
 .riser-state{justify-self:end;padding:2px 7px;border:1px solid var(--warn-line);border-radius:4px;color:var(--amber);font-size:var(--fs-2xs);white-space:nowrap}
 .riser-state.success{border-color:#378b6c;color:var(--mint)}

@@ -243,6 +243,10 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
           await (await app.page.$$('.riser-result'))[row].click(); await checked();
           await app.page.select('#riserSize', size); await checked(); await app.click('#riserApply');
         };
+      // Sichtbar markierte Einträge (Rahmen in der Auswahlfarbe) und zusätzliche Fokusrahmen.
+      const marked = () => app.page.$$eval('.riser-result', items => items.filter(item => getComputedStyle(item).boxShadow !== 'none').map(item => item.querySelector('.riser-name').textContent)),
+        outlined = () => app.page.$$eval('.riser-result', items => items.filter(item => { const style = getComputedStyle(item); return style.outlineStyle !== 'none' && !/, 0\)$|transparent/.test(style.outlineColor); }).length),
+        chosen = () => app.page.$$eval('.riser-result.selected .riser-name', items => items.map(item => item.textContent));
       // Gleiche Reihenfolge und Namen wie die Rohrstrecken, zwischen Kühlstellen und Rohrstrecken.
       const all = await names('.riser-result');
       assert.deepEqual(all, await names('.result-section'));
@@ -263,6 +267,11 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.page.keyboard.press('Enter'); await checked();
       await app.click('#riserReset'); await checked(); await app.click('#riserApply');
       assert.equal(await focused(), all[2]);
+      assert.deepEqual([await marked(), await chosen(), await outlined()], [[all[2]], [all[2]], 0], 'genau eine Markierung, gleich der Auswahl');
+      await app.page.focus('.riser-result');
+      assert.deepEqual([await marked(), await outlined()], [[all[0]], 0], 'der Fokus ersetzt die Markierung der Auswahl');
+      await app.page.evaluate(() => document.activeElement.blur());
+      assert.deepEqual(await marked(), [all[2]]);
       // Entfernen aus der Liste: Der erledigte Eintrag verschwindet, zugeklappte Gruppen bleiben zu.
       await app.click('.pipe-results>summary');
       await (await app.page.$$('.riser-result'))[2].click(); await checked();

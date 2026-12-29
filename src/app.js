@@ -2828,7 +2828,14 @@
       entries = [...$('results').querySelectorAll('.riser-result')],
       entry = id => entries.find(item => item.dataset.riser === id),
       following = [...edges.slice(start + 1), ...edges.slice(0, start + 1)].map(edge => entry(edge.id)).filter(Boolean);
-    (following.find(item => item.matches('.check,.limit')) || entry(from) || following[0])?.focus();
+    const next = (following.find(item => item.matches('.check,.limit')) || entry(from) || following[0])?.dataset.riser;
+    if (!next) return;
+    // Die Auswahl geht mit, damit Liste und Plan dieselbe Steigleitung markieren.
+    selection = {kind: 'edge', id: next};
+    revealSelection.last = next;
+    updateSelection();
+    drawNetwork();
+    [...$('results').querySelectorAll('.riser-result')].find(item => item.dataset.riser === next)?.focus();
   }
   function syncResultSelection() {
     for (const section of document.querySelectorAll('.result-section[data-edge]'))
