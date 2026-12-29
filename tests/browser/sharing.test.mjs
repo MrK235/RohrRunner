@@ -17,7 +17,9 @@ const conflict = app => app.page.waitForSelector('#conflictNotice:not(.hidden)')
 const choices = app => app.page.$$eval('#conflictNotice button', list => list.filter(button => button.offsetWidth).map(button => button.textContent));
 const kept = app => app.page.evaluate(async () => (await new Promise(done => { const open = indexedDB.open('rohrrunner.zwischenspeicher.v1'); open.onsuccess = () => { const all = open.result.transaction('entries').objectStore('entries').getAll(); all.onsuccess = () => { open.result.close(); done(all.result); }; }; })).map(entry => entry.record.name));
 const begin = async (app, path) => { await use(app, path); await create(app, { Customer: 'Musterkauf', Name: 'Umbau', Plant: 'NK' }); };
-const openPlant = async (station, path) => { const app = await station(jonas); await use(app, path); await app.page.waitForSelector('.overview-plant'); await app.click('.overview-plant'); await app.page.waitForFunction(() => document.getElementById('overview').hidden); return app; };
+// Die Übersicht wird laufend neu gezeichnet; Suchen und Klicken müssen deshalb in einem Schritt geschehen.
+const press = (app, selector) => app.page.waitForFunction(target => { const button = document.querySelector(target); button?.click(); return Boolean(button); }, {}, selector);
+const openPlant = async (station, path) => { const app = await station(jonas); await use(app, path); await press(app, '.overview-plant'); await app.page.waitForFunction(() => document.getElementById('overview').hidden); return app; };
 
 test('Gleichzeitig im Projektordner arbeiten', { concurrency: parallel(4) }, async t => {
   const team = teamFlow(session, t, { hurry: true });
@@ -51,7 +53,7 @@ test('Gleichzeitig im Projektordner arbeiten', { concurrency: parallel(4) }, asy
       await turn(a); await a.click('#projectsButton'); await a.page.waitForSelector('.overview-busy');
       assert.match(await a.text('.overview-lock'), /^Jonas Sommer bearbeitet seit \d\d:\d\d$/);
       assert.equal(await a.text('.overview-card [data-project-action="open"]'), 'Ansehen');
-      await a.click('#overviewDetails [data-project-action="delete"]'); await a.page.waitForSelector('#confirmDialog[open]'); await a.click('#confirmAccept');
+      await press(a, '#overviewDetails [data-project-action="delete"]'); await a.page.waitForSelector('#confirmDialog[open]'); await a.click('#confirmAccept');
       await a.page.waitForFunction(() => /Jonas Sommer bearbeitet diese Anlage gerade/.test(document.getElementById('toastText').textContent));
       assert.ok(existsSync(plant(path)), 'eine geöffnete Anlage lässt sich nicht löschen');
     }),
@@ -79,7 +81,7 @@ test('Gleichzeitig im Projektordner arbeiten', { concurrency: parallel(4) }, asy
       await a.page.waitForSelector('.overview-kept button');
       assert.match(await a.text('.overview-kept'), /noch nicht im Projektordner.*NK, geändert heute/s);
       assert.equal(await chip(a), `${path}nicht erreichbar`);
-      await a.click('.overview-kept button'); await a.page.waitForFunction(() => document.getElementById('overview').hidden);
+      await press(a, '.overview-kept button'); await a.page.waitForFunction(() => document.getElementById('overview').hidden);
       assert.match(await a.network(), /^3 Knoten/);
       await a.tool('endpoint'); await a.plan(600, 650); await new Promise(done => setTimeout(done, 400));
       renameSync(`${path}-weg`, path);
@@ -102,8 +104,9 @@ test('Gleichzeitig im Projektordner arbeiten', { concurrency: parallel(4) }, asy
     }),
     team('Neustart gleich nach einem Absturz: Die eigene alte Sperre hält nicht auf', async (a, station, path, link) => {
       await begin(a, path); link.down = true; await a.tool('start'); await a.plan(200, 400); await state(a, 'Nur lokal gesichert');
-      link.down = false; await a.page.evaluate(() => sessionStorage.clear()); await a.page.reload({ waitUntil: 'load' });
-      await a.page.waitForSelector('.overview-kept button'); await a.click('.overview-kept button'); await conflict(a);
+      // Erst endet das Fenster, dann kommt die Verbindung zurück; sonst überträgt es selbst noch.
+      await a.page.evaluate(() => sessionStorage.clear()); await a.page.goto('about:blank'); link.down = false; await a.page.goto(a.url, { waitUntil: 'load' });
+      await press(a, '.overview-kept button'); await conflict(a);
       assert.match(await a.text('#conflictText'), /^Sie haben diese Anlage inzwischen an anderer Stelle geöffnet/);
       assert.deepEqual(await choices(a), ['Hier weiterbearbeiten', 'Als Kopie weiterführen', 'Anderen Stand laden']);
       await a.click('[data-conflict="take"]'); await saved(a);
@@ -155,7 +158,7 @@ test('Gleichzeitig im Projektordner arbeiten', { concurrency: parallel(4) }, asy
       await begin(a, path);
       const again = await station(lena); await use(again, path); await again.page.waitForSelector('.overview-lock');
       assert.match(await again.text('.overview-lock'), /^Von Ihnen an anderer Stelle geöffnet seit/);
-      await again.click('.overview-plant'); await notice(again, /^Sie haben diese Anlage seit \d\d:\d\d an anderer Stelle geöffnet/);
+      await press(again, '.overview-plant'); await notice(again, /^Sie haben diese Anlage seit \d\d:\d\d an anderer Stelle geöffnet/);
       await turn(again); await again.click('#lockTake'); await again.page.waitForFunction(() => document.getElementById('lockNotice').hidden);
       await turn(a); await notice(a, /an anderer Stelle geöffnet/);
       // Neuladen behält die eigene Sperre.
