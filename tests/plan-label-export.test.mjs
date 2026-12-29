@@ -5,7 +5,7 @@ import { createContext, runInContext } from 'node:vm';
 import '../src/editor-core.js';
 
 const pdfSource=readFileSync(new URL('../src/plan-pdf.js',import.meta.url),'utf8');
-const exportPlan = (context, background) => context.window.RohrRunnerPlanPdf.create({project:context.project,renderViewport:context.renderViewport,pdfPage:context.pdfPage,hasPlan:background,currentResult:context.project.lastResult,version:''},{sourceBytes:context.projectPdfBytes,edgePoints:context.edgePoints,riserMarkers:()=>[],layoutLabels:(scale,bounds)=>context.layoutNetworkLabels(bounds),format:context.format,calculationRows:context.calculationRows});
+const exportPdf = (context, background, part) => context.window.RohrRunnerPlanPdf.create({part,project:context.project,renderViewport:context.renderViewport,pdfPage:context.pdfPage,hasPlan:background,currentResult:context.project.lastResult,version:''},{sourceBytes:context.projectPdfBytes,edgePoints:context.edgePoints,riserMarkers:()=>[],layoutLabels:(scale,bounds)=>context.layoutNetworkLabels(bounds),format:context.format,calculationRows:context.calculationRows});
 
 // Aufbereitete Rohrstreckenzeilen wie aus csv-export.js.
 const pipeRows=lines=>[['Rohrstrecken (von der Kühlstelle zum Start)'],['Nr.','Von','Nach','Länge [m]','davon Zusatzlänge [m]','davon Steigleitung [m]','Saugleitung','Druckverlust SL [K]','Steigleitung Rohr','Steigleitung min. Geschwindigkeit [m/s]','Status'],...lines];
@@ -24,7 +24,10 @@ test('Plan-PDF führt alle Dimensionen lesbar und mehrseitig auf, auch mit Grund
     const sandbox={window:{PDFLib},PDFLib,project:{name:'Test',nodes,edges,settings:{},lastResult:{totalCoolingKW:0}},renderViewport:{width:1200,height:800},pdfPage:background?{rotate:0,view:[0,0,1200,800]}:null,pdfBytes:background?new Uint8Array([1]):null,projectPdfBytes:async()=>new Uint8Array([1]),baseScale:1,zoom:1,dirty:false,edgePoints:edge=>edge.points,layoutNetworkLabels:bounds=>{assert.ok(bounds.right>bounds.left);return{annotations:[{key:'dimension',text:'15×1 mm',x:10,y:15,leader:null},{key:'dimension',text:'18×1 mm',x:20,y:25,leader:{x:20,y:5}},{key:'length',text:'2,0 m',x:30,y:15,leader:null}],nodeLabels:new Map(),dimensionEntries:entries}},format:n=>String(n),document:{querySelector:()=>null}};
     sandbox.calculationRows=()=>pipeRows(entries.map((entry,i)=>[String(i+1),`Kühlstelle-${i}`,`T-${i}`,'5,00','0,00','0,00',entry.text,'0,10','','','OK']));
     runInContext(pdfSource,createContext(sandbox));
-    await exportPlan(sandbox,background);
+    await exportPdf(sandbox,background,'report');
+    const reportCount=pages.length;
+    await exportPdf(sandbox,background,'plan');
+    assert.equal(pages.length-reportCount,background?2:1,'PDF Rohrnetz enthält nur die Pläne');
     assert.equal(pages.at(-1).lines.filter(line=>line.thickness===.7).length,1,'nur die verlegte Dimension erhält eine Zuordnungslinie');
     assert.ok(pages.length>=3);
     const list=pages.slice(0,-1).flatMap(page=>page.text);
@@ -33,7 +36,7 @@ test('Plan-PDF führt alle Dimensionen lesbar und mehrseitig auf, auch mit Grund
       assert.deepEqual([...page.size],A4,'Bericht in A4 hochkant');
       for(const item of page.text){assert.ok(item.y>=20&&item.y<page.size[1]-40);assert.ok(item.x>=39&&item.x+font.widthOfTextAtSize(item.text,item.size)<=page.size[0]-39,item.text)}
     }
-    assert.ok(pages.at(background?-3:-2).text.some(item=>item.text===`Seite ${pages.length-(background?2:1)} von ${pages.length}`));
+    assert.ok(pages[reportCount-1].text.some(item=>item.text===`Seite ${reportCount} von ${reportCount}`));
   }
 });
 
@@ -45,15 +48,16 @@ test('Plan-PDF wird mit der eingebundenen PDF-Bibliothek erzeugt und geöffnet',
     const nodes=[{id:'a',name:'Start',type:'start',x:10,y:10},{id:'b',name:'Kühlstelle',type:'endpoint',x:100,y:10}],edge={id:'e',from:'a',to:'b',points:[{x:10,y:10},{x:100,y:10}]};
     Object.assign(context,{window:{PDFLib},project:{name:'Test',nodes,edges:[edge],settings:{},lastResult:{totalCoolingKW:2}},renderViewport:{width:1200,height:800},pdfPage:background?{rotate:0,view:[0,0,1200,800]}:null,pdfBytes:background?sourceBytes:null,projectPdfBytes:async()=>sourceBytes,baseScale:1,zoom:1,dirty:false,edgePoints:item=>item.points,layoutNetworkLabels:()=>({annotations:[],nodeLabels:new Map(),dimensionEntries:[{edge,text:'16×1 / 10×1 mm'}]}),format:n=>String(n),document:{querySelector:()=>null}});
     runInContext(pdfSource,context);
-    const bytes=await exportPlan(context,background),opened=await PDFLib.PDFDocument.load(bytes);
-    assert.equal(opened.getPageCount(),background?3:2,'mit Grundriss folgen beide Pläne');
-    assert.ok(Math.abs(opened.getPage(0).getWidth()-A4[0])<.1&&Math.abs(opened.getPage(0).getHeight()-A4[1])<.1);
-    for(const page of opened.getPages().slice(1))assert.ok(page.getWidth()>1190,'Pläne in A3 am Ende');
-    assert.equal(opened.getTitle(),'Test · Rohrnetz');
+    const open=async part=>PDFLib.PDFDocument.load(await exportPdf(context,background,part)),plan=await open('plan'),report=await open('report');
+    assert.equal(plan.getPageCount(),background?2:1,'mit Grundriss beide Pläne');
+    for(const page of plan.getPages())assert.ok(page.getWidth()>1190,'Pläne in A3');
+    assert.equal(plan.getTitle(),'Test · Rohrnetz');
+    assert.ok(report.getPages().every(page=>Math.abs(page.getWidth()-A4[0])<.1&&Math.abs(page.getHeight()-A4[1])<.1),'Bericht in A4');
+    assert.equal(report.getTitle(),'Test · Berechnung');
   }
 });
 
-test('Gesamtbericht enthält Vorgaben, Ergebnisse und Material; Steigleitung ist der Strecke zugeordnet', async () => {
+test('Berechnungsbericht enthält Vorgaben, Ergebnisse und Material; Steigleitung ist der Strecke zugeordnet', async () => {
   for (const current of [true, false]) {
     const pages = [], font = {widthOfTextAtSize: (text, size) => text.length * size * .5};
     const doc = {addPage(size) { const page = {size, text: [], circles: [], drawText(text, options) {this.text.push({text, ...options})}, drawLine() {}, drawRectangle() {}, drawCircle(options) {this.circles.push(options)}, drawPage() {}}; pages.push(page); return page; }, insertPage(index, size) { const page = this.addPage(size); pages.splice(index, 0, pages.pop()); return page; }, embedFont: async () => font, setTitle() {}, setCreator() {}, setProducer() {}, save: async () => new Uint8Array([1])};
@@ -65,7 +69,7 @@ test('Gesamtbericht enthält Vorgaben, Ergebnisse und Material; Steigleitung ist
     let calls = 0;
     const context = createContext({window: {PDFLib}});
     runInContext(pdfSource, context);
-    await context.window.RohrRunnerPlanPdf.create({project, currentResult: current ? project.lastResult : null}, {
+    for (const part of ['report', 'plan']) await context.window.RohrRunnerPlanPdf.create({part, project, currentResult: current ? project.lastResult : null}, {
       edgePoints: item => item.points, riserMarkers: () => globalThis.RohrRunnerEditor.riserMarkers(project, item => item.points), format: (number, digits) => Number(number).toFixed(digits),
       layoutLabels: () => ({annotations: [], nodeLabels: new Map(), dimensionEntries: []}),
       calculationRows: () => {calls++; return [['Auslegungsvorgaben'], ['Parameter', 'Wert', 'Einheit'], ['Verdampfung', '-10', '°C'], [], ...pipeRows([['1', 'Kühlstelle', 'Start', '9,00', '2,00', '4,00', '16×1 mm', '0,12', '15×1 mm', '7,30', 'OK']]), [], ['Hinweise'], ['Bewertung', 'Meldung'], ['Kritisch', 'Testmeldung']]},
@@ -100,7 +104,7 @@ test('Doppelte Steigleitung erscheint in Plan, Legende und Bericht mit beiden Ro
   const rows = [['Rohrstrecken (von der Kühlstelle zum Start)'],
     ['Nr.', 'Von', 'Nach', 'Länge [m]', 'davon Steigleitung [m]', 'Saugleitung', 'Steigleitung Rohr', 'Steigleitung min. Geschwindigkeit [m/s]', 'Steigleitung Ausführung', 'Steigleitung zweites Rohr', 'Steigleitung Teillast [kW]', 'Steigleitung bei Teillast [m/s]', 'Status'],
     ['1', 'K1', 'Start', '9,00', '4,00', '28 × 1,5 mm', '15 × 1 mm', '9,10', 'doppelt', '22 × 1 mm', '6,25', '8,40', 'OK']];
-  await context.window.RohrRunnerPlanPdf.create({project, currentResult: project.lastResult}, {
+  for (const part of ['report', 'plan']) await context.window.RohrRunnerPlanPdf.create({part, project, currentResult: project.lastResult}, {
     edgePoints: item => item.points, riserMarkers: () => globalThis.RohrRunnerEditor.riserMarkers(project, item => item.points), format: (number, digits) => Number(number).toFixed(digits),
     layoutLabels: () => ({annotations: [], nodeLabels: new Map(), dimensionEntries: []}), calculationRows: () => rows, materialRows: () => []});
   assert.ok(pages.at(-1).text.includes('S+') && !pages.at(-1).text.includes('S'));
@@ -111,23 +115,24 @@ test('Doppelte Steigleitung erscheint in Plan, Legende und Bericht mit beiden Ro
 });
 
 test('Plan-PDF benennt gedrehte Grundrisse, Kälteträger und fremde Buchstaben richtig', async () => {
-  const texts = async ({ rotate = 0, hasPlan = false, mode = 'refrigerant', name = 'Netz' }) => {
+  const texts = async ({ part = 'plan', rotate = 0, hasPlan = false, mode = 'refrigerant', name = 'Netz' }) => {
     const pages = [], winAnsi = /^[\u0020-\u007e\u00a0-\u00ff–—„“”‚‘’•…€ŠšŽžŒœŸƒˆ˜†‡‰‹›™]*$/;
     const font = { widthOfTextAtSize: (text, size) => { if (!winAnsi.test(text)) throw new Error('WinAnsi'); return text.length * size * .5; } };
     const page = () => { const item = { text: [], drawText(text) { font.widthOfTextAtSize(text, 1); this.text.push(text); }, drawLine() {}, drawRectangle() {}, drawCircle() {}, drawPage() {} }; return item; };
     const doc = { addPage() { const item = page(); pages.push(item); return item; }, insertPage(index) { const item = page(); pages.splice(index, 0, item); return item; }, embedFont: async () => font, setTitle() {}, setCreator() {}, setProducer() {}, embedPage: async () => ({}), save: async () => new Uint8Array([1]) };
     const context = createContext({ window: { PDFLib: { PDFDocument: { create: async () => doc, load: async () => ({ getPage: () => ({}) }) }, StandardFonts: {}, rgb: () => 0 } } });
     runInContext(pdfSource, context);
-    await context.window.RohrRunnerPlanPdf.create({ project: { name, nodes: [{ id: 'a', name: 'Start', type: 'start', x: 1, y: 1 }], edges: [], settings: { mode } }, renderViewport: { width: 100, height: 100 }, pdfPage: { rotate, view: [0, 0, 100, 100] }, hasPlan, currentResult: null, version: '' },
+    await context.window.RohrRunnerPlanPdf.create({ part, project: { name, nodes: [{ id: 'a', name: 'Start', type: 'start', x: 1, y: 1 }], edges: [], settings: { mode } }, renderViewport: { width: 100, height: 100 }, pdfPage: { rotate, view: [0, 0, 100, 100] }, hasPlan, currentResult: null, version: '' },
       { sourceBytes: async () => null, edgePoints: () => [], riserMarkers: () => [], layoutLabels: () => ({ annotations: [], nodeLabels: new Map() }), format: String, settingText: key => ({ secondaryFluid: 'Wasser', fluid: 'R134a' })[key] });
     return pages.map(item => item.text);
   };
   const upright = await texts({ hasPlan: true }), rotated = await texts({ hasPlan: true, rotate: 90 });
-  assert.equal(upright.length, 3); assert.ok(upright.at(-1).some(text => text.startsWith('Rohrnetz mit Grundriss')));
-  assert.equal(rotated.length, 2); assert.ok(!rotated.flat().some(text => text.includes('mit Grundriss')));
+  assert.equal(upright.length, 2); assert.ok(upright.at(-1).some(text => text.startsWith('Rohrnetz mit Grundriss')));
+  assert.equal(rotated.length, 1); assert.ok(!rotated.flat().some(text => text.includes('mit Grundriss')));
   assert.ok(rotated.at(-1).some(text => text.includes('ohne Grundriss ausgegeben')));
   assert.ok(upright.at(-1).includes('Leitung · Beschriftung SL / FL')); assert.ok(upright.at(-1).includes('Rohrnetz · Kältemittel R134a') || upright.flat().some(text => text.includes('Kältemittel R134a')));
   const secondary = await texts({ mode: 'secondary' });
   assert.ok(secondary.at(-1).includes('Leitung · Beschriftung VL / RL')); assert.ok(secondary.at(-1).includes('Rohrnetz · Kälteträgerkreis · Wasser'));
+  assert.ok((await texts({ part: 'report', mode: 'secondary' })).flat().some(text => text.includes('Kälteträgerkreis · Wasser')));
   assert.ok((await texts({ name: 'Łódź Çeşme ≥ 5 北' })).at(-1).includes('Lódz Çesme >= 5 ?'));
 });

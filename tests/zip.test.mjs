@@ -62,7 +62,7 @@ test('ZIP-Archiv unterstützt eine leere Dateiliste und begrenzt unzulässige Ei
   assert.throws(() => create([{ name: '', data: '' }]), /Dateiname darf nicht leer sein/);
 });
 
-test('Projektpaket enthält die vollständige Projektdatei und genau ein Rohrnetz-PDF', async () => {
+test('Projektpaket enthält die vollständige Projektdatei und beide PDF', async () => {
   const app = compactSource('src/app.js');
   const exportFunction = app.match(/  async function projectPackage\(\)\{[^\n]*\}/)?.[0];
   assert.ok(exportFunction, 'ZIP-Exportfunktion vorhanden');
@@ -76,7 +76,7 @@ test('Projektpaket enthält die vollständige Projektdatei und genau ein Rohrnet
       calculationCsv: () => 'Berechnung',
       materialCsv: () => 'Material',
       pdfBytes: withPdf ? new Uint8Array([1]).buffer : null,
-      planPdfBytes: async () => Uint8Array.from([7]),
+      pdfDocument: async part => Uint8Array.from([part === 'plan' ? 7 : 8]),
       RohrRunnerZip: { create }
     };
     runInNewContext(`${exportFunction}\nglobalThis.runExport=projectPackage`, sandbox);
@@ -86,8 +86,9 @@ test('Projektpaket enthält die vollständige Projektdatei und genau ein Rohrnet
     assert.ok(files.has('Testnetz-berechnung.csv'));
     assert.ok(files.has('Testnetz-materialliste.csv'));
     assert.ok(files.has('Testnetz-rohrnetz.pdf'));
-    assert.equal([...files.keys()].filter(name => name.endsWith('.pdf')).length, 1, 'beide Pläne stehen in einem PDF');
+    assert.equal([...files.keys()].filter(name => name.endsWith('.pdf')).length, 2, 'Rohrnetz und Berechnung getrennt');
     assert.equal([...files.get('Testnetz-rohrnetz.pdf')][0], 7);
+    assert.equal([...files.get('Testnetz-berechnung.pdf')][0], 8);
   }
 });
 

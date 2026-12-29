@@ -349,7 +349,8 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 
 .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid label{min-width:0}.form-grid select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
 .scale-readout>span{white-space:nowrap}.bottom-bar{gap:12px;white-space:nowrap;min-width:0;overflow:hidden}#selectionInfo{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.bottom-bar .coordinate{flex:none;margin:0}.bottom-right{flex:none}
-@media(max-width:1300px){.canvas-toolbar .crumb{display:none}.canvas-toolbar .canvas-actions{max-width:none;justify-content:flex-end}.bottom-note{display:none}}
+@media(max-width:1500px){.canvas-toolbar .crumb{display:none}.canvas-toolbar .canvas-actions{max-width:none;justify-content:flex-end}}
+@media(max-width:1300px){.bottom-note{display:none}}
 @media(max-width:1180px){.canvas-actions .btn-label{display:none}.canvas-actions .secondary{min-width:31px}}
 
 .endpoint-table-header small{display:block;margin-top:1px;color:#71858c;font-size:var(--fs-2xs)}
@@ -455,6 +456,7 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .result-title-row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-bottom:2px}
 .result-length{box-sizing:border-box;flex:none;padding-right:6px;text-align:right}
 .pipe-results,.riser-results{margin-top:14px}
+.standard-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.standard-actions .secondary{min-width:0;height:auto;min-height:31px;justify-content:center;text-align:center;white-space:normal}
 /* Arbeitsliste der Steigleitungen */
 .riser-count{margin:0 9px 0 auto;color:var(--label);font:var(--fs-xs) var(--sans)}
 .riser-count.open{color:var(--amber);font-weight:650}

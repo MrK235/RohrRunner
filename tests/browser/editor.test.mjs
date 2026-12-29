@@ -404,6 +404,40 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.click('#resetSettings');
       assert.equal(await app.value('[data-setting="minPartLoadPercent"]'), '25', 'Zurücksetzen stellt den Standard her');
     }),
+    sub('eigene Standardwerte gelten für neue Projekte und Zurücksetzen, nicht für bestehende', async app => {
+      await app.newProject();
+      await app.click('#tabCalculation');
+      const value = key => app.value(`[data-setting="${key}"]`), message = text => app.page.waitForFunction(expected => document.getElementById('toastText').textContent.includes(expected), {}, text);
+      assert.deepEqual(await app.page.$$eval('[data-setting="fluid"] option', options => options.map(option => option.textContent)), ['R134a', 'R404A', 'R407C', 'R448A', 'R449A', 'R452A', 'R513A', 'R744']);
+      assert.equal(await value('fluid'), 'R513A', 'die Sortierung ändert die Vorauswahl nicht');
+      assert.equal(await app.page.$eval('#clearStandard', button => button.disabled), true);
+      // Unzulässige Werte werden nicht zum Standard.
+      await app.setting('evaporationC', '');
+      await app.click('#saveStandard'); await message('Standard nicht gesetzt');
+      assert.equal(await app.text('#standardState'), 'WERKSVORGABEN');
+      await app.setting('evaporationC', '-8'); await app.setting('condensationC', '40'); await app.setting('usefulSuperheatK', '');
+      await app.page.select('[data-setting="fluid"]', 'R448A');
+      await app.click('#saveStandard'); await message('als Standard gesetzt');
+      assert.equal(await app.text('#standardState'), 'EIGENE WERTE');
+      await app.setting('evaporationC', '-20');
+      await app.click('#resetSettings');
+      assert.deepEqual([await value('evaporationC'), await value('usefulSuperheatK')], ['-8', '']);
+      // Der Standard für R448A gibt keine Drücke und Temperaturen für R744 vor.
+      await app.page.select('[data-setting="fluid"]', 'R744');
+      assert.deepEqual([await value('condensationC'), await value('designPressureBar')], ['5', '100']);
+      await app.click('#resetSettings');
+      assert.deepEqual([await value('fluid'), await value('condensationC'), await value('evaporationC')], ['R744', '5', '-8']);
+      await app.page.select('[data-setting="fluid"]', 'R513A');
+      assert.equal(await value('condensationC'), '40');
+      // Nach dem Neuladen übernimmt ein neues Projekt den Standard.
+      await app.page.reload({ waitUntil: 'load' }); await app.newProject();
+      assert.deepEqual([await value('fluid'), await value('evaporationC'), await value('condensationC')], ['R448A', '-8', '40']);
+      await app.click('#tabCalculation');
+      await app.click('#clearStandard'); await message('Werksvorgaben');
+      assert.deepEqual([await value('evaporationC'), await app.text('#standardState')], ['-8', 'WERKSVORGABEN'], 'das Projekt bleibt unverändert');
+      await app.click('#toastAction');
+      assert.deepEqual([await value('fluid'), await value('evaporationC'), await value('condensationC'), await value('usefulSuperheatK')], ['R448A', '-10', '45', '7']);
+    }),
     sub('Steigleitungszeichnung trägt die Eingabefelder und passt in jede Breite', async app => {
       await app.sample();
       await app.click('#tabTerminals');

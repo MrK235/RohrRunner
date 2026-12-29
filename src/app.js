@@ -71,13 +71,42 @@
     fluid,
     ...(fluid === 'R744' ? {condensationC: 5, designPressureBar: 100} : {})
   });
+  // Eigene Standardwerte gelten für neue Projekte und „Zurücksetzen“. Ältere Projekte ohne eine Angabe
+  // werden weiterhin mit den Werksvorgaben ergänzt, damit ihr Ergebnis gleich bleibt.
+  const STANDARD_STORAGE = 'rohrrunner.standardSettings.v1',
+    OPTIONAL_SETTINGS = ['usefulSuperheatK', 'minPartLoadPercent'];
+  function ownStandard() {
+    let stored = null;
+    try {
+      stored = JSON.parse(localStorage.getItem(STANDARD_STORAGE));
+    } catch {}
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return null;
+    const usable = ([key, factory]) => {
+      const value = stored[key];
+      if (typeof factory === 'number')
+        return Number.isFinite(value) || (value === null && OPTIONAL_SETTINGS.includes(key));
+      return [...document.querySelectorAll(`[data-setting="${key}"] option`)].some(option => option.value === value);
+    };
+    return Object.fromEntries(
+      Object.entries(defaults).map(([key, factory]) => [key, usable([key, factory]) ? stored[key] : factory])
+    );
+  }
+  const standardSettings = () => ownStandard() || {...defaults};
+  // Verflüssigung und Auslegungsdruck eines Standards passen nur innerhalb oder außerhalb von R744.
+  function standardFor(fluid) {
+    const own = ownStandard(),
+      factory = defaultsForFluid(fluid);
+    if (!own) return factory;
+    const {condensationC, designPressureBar} = (own.fluid === 'R744') === (fluid === 'R744') ? own : factory;
+    return {...own, fluid, condensationC, designPressureBar};
+  }
   const fresh = () => ({
     id: 'rr-' + crypto.randomUUID(),
     name: 'Neues Rohrnetz',
     nodes: [],
     edges: [],
     calibration: 0,
-    settings: {...defaults}
+    settings: standardSettings()
   });
   let project = fresh(),
     tool = 'select',
@@ -4525,7 +4554,9 @@
     exportFile('Berechnungs-CSV', '-berechnung.csv', 'text/csv;charset=utf-8', () => calculationCsv());
   const exportMaterialCsv = () =>
     exportFile('Material-CSV', '-materialliste.csv', 'text/csv;charset=utf-8', () => materialCsv());
-  const exportPlanPdf = () => exportFile('Rohrnetz-PDF', '-rohrnetz.pdf', 'application/pdf', () => planPdfBytes());
+  const exportPlanPdf = () => exportFile('PDF Rohrnetz', '-rohrnetz.pdf', 'application/pdf', () => pdfDocument('plan'));
+  const exportReportPdf = () =>
+    exportFile('PDF Berechnung', '-berechnung.pdf', 'application/pdf', () => pdfDocument('report'));
   const exportProject = () => exportFile('Projektpaket', '-projektpaket.zip', 'application/zip', projectPackage);
   // Liefert, was mit der Datei geschehen ist, oder '' bei Abbruch im Speicherdialog.
   async function download(content, name, type) {
@@ -4678,10 +4709,12 @@
       materials = materialCsv();
     if (calculation) files.push({name: `${base}-berechnung.csv`, data: calculation});
     if (materials) files.push({name: `${base}-materialliste.csv`, data: materials});
-    files.push({name: `${base}-rohrnetz.pdf`, data: await planPdfBytes()});
+    files.push({name: `${base}-rohrnetz.pdf`, data: await pdfDocument('plan')});
+    files.push({name: `${base}-berechnung.pdf`, data: await pdfDocument('report')});
     return RohrRunnerZip.create(files);
   }
   async function resetProject(skipConfirm = false) {
+    const standard = standardSettings();
     if (
       !skipConfirm &&
       (project.nodes.length ||
@@ -4689,7 +4722,7 @@
         pdfBytes ||
         project.name !== 'Neues Rohrnetz' ||
         project.calibration ||
-        Object.entries(settingsFromUI()).some(([key, value]) => value !== defaults[key]))
+        Object.entries(settingsFromUI()).some(([key, value]) => value !== standard[key]))
     ) {
       if (
         !(await confirmInApp(
@@ -4732,7 +4765,7 @@
     calibrationPending = false;
     stopPreviousCalculation();
     dirty = true;
-    applySettingsToUI({});
+    applySettingsToUI(project.settings);
     setProjectName(project.name);
     releasePdfStates();
     $('pageLabel').textContent = 'Netzwerk 01';
@@ -5175,7 +5208,7 @@
   // Temperaturvorgaben; dann werden sie ersetzt und genannt.
   function applyFluidDefaults(before, after) {
     if ((before === 'R744') === (after === 'R744')) return;
-    const values = defaultsForFluid(after),
+    const values = standardFor(after),
       labels = {condensationC: ['Verflüssigung', '°C'], designPressureBar: ['Auslegungsdruck', 'bar Ü']};
     for (const key of Object.keys(labels)) document.querySelector(`[data-setting="${key}"]`).value = values[key];
     toast(
@@ -5266,7 +5299,7 @@
     remember();
     const mode = document.querySelector('[data-setting="mode"]').value;
     for (const [k, v] of Object.entries({
-      ...defaultsForFluid(document.querySelector('[data-setting="fluid"]').value),
+      ...standardFor(document.querySelector('[data-setting="fluid"]').value),
       mode
     })) {
       const el = document.querySelector(`[data-setting="${k}"]`);
@@ -5275,7 +5308,7 @@
     const series = RohrKatalog.series.find(
       item => item.id === document.querySelector('[data-setting="secondaryPipeSeries"]').value
     );
-    if (series?.roughnessMicroM)
+    if (series?.roughnessMicroM && !ownStandard())
       document.querySelector('[data-setting="secondaryRoughnessMicroM"]').value = series.roughnessMicroM;
     syncCalculationMode();
     currentSettings = settingsFromUI();
@@ -5283,6 +5316,45 @@
     updateLengthDisplays();
     invalidate();
   };
+  function syncStandardState() {
+    const own = Boolean(ownStandard());
+    $('standardState').textContent = own ? 'EIGENE WERTE' : 'WERKSVORGABEN';
+    $('clearStandard').disabled = !own;
+  }
+  $('saveStandard').onclick = () => {
+    const settings = settingsFromUI(),
+      // Nur die Eingaben prüfen; das Netz selbst spielt für den Standard keine Rolle.
+      problem = RohrRunnerEngine.precheck({nodes: [], edges: []}, 1, settings).find(item => item.field);
+    if (problem) {
+      const input = document.querySelector(`[data-setting="${problem.field}"]`),
+        group = input?.closest('details:not([open])');
+      if (group) group.open = true;
+      toast(`Standard nicht gesetzt: ${problem.message}`, input);
+      input?.focus();
+      return;
+    }
+    try {
+      localStorage.setItem(STANDARD_STORAGE, JSON.stringify(settings));
+    } catch {
+      notifyError('Standardwerte konnten in diesem Browser nicht gespeichert werden.');
+      return;
+    }
+    syncStandardState();
+    toast('Aktuelle Werte als Standard gesetzt. Sie gelten für neue Projekte und „Zurücksetzen“.');
+  };
+  $('clearStandard').onclick = () => {
+    try {
+      localStorage.removeItem(STANDARD_STORAGE);
+    } catch {}
+    syncStandardState();
+    toast('Es gelten wieder die Werksvorgaben. Die Werte dieses Projekts sind unverändert.', null, {
+      label: 'Auch hier übernehmen',
+      run: () => $('resetSettings').click()
+    });
+  };
+  // Der Standard kann in einem anderen Fenster geändert worden sein.
+  window.addEventListener('storage', syncStandardState);
+  syncStandardState();
   function resetView() {
     cancelAnimationFrame(zoomFrame);
     zoomFrame = 0;
@@ -5663,9 +5735,11 @@
       [baseScale, zoom] = saved;
     }
   }
-  const planPdfBytes = () =>
+  // part: 'plan' für das Rohrnetz, 'report' für die Berechnung
+  const pdfDocument = part =>
     RohrRunnerPlanPdf.create(
       {
+        part,
         project,
         renderViewport,
         pdfPage,
@@ -5686,6 +5760,7 @@
       }
     );
   $('exportPlanPdf').onclick = exportPlanPdf;
+  $('exportReportPdf').onclick = exportReportPdf;
   $('calibrate').onclick = () => {
     if ($('calDialog').open) $('calDialog').close('cancel');
     $('calDialog').returnValue = '';

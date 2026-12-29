@@ -1,7 +1,8 @@
-/* Erstellt den Bericht in A4 und dahinter das Rohrnetz mit Schriftfeld in A3, bei geladenem Grundriss ohne und mit diesem. */
+/* Erstellt zwei getrennte Dokumente: das Rohrnetz mit Schriftfeld in A3, bei geladenem Grundriss ohne und mit diesem,
+   oder den Bericht zur Berechnung in A4. */
 (function (root) {
   'use strict';
-  // state: project, renderViewport, pdfPage, hasPlan, currentResult, version
+  // state: part ('plan' oder 'report'), project, renderViewport, pdfPage, hasPlan, currentResult, version
   // tools: sourceBytes, edgePoints, riserMarkers, layoutLabels, format, calculationRows, materialRows, settingText
   async function create(state, tools) {
     if (!root.PDFLib) throw new Error('PDF-Erstellung ist nicht verfügbar.');
@@ -10,11 +11,12 @@
     const {PDFDocument, rgb, StandardFonts} = root.PDFLib,
       vw = renderViewport?.width || 1200,
       vh = renderViewport?.height || 800;
+    const isReport = state.part === 'report';
     const rotation = (((pdfPage?.rotate || 0) % 360) + 360) % 360;
     const doc = await PDFDocument.create(),
       font = await doc.embedFont(StandardFonts.Helvetica),
       bold = await doc.embedFont(StandardFonts.HelveticaBold);
-    doc.setTitle(`${project.name || 'Rohrnetz'} · Rohrnetz`);
+    doc.setTitle(`${project.name || 'Rohrnetz'} · ${isReport ? 'Berechnung' : 'Rohrnetz'}`);
     doc.setCreator('RohrRunner');
     doc.setProducer('RohrRunner');
     // Helvetica kennt nur WinAnsi. Andere lateinische Buchstaben verlieren ihr Zusatzzeichen (ź wird z),
@@ -299,8 +301,11 @@
         });
       });
     };
-    for (const hasBackground of plans) await drawPlan(hasBackground);
-    // Bericht in A4 hochkant vor den Plänen, mit den Farben und Linien des Plans.
+    if (!isReport) {
+      for (const hasBackground of plans) await drawPlan(hasBackground);
+      return await doc.save();
+    }
+    // Bericht in A4 hochkant, mit den Farben und Linien des Plans.
     // Ergebnisse und Material stammen aus denselben aufbereiteten Zeilen wie die CSV-Ausgaben.
     const A4 = {w: 595.28, h: 841.89, x: 40, top: 768, bottom: 62},
       contentW = A4.w - 2 * A4.x,
@@ -345,12 +350,11 @@
         return lines;
       };
     const newSheet = () => {
-      // Vor den Plänen einfügen, damit diese am Ende bleiben.
-      sheet = doc.insertPage(reportPages.length, [A4.w, A4.h]);
+      sheet = doc.addPage([A4.w, A4.h]);
       reportPages.push(sheet);
       const name = wrap(project.name || 'Rohrnetz', contentW - 110, 10, bold);
       write(name.length > 1 ? `${name[0]} ...` : name[0], A4.x, A4.h - 44, 10, {face: bold});
-      write('Gesamtbericht', A4.x, A4.h - 44, 8.5, {color: muted, align: 'right', w: contentW});
+      write('Berechnungsbericht', A4.x, A4.h - 44, 8.5, {color: muted, align: 'right', w: contentW});
       line(A4.x, A4.w - A4.x, A4.h - 52, rule, 0.6);
       y = A4.top;
     };
@@ -605,7 +609,7 @@
 
     // Titelbereich
     newSheet();
-    write('Gesamtbericht', A4.x, y - 18, 20, {face: bold});
+    write('Berechnungsbericht', A4.x, y - 18, 20, {face: bold});
     y -= 34;
     write(`Rohrnetz · ${medium} · Stand ${stamp}`, A4.x, y - 6, 9, {color: muted});
     y -= 24;
@@ -749,8 +753,8 @@
           ],
           risers,
           hasDouble
-            ? 'Im Plan mit S, doppelte Steigleitungen mit S+ markiert. Die Markierung bezeichnet die Rohrstrecke, nicht die genaue Einbaulage. Doppelte Steigleitungen: Länge je Leitung, Rohr = kleine Leitung, zweites Rohr = große Leitung mit Ölsiphon.'
-            : 'Im Plan mit S markiert. Die Markierung bezeichnet die Rohrstrecke, nicht die genaue Einbaulage.'
+            ? 'Im PDF Rohrnetz mit S, doppelte Steigleitungen mit S+ markiert. Die Markierung bezeichnet die Rohrstrecke, nicht die genaue Einbaulage. Doppelte Steigleitungen: Länge je Leitung, Rohr = kleine Leitung, zweites Rohr = große Leitung mit Ölsiphon.'
+            : 'Im PDF Rohrnetz mit S markiert. Die Markierung bezeichnet die Rohrstrecke, nicht die genaue Einbaulage.'
         );
       table(
         'Rohrstrecken im Detail',
@@ -964,13 +968,13 @@
       heading('Materialliste');
       paragraph('Keine Materialpositionen vorhanden.');
     }
-    // Fußzeile erst am Ende, weil die Seitenzahl dann feststeht. Die Pläne folgen am Ende.
+    // Fußzeile erst am Ende, weil die Seitenzahl dann feststeht.
     reportPages.forEach((item, index) => {
       sheet = item;
       line(A4.x, A4.w - A4.x, 44, rule, 0.6);
       write('Technische Vorbemessung – keine Ausführungsfreigabe', A4.x, 32, 7.5, {color: muted});
       write(`RohrRunner ${version} · Stand ${stamp}`.replace(/\s+/g, ' '), A4.x, 21, 7.5, {color: muted});
-      write(`Seite ${index + 1} von ${reportPages.length + plans.length}`, A4.x, 32, 8, {align: 'right', w: contentW});
+      write(`Seite ${index + 1} von ${reportPages.length}`, A4.x, 32, 8, {align: 'right', w: contentW});
     });
     return await doc.save();
   }

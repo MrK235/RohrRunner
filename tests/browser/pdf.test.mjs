@@ -50,7 +50,7 @@ test('PDF und Direktstart', { concurrency: parallel(3) }, async t => {
         const doc = await PDFLib.PDFDocument.load(await blobs[0].arrayBuffer());
         return { size: blobs[0].size, pages: doc.getPageCount() };
       });
-      assert.equal(exported.pages, 3, 'Bericht, Plan ohne und Plan mit Grundriss');
+      assert.equal(exported.pages, 2, 'Plan ohne und Plan mit Grundriss');
       assert.ok(exported.size > 2000);
       await app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert');
       await app.page.reload({ waitUntil: 'load' });
@@ -67,38 +67,41 @@ test('PDF und Direktstart', { concurrency: parallel(3) }, async t => {
       await app.page.waitForSelector('#toast.error:popover-open');
       assert.equal(await app.network(), '4 Knoten · 3 Leitungen');
     }),
-    flow(session, t, 'Gesamtbericht zeigt Berechnung, Material und Steigleitung im Plan', async app => {
+    flow(session, t, 'PDF Rohrnetz zeigt nur den Plan, PDF Berechnung nur den Bericht', async app => {
       await app.sample();
       await app.click('.edge-card [data-edge-riser="enabled"]');
       await app.field('.edge-card [data-edge-riser="length"]', '4');
       await app.calculate();
-      const exportedPages = () => app.page.evaluate(async () => {
+      const exportedPages = button => app.page.evaluate(async id => {
         const original = URL.createObjectURL, blobs = [];
         URL.createObjectURL = blob => { blobs.push(blob); return original.call(URL, blob); };
         HTMLAnchorElement.prototype.click = () => {};
-        document.getElementById('exportPlanPdf').click();
+        document.getElementById(id).click();
         for (let i = 0; i < 200 && !blobs.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
         URL.createObjectURL = original;
         if (!blobs.length) throw Error(document.getElementById('toastText').textContent || 'PDF fehlt');
         const pdf = await pdfjsLib.getDocument({data: new Uint8Array(await blobs[0].arrayBuffer())}).promise, text = [];
         for (let i = 1; i <= pdf.numPages; i++) text.push((await (await pdf.getPage(i)).getTextContent()).items.map(item => item.str).join(' '));
         return text;
-      });
-      const pages = await exportedPages();
-      assert.match(pages.at(-1), /S = Steigleitung auf Strecke/);
-      const report = pages.slice(0, -1).join(' ');
-      assert.match(report, /Gesamtbericht/);
+      }, button);
+      const plan = await exportedPages('exportPlanPdf'), pages = await exportedPages('exportReportPdf');
+      assert.equal(plan.length, 1);
+      assert.match(plan[0], /S = Steigleitung auf Strecke/);
+      assert.doesNotMatch(plan[0], /Materialliste|Ergebnisübersicht/);
+      const report = pages.join(' ');
+      assert.doesNotMatch(report, /S = Steigleitung auf Strecke/);
+      assert.match(report, /Berechnungsbericht/);
       assert.match(report, /Steigleitungen/);
       assert.match(report, /Ergebnisübersicht/);
       assert.match(report, /Materialliste/);
       assert.match(report, /Saugleitung \(SL\)/);
-      assert.match(report, new RegExp(`Seite ${pages.length - 1} von ${pages.length}`));
+      assert.match(report, new RegExp(`Seite ${pages.length} von ${pages.length}`));
       await app.setting('mode', 'secondary');
       await app.calculate();
-      const secondary = await exportedPages();
-      assert.doesNotMatch(secondary.at(-1), /S = Steigleitung auf Strecke/);
-      assert.match(secondary.slice(0, -1).join(' '), /Steigleitungen werden im Kälteträgerkreis nicht berücksichtigt/);
-      assert.match(secondary.slice(0, -1).join(' '), /Materialliste/);
+      assert.doesNotMatch((await exportedPages('exportPlanPdf')).join(' '), /S = Steigleitung auf Strecke/);
+      const secondary = (await exportedPages('exportReportPdf')).join(' ');
+      assert.match(secondary, /Steigleitungen werden im Kälteträgerkreis nicht berücksichtigt/);
+      assert.match(secondary, /Materialliste/);
     }),
     flow(direct, t, 'Direktstart über file:// rechnet und zeigt Pläne', async app => {
       await app.sample();

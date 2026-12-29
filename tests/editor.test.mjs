@@ -27,12 +27,12 @@ test('Standard-Betriebspunkte sind je Kältemittel konsistent mit der Oberfläch
   // Eigene Werte bleiben beim Kältemittelwechsel stehen; nur R744 ersetzt Druck und Temperatur.
   const inputs={condensationC:{value:'38'},designPressureBar:{value:'25'},superheatK:{value:'12'}},messages=[];
   const source=app.split('\n').find(line=>line.startsWith('  function applyFluidDefaults('));
-  const apply=runInContext(`${definitions}\n${source}\napplyFluidDefaults`,createContext({toast:message=>messages.push(message),format:String,
+  const apply=runInContext(`${definitions}\nconst standardFor=defaultsForFluid;\n${source}\napplyFluidDefaults`,createContext({toast:message=>messages.push(message),format:String,
     document:{querySelector:selector=>inputs[selector.match(/"(\w+)"/)[1]]}}));
   apply('R513A','R448A');assert.equal(inputs.condensationC.value,'38');assert.equal(inputs.designPressureBar.value,'25');assert.equal(messages.length,0);
   apply('R448A','R744');assert.equal(inputs.condensationC.value,5);assert.equal(inputs.designPressureBar.value,100);assert.equal(inputs.superheatK.value,'12');
   assert.match(messages[0],/Verflüssigung.*Auslegungsdruck.*Rückgängig/);
-  assert.match(app,/resetSettings'\)\.onclick=.*defaultsForFluid\(document\.querySelector/);
+  assert.match(app,/resetSettings'\)\.onclick=.*standardFor\(document\.querySelector/);
 });
 
 test('frei definierbare Leistungen akzeptieren deutsche und internationale Dezimalwerte', () => {
@@ -377,7 +377,8 @@ test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente
   assert.doesNotMatch(html, /id="downloadProject"/);
   assert.match(html, /src="src\/zip\.js"/);
   assert.match(app, /RohrRunnerZip\.create\(files\)/);
-  assert.match(app, /planPdfBytes\(\)/);
+  assert.match(app, /pdfDocument\('plan'\)/);
+  assert.match(app, /pdfDocument\('report'\)/);
   assert.match(app, /vertical\?width:height/);
   assert.match(app, /document\.addEventListener\('click'.*\[data-close\]/s);
 

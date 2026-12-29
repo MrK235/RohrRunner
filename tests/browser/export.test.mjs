@@ -36,7 +36,8 @@ test('Export und Öffnen im Browser', { concurrency: parallel(4) }, async t => {
       await app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert');
       for (const [selector, name, label] of [
         ['#exportProject', 'Neues Rohrnetz-projektpaket.zip', 'Projektpaket'],
-        ['#exportPlanPdf', 'Neues Rohrnetz-rohrnetz.pdf', 'Rohrnetz-PDF'],
+        ['#exportPlanPdf', 'Neues Rohrnetz-rohrnetz.pdf', 'PDF Rohrnetz'],
+        ['#exportReportPdf', 'Neues Rohrnetz-berechnung.pdf', 'PDF Berechnung'],
         ['#exportCsv', 'Neues Rohrnetz-berechnung.csv', 'Berechnungs-CSV'],
         ['#exportMaterialsCsv', 'Neues Rohrnetz-materialliste.csv', 'Material-CSV']
       ]) {
@@ -51,7 +52,7 @@ test('Export und Öffnen im Browser', { concurrency: parallel(4) }, async t => {
     sub('fehlgeschlagene Exporte bleiben als Fehler stehen und nennen die Ausgabe', async app => {
       await app.sample(); await app.calculate();
       await app.page.evaluate(() => { URL.createObjectURL = () => { throw new Error('Testfehler'); }; });
-      for (const [selector, label] of [['#exportPlanPdf', 'Rohrnetz-PDF'], ['#exportCsv', 'Berechnungs-CSV'], ['#exportMaterialsCsv', 'Material-CSV'], ['#exportProject', 'Projektpaket']]) {
+      for (const [selector, label] of [['#exportPlanPdf', 'PDF Rohrnetz'], ['#exportReportPdf', 'PDF Berechnung'], ['#exportCsv', 'Berechnungs-CSV'], ['#exportMaterialsCsv', 'Material-CSV'], ['#exportProject', 'Projektpaket']]) {
         await app.page.$eval(selector, element => element.click());
         assert.equal(await message(app, new RegExp(`^${label} konnte nicht exportiert werden: Testfehler`)), true, label);
       }

@@ -21,7 +21,7 @@ flowchart LR
   App -. PDF-Bedienung .-> PDF[PDF.js / pdf-lib lokal]
 ```
 
-Die Berechnung läuft über `Worker`. Unter `file://` lädt die App das generierte Bundle als Script und startet es als Blob-Worker, ohne zusätzlichen Server. Unter HTTP(S) wird `src/worker.js` direkt gestartet. Wenn der Browser den Worker blockiert, fällt die App auf den Hauptthread zurück. PDF.js und pdf-lib sind separate Client-Bibliotheken; sie werden für PDF-Import, Darstellung und Ausgabe des Rohrnetz-PDF gebraucht.
+Die Berechnung läuft über `Worker`. Unter `file://` lädt die App das generierte Bundle als Script und startet es als Blob-Worker, ohne zusätzlichen Server. Unter HTTP(S) wird `src/worker.js` direkt gestartet. Wenn der Browser den Worker blockiert, fällt die App auf den Hauptthread zurück. PDF.js und pdf-lib sind separate Client-Bibliotheken; sie werden für PDF-Import, Darstellung und Ausgabe der PDF gebraucht.
 
 ## Komponenten
 
@@ -31,7 +31,7 @@ Die Berechnung läuft über `Worker`. Unter `file://` lädt die App das generier
 | `src/app.js` | UI-Ereignisse, Zeichnen/Ansicht, Undo, Import, Worker-Kommunikation und Ergebnisdarstellung |
 | `src/project-store.js` | IndexedDB-Zugriff mit Revisionen, Konflikterkennung und Sicherungsständen |
 | `src/csv-export.js` | Berechnungs- und Material-CSV |
-| `src/plan-pdf.js` | Rohrnetz-PDF: Gesamtbericht in A4 und Plan mit Schriftfeld in A3, bei geladenem Grundriss zusätzlich mit diesem |
+| `src/plan-pdf.js` | Zwei getrennte PDF: Rohrnetz als Plan mit Schriftfeld in A3, bei geladenem Grundriss zusätzlich mit diesem, und Berechnungsbericht in A4 |
 | `src/materials.js` | Ermittelt T-Stücke, Reduzierungen und Ölsiphons für die Materialliste |
 | `src/riser-figure.js` | Zeichnet die Steigleitung des Dialogs als SVG aus übergebenen Maßen und Bewertungen; liefert die Stellen für Eingabefelder und Wertetafeln |
 | `src/zip.js` | Schreibt und liest ZIP-Archive für Projektpakete ohne zusätzliche Laufzeitabhängigkeit |
@@ -81,8 +81,9 @@ Alle Ausgaben laufen über `exportFile` in `src/app.js`: Inhalt erzeugen, `downl
 
 | Ausgabe | Dateiname | Inhalt |
 | --- | --- | --- |
-| Projektpaket | `<Projekt>-projektpaket.zip` | `.rohrrunner`, Rohrnetz-PDF und bei aktueller Berechnung beide CSV-Dateien, unkomprimiert |
-| Rohrnetz-PDF | `<Projekt>-rohrnetz.pdf` | Gesamtbericht und Plan; im Paket unter demselben Namen |
+| Projektpaket | `<Projekt>-projektpaket.zip` | `.rohrrunner`, beide PDF und bei aktueller Berechnung beide CSV-Dateien, unkomprimiert |
+| PDF Rohrnetz | `<Projekt>-rohrnetz.pdf` | Plan ohne und bei geladenem Grundriss auch mit diesem; im Paket unter demselben Namen |
+| PDF Berechnung | `<Projekt>-berechnung.pdf` | Vorgaben, Ergebnisse und Materialliste; im Paket unter demselben Namen |
 | Berechnungs-CSV | `<Projekt>-berechnung.csv` | Vorgaben, Ergebnisse, Hinweise und Annahmen |
 | Material-CSV | `<Projekt>-materialliste.csv` | Positionen und Summen |
 | Projektdatei | `<Projekt>.rohrrunner` | Projekt mit eingebettetem Grundriss, aus der Projektliste |
