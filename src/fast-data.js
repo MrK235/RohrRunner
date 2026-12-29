@@ -34,6 +34,65 @@
       bubble: states.map(value => value.bubblePressurePa)
     };
   }
+  // Große Saugdruckverluste führen weit über die Gastabelle hinaus. Erst dann setzt diese Kurve deren Raster nach
+  // außen fort und berechnet Gaszustände bei Soll-Überhitzung, je Abfrage nur an den vier umliegenden Stützpunkten.
+  // Zwei davon liegen immer auf jeder Seite, deshalb hängt das Ergebnis nicht von früheren Abfragen ab.
+  function gasExtension(data, fluid, gasCurve, superheatK, highestPressurePa) {
+    const temperatures = [...gasCurve.temperatures],
+      logPressures = gasCurve.dew.map(p => Math.log(p)),
+      step = temperatures[1] - temperatures[0],
+      gases = new Map(),
+      ended = {push: false, unshift: false};
+    function extend(side, t) {
+      try {
+        const p = data.saturationAtTemperature(fluid, t).dewPressurePa;
+        temperatures[side](t);
+        logPressures[side](Math.log(p));
+      } catch {
+        ended[side] = true;
+      }
+    }
+    // Die vier Stützpunkte um den Druck; null, wo die Kurve endet und der Aufrufer CoolProp fragt.
+    function around(p) {
+      if (p > highestPressurePa) return null;
+      const logP = Math.log(p);
+      while (!ended.unshift && logP < logPressures[1]) extend('unshift', temperatures[0] - step);
+      while (!ended.push && logP > logPressures.at(-2)) extend('push', temperatures.at(-1) + step);
+      if (!(logP >= logPressures[1] && logP <= logPressures.at(-2))) return null;
+      const first = Math.max(0, position(logPressures, logP).i - 1),
+        logPs = logPressures.slice(first, first + 4);
+      return {temperatures: temperatures.slice(first, first + 4), at: values => inverse(logPs, values, logP)};
+    }
+    function gasAt(t) {
+      if (!gases.has(t)) {
+        let gas = null;
+        try {
+          gas = data.hydraulicPt(fluid, data.saturationAtTemperature(fluid, t).dewPressurePa, t + superheatK);
+        } catch {
+          /* Ohne diesen Stützpunkt rechnet der Aufrufer mit CoolProp. */
+        }
+        gases.set(t, gas);
+      }
+      return gases.get(t);
+    }
+    return {
+      dewK(p) {
+        const near = around(p);
+        return near && near.at(near.temperatures);
+      },
+      hydraulic(p, t) {
+        const near = around(p);
+        if (!near || Math.abs(t - near.at(near.temperatures) - superheatK) >= 0.02) return null;
+        const states = near.temperatures.map(gasAt);
+        if (states.includes(null)) return null;
+        return {
+          densityKgM3: Math.exp(near.at(states.map(gas => Math.log(gas.densityKgM3)))),
+          viscosityPaS: near.at(states.map(gas => gas.viscosityPaS)),
+          viscositySource: 'CoolProp-Stützpunkttabelle'
+        };
+      }
+    };
+  }
   const enthalpySuperheats = settings => [
     ...new Set([settings.superheatK, Number(settings.usefulSuperheatK) || settings.superheatK])
   ];
@@ -55,7 +114,7 @@
       data,
       fluid,
       evaporationK - 6 - Math.ceil(gasGlide),
-      evaporationK + Math.max(18, settings.suctionLimitK * 3 + 6),
+      evaporationK + Math.max(18, Math.min(5, settings.suctionLimitK) * 3 + 6),
       8 + Math.ceil(gasGlide / 3)
     );
     const liquidCurve = curve(
@@ -64,6 +123,13 @@
       liquidK - 6,
       condensationK + 4 + Math.ceil(liquidGlide),
       4 + Math.ceil(liquidGlide / 3)
+    );
+    const extension = gasExtension(
+      data,
+      fluid,
+      gasCurve,
+      settings.superheatK,
+      inverse(liquidCurve.temperatures, liquidCurve.dew, condensationK)
     );
     const startP = data.saturationAtTemperature(fluid, evaporationK).dewPressurePa;
     const upperP = Math.min(gasCurve.dew.at(-1), startP * 1.8);
@@ -113,10 +179,19 @@
         return {dewK: dewAt(p), bubbleK: inverse(gasCurve.bubble, gasCurve.temperatures, p)};
       if (inside(liquidCurve.dew, p) && inside(liquidCurve.bubble, p))
         return {dewK: inverse(liquidCurve.dew, liquidCurve.temperatures, p), bubbleK: bubbleAt(p)};
-      return data.saturationAtPressure(code, p);
+      const dewK = extension.dewK(p);
+      if (dewK === null) return data.saturationAtPressure(code, p);
+      return {
+        dewK,
+        // In der Saugleitung zählt nur der Taupunkt; die Blasentemperatur kostet hier eine CoolProp-Rechnung.
+        get bubbleK() {
+          return data.saturationAtPressure(code, p).bubbleK;
+        }
+      };
     };
     const hydraulicPt = (code, p, t) => {
-      if (code === fluid && Math.abs(t - liquidK) < 1e-8 && inside(liquidEnthalpyPressures, p)) {
+      const liquid = code === fluid && Math.abs(t - liquidK) < 1e-8;
+      if (liquid && inside(liquidEnthalpyPressures, p)) {
         const field = key =>
           linear(
             liquidEnthalpyPressures,
@@ -129,7 +204,8 @@
           viscositySource: 'CoolProp-Stützpunkttabelle'
         };
       }
-      if (code !== fluid || !inside(gasPressures, p)) return data.hydraulicPt(code, p, t);
+      if (code !== fluid || liquid) return data.hydraulicPt(code, p, t);
+      if (!inside(gasPressures, p)) return extension.hydraulic(p, t) || data.hydraulicPt(code, p, t);
       const sh = t - dewAt(p);
       if (!inside(superheats, sh)) return data.hydraulicPt(code, p, t);
       const {i, f} = position(gasPressures, p),
@@ -169,7 +245,6 @@
       settings.superheatK > 40 ||
       settings.subcoolingK < 1 ||
       settings.subcoolingK > 10 ||
-      settings.suctionLimitK > 5 ||
       (settings.fluid === 'R448A' && settings.condensationC - settings.subcoolingK > 50)
     )
       return data;
