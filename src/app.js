@@ -5900,12 +5900,22 @@
     }
     syncPersonButton();
   }
-  // Lebenszeichen für die Sperre des geöffneten Rohrnetzes.
+  // Lebenszeichen für die Sperre des geöffneten Rohrnetzes. Wartet das vorige noch, etwa auf einen langen
+  // Speichervorgang, entfällt dieses: Mehrere wartende würden sich stauen und das Speichern verdrängen.
+  let keeping = false;
   async function keepLock() {
     const {id} = project,
       target = store;
-    if (!target.shared || folder.state !== 'connected' || !projectHasBeenSaved || readOnly() || conflictId === id)
+    if (
+      keeping ||
+      !target.shared ||
+      folder.state !== 'connected' ||
+      !projectHasBeenSaved ||
+      readOnly() ||
+      conflictId === id
+    )
       return;
+    keeping = true;
     try {
       const holder = await target.lock(id);
       if (project.id !== id || store !== target) {
@@ -5915,6 +5925,8 @@
       else becomeReader(holder);
     } catch (error) {
       if (store === target) folderLost(error);
+    } finally {
+      keeping = false;
     }
   }
   // Sieht nach, ob eine nur gelesene oder von jemand anderem übernommene Anlage wieder frei ist.
@@ -6640,16 +6652,17 @@
     // Unter file:// darf der Browser keinen Worker starten; PDF.js nutzt dann das geladene Skript direkt.
     if (location.protocol === 'file:' && !window.pdfjsWorker) await loadScript('../vendor/pdfjs/pdf.worker.min.js');
     const nextBytes = bytes.slice(0),
-      task = pdfjsLib.getDocument({data: new Uint8Array(nextBytes.slice(0)), BinaryDataFactory: PdfDecoderFactory}),
-      nextPdf = await Promise.race([
-        task.promise,
-        new Promise((resolve, reject) =>
-          setTimeout(
-            () => reject(new Error('Der PDF-Dienst antwortet nicht. Seite neu laden und erneut versuchen.')),
-            30000
-          )
-        )
-      ]);
+      task = pdfjsLib.getDocument({data: new Uint8Array(nextBytes.slice(0)), BinaryDataFactory: PdfDecoderFactory});
+    let timer = 0;
+    const nextPdf = await Promise.race([
+      task.promise,
+      new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Der PDF-Dienst antwortet nicht. Seite neu laden und erneut versuchen.')),
+          30000
+        );
+      })
+    ]).finally(() => clearTimeout(timer));
     nextPdf.destroy = () => task.destroy();
     try {
       const page = await nextPdf.getPage(1),

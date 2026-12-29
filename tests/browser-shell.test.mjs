@@ -211,7 +211,7 @@ test('Projekt- und PDF-Import haben Größen- und Komplexitätsgrenzen', async (
   assert.match(app,/if\(bytes\.byteLength>MAX_PDF_BYTES\)throw new Error/);
   const load=app.slice(app.indexOf('async function preparePdfDocument('),app.indexOf("  $('openPdf')")).trim();
   const old={destroy:()=>{}},next={getPage:async()=>({getViewport:()=>({width:12000,height:800})}),destroy(){this.destroyed=true}};
-  const ctx={MAX_PDF_BYTES:25*1024*1024,setTimeout,window:{pdfjsLib:{}},location:{protocol:'https:'},PdfDecoderFactory:class{},pdfjsLib:{getDocument:()=>({promise:Promise.resolve(next),destroy:()=>{next.destroyed=true}})},pdf:old,pdfBytes:new ArrayBuffer(1),pdfName:'alt.pdf'};
+  const ctx={MAX_PDF_BYTES:25*1024*1024,setTimeout,clearTimeout,window:{pdfjsLib:{}},location:{protocol:'https:'},PdfDecoderFactory:class{},pdfjsLib:{getDocument:()=>({promise:Promise.resolve(next),destroy:()=>{next.destroyed=true}})},pdf:old,pdfBytes:new ArrayBuffer(1),pdfName:'alt.pdf'};
   const loadPdf=runInNewContext(`(()=>{${load};return loadPdfBytes})()`,ctx);
   await assert.rejects(loadPdf(new ArrayBuffer(10)),/PDF-Seite überschreitet/);
   assert.equal(ctx.pdf,old);assert.equal(ctx.pdfName,'alt.pdf');assert.equal(next.destroyed,true);
