@@ -1,5 +1,32 @@
 # Änderungsprotokoll
 
+# 1.5.1 — Geprüfte Steigleitungen und Grundriss in jeder Projektdatei
+
+**Steigleitungen**
+
+- Eine auffällige Steigleitung lässt sich im Dialog als geprüft bestätigen. Sie gilt dann als OK, und die Hinweise über den Ergebnissen entfallen. Die Feststellung bleibt am Eintrag, in CSV und PDF als „Geprüft“ stehen. Ändern sich Ausführung, Rohrgröße oder Länge oder werden die Werte schlechter, ist sie wieder zu prüfen. Die Bestätigung ist eine Entscheidung des Projektanten und kein Nachweis der Ölrückführung.
+
+**Projekte und Oberfläche**
+
+- „Neues Projekt“ öffnet auch vorhandene Projektdateien und Projektpakete, per Auswahl oder durch Ablegen. Die Schaltfläche „Öffnen“ in der Kopfzeile entfällt.
+- „Exportieren“ in der Kopfzeile heißt jetzt „ZIP Export“. Die Tastenkürzel stehen in der README statt in einem eigenen Fenster.
+
+**Gemeinsamer Projektordner (Vorschau, nur Desktop-App)**
+
+- Jede `.rohrrunner`-Datei enthält den Grundriss, auch die Sicherungsstände. Die PDF liegt weiterhin zusätzlich unter „Grundrisse“. Vorhandene Dateien erhalten den Grundriss beim nächsten Speichern.
+- Alle Arbeitsplätze gemeinsam aktualisieren: Version 1.5.0 braucht für die neuen Dateien bei großen Plänen viel Arbeitsspeicher.
+- Langes Speichern über eine langsame Verbindung gilt nicht mehr als abgebrochen und wird nicht von wartenden Zugriffen aufgehalten.
+- Exportierte `.rohrrunner`-Dateien nicht in Unterordnern eines Projekts ablegen; RohrRunner kann sie dort mit dem Original verwechseln.
+
+**Berechnung**
+
+- Netze mit großem Druckverlust in der Saugleitung, etwa durch ein viel zu kleines Rohr, rechnen in Sekunden statt in bis zu einer Minute.
+
+**Korrekturen**
+
+- Das Logo öffnet in der Desktop-App die GitHub-Seite im Standardbrowser.
+
+
 # 1.5.0 — Projektverwaltung mit Kunden, Projekten und Anlagen
 
 **Projektverwaltung**

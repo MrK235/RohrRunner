@@ -4,7 +4,7 @@
 
 RohrRunner ist eine lokale Browseranwendung zur grafischen Erfassung und technischen Vorbemessung von Kältemittelrohrnetzen. Auf einem PDF-Grundriss oder einer leeren Zeichenfläche entstehen rechtwinklige Leitungsnetze mit Start, Kühlstellen, Lasten und Betriebspunkten.
 
-**Version 1.5.0** · PWA · Tauri Desktop · Kein Build-Schritt · Keine npm-Laufzeitpakete · Lokale Projektverwaltung
+**Version 1.5.1** · PWA · Tauri Desktop · Kein Build-Schritt · Keine npm-Laufzeitpakete · Lokale Projektverwaltung
 
 [Webversion öffnen](https://mrk235.github.io/RohrRunner/) · [Downloads für Windows und Linux](https://github.com/MrK235/RohrRunner/releases/latest) · [Repository auf GitHub](https://github.com/MrK235/RohrRunner)
 
