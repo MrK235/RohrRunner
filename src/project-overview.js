@@ -196,8 +196,9 @@
 
   /* Verbindet die Übersicht mit der Oberfläche.
      load liefert den Bestand, helpers die Beschriftungen, act führt open, snapshot, export, rename und delete an
-     einem Rohrnetz aus, manage die Dialoge zu Kunden und Projekten, recover nennt Auswege nach einem Ladefehler. */
-  function create({load, helpers, act, manage, recover, people, me, currentId}) {
+     einem Rohrnetz aus, manage die Dialoge zu Kunden und Projekten, recover nennt Auswege nach einem Ladefehler, kept
+     die Rohrnetze mit Änderungen, die erst auf diesem Rechner gesichert sind. */
+  function create({load, helpers, act, manage, recover, people, me, currentId, kept = () => []}) {
     const $ = id => root.document.getElementById(id),
       state = {query: '', filter: {type: 'all'}, group: 'customer', done: false, selected: null, renaming: null};
     let entries = [],
@@ -318,11 +319,19 @@
                 {
                   type: 'button',
                   class: `overview-plant${words.length && plantMatches(plant, words) ? ' hit' : ''}`,
-                  title: `${plant.name} öffnen · ${plant.summary}`,
+                  title: `${plant.name} öffnen · ${plant.summary}${lockText(plant.record) && ` · ${lockText(plant.record)}`}`,
                   'data-focus-key': `plant:${plant.record.id}`,
                   onclick: () => act('open', plant.record)
                 },
-                plant.name
+                plant.name,
+                lockText(plant.record) &&
+                  el(
+                    'span',
+                    {class: 'overview-busy'},
+                    lockIcon(),
+                    el('span', {'aria-hidden': 'true'}, plant.record.lock.kuerzel),
+                    el('span', {class: 'visually-hidden'}, ` ${lockText(plant.record)}`)
+                  )
               )
             )
           )
@@ -341,6 +350,46 @@
         el('td', {class: 'overview-changed'}, changedText(entry.changed))
       );
     }
+    // Hinweis, dass jemand anderes die Anlage geöffnet hat; das eigene Fenster zählt nicht.
+    function lockText({lock}) {
+      if (!lock || lock.own) return '';
+      const since = lock.since ? ` seit ${changedText(lock.since).replace(/^heute /, '')}` : '';
+      if (lock.me) return `Von Ihnen an anderer Stelle geöffnet${since}`;
+      return `${lock.name || 'Anderer Arbeitsplatz'}${lock.stale ? ' meldet sich nicht mehr, geöffnet' : ' bearbeitet'}${since}`;
+    }
+    function lockIcon() {
+      const icon = root.document.createElementNS('http://www.w3.org/2000/svg', 'svg'),
+        use = root.document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      icon.setAttribute('class', 'icon');
+      icon.setAttribute('aria-hidden', 'true');
+      use.setAttribute('href', '#i-lock');
+      icon.append(use);
+      return icon;
+    }
+    const keptNotice = () =>
+      kept().length > 0 &&
+      el(
+        'div',
+        {class: 'overview-kept'},
+        el('b', {}, 'Auf diesem Rechner gesichert, noch nicht im Projektordner'),
+        kept().map(entry =>
+          el(
+            'div',
+            {},
+            el('span', {}, `${entry.name || 'Rohrnetz'}, geändert ${changedText(entry.savedAt)}`),
+            el(
+              'button',
+              {
+                type: 'button',
+                class: 'secondary',
+                'data-focus-key': `kept:${entry.id}`,
+                onclick: () => act('open', entry)
+              },
+              'Öffnen'
+            )
+          )
+        )
+      );
     const link = (label, key, onclick) =>
       el('button', {type: 'button', class: 'overview-link', 'data-focus-key': key, onclick}, label);
     const HEADERS = ['Nummer', 'Projekt', 'Anlagen', 'Bearbeiter', 'Status', 'Geändert'];
@@ -420,7 +469,7 @@
             )
           )
         );
-      redraw($('overviewList'), sections);
+      redraw($('overviewList'), [keptNotice(), ...sections]);
     }
 
     const ACTIONS = [
@@ -510,7 +559,7 @@
           'data-focus-key': `open:${record.id}`,
           onclick: () => act('open', record)
         },
-        'Öffnen'
+        lockText(record) && !record.lock.stale && !record.lock.me ? 'Ansehen' : 'Öffnen'
       );
     function plantCard({record, name, summary, result, snapshots}) {
       return el(
@@ -523,6 +572,7 @@
           openButton(record, true)
         ),
         el('span', {class: 'overview-status', 'data-status': result.state}, result.label),
+        lockText(record) && el('span', {class: 'overview-lock'}, lockIcon(), lockText(record)),
         recordActions(record, false),
         snapshots.length > 0 &&
           el(
@@ -700,7 +750,7 @@
       try {
         const inventory = await load();
         if (run !== loading) return;
-        const next = inventory.shared ? JSON.stringify(inventory) : '';
+        const next = inventory.shared ? JSON.stringify([inventory, kept()]) : '';
         if (quiet && next && next === signature) return;
         signature = next;
         problems = inventory.problems || [];
@@ -716,6 +766,7 @@
         $('overviewDetails').hidden = true;
         $('overviewSummary').textContent = '';
         $('overviewList').replaceChildren(
+          ...[keptNotice()].filter(Boolean),
           el(
             'div',
             {class: 'overview-empty'},

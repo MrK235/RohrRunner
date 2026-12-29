@@ -31,6 +31,7 @@ const APP_SHELL = [
   './src/project-form.js',
   './src/project-store.js',
   './src/folder-store.js',
+  './src/folder-buffer.js',
   './src/folder-setup.js',
   './src/csv-export.js',
   './src/plan-pdf.js',

@@ -210,7 +210,7 @@ const switchHarness=(app,overrides={})=>{
   const nodes={calculate:{disabled:true,innerHTML:''},projectName:{value:'Alt'},pageLabel:{textContent:''},emptyState:block(),
     results:block(),materials:block(),issues:block(),resultNotices:block(),calculationError:block(),exportCsv:block(),exportMaterialsCsv:block()};
   const ctx={clearInterval:()=>{},clearTimeout:()=>{},cancelAnimationFrame:()=>{},scheduleSave:{timer:0},pending:new Map([[3,{}]]),$:id=>nodes[id],
-    store:{get:async id=>id==='new'?{id:'new',settings:{},nodes:[],edges:[],revision:4}:null},revisions:new Map(),channel:null,windowId:'w',hideOverview(){},focusStage(){},assignment:null,syncAssignment(){},conflictId:null,clearConflict(){},uid:()=>'pdf-1',currentPdfState:()=>({}),persistProject:async()=>{},
+    store:{get:async id=>id==='new'?{id:'new',settings:{},nodes:[],edges:[],revision:4}:null},revisions:new Map(),channel:null,windowId:'w',hideOverview(){},focusStage(){},assignment:null,syncAssignment(){},conflictId:null,clearConflict(){},syncAccess(){},stopSaveTimers(){},setSaveState(){},holders:new Map(),attempts:new Map(),placedPlans:new Set(),folder:{path:''},uid:()=>'pdf-1',currentPdfState:()=>({}),persistProject:async()=>{},
     canvas:{},zoomFrame:0,migrateTerminalRisers:()=>{},defaults:{},document:{querySelector:()=>null},renderAll:()=>{},updateScale:()=>{},fitSurface:()=>{},
     settingsFromUI:()=>({}),showResult:()=>{},clearResultsView:()=>{nodes.results.dataset.hasResult='';nodes.results.innerHTML='Berechnung starten'},
     invalidate:()=>{},syncCsvButtons:()=>{},localStorage:{setItem:()=>{}},notifyError:message=>{ctx.error=message},updateHistoryButtons:()=>{},setProjectName:name=>{nodes.projectName.value=name},applySettingsToUI:()=>{},releasePdfStates:()=>{},...overrides};
@@ -249,13 +249,13 @@ test('Ungültiges PDF bricht den Projektwechsel vor jeder Zustandsänderung ab',
 });
 
 test('Speichervorgänge laufen nacheinander und vermischen keine Projekte', async () => {
-  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  function persistProject('),app.indexOf('  async function requestPersistentStorage(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  const attempts=new Map()'),app.indexOf('  async function requestPersistentStorage(')).trim();
   const writes=[],releases=[],conflicts=[];
   const ctx={$:()=>({value:''}),settingsFromUI:()=>({}),clone:value=>JSON.parse(JSON.stringify(value)),nothingToSave:()=>false,setSaveState(){},
-    projectPdfBytes:async()=>null,requestPersistentStorage(){},channel:null,revisions:new Map([['A',7]]),showConflict:()=>conflicts.push('A'),
+    projectPdfBytes:async()=>null,requestPersistentStorage(){},channel:null,readOnly:()=>false,folder:{path:''},crypto:{randomUUID:()=>'v'},revisions:new Map([['A',7]]),showConflict:()=>conflicts.push('A'),
     store:{hasPdf:async()=>false,save:(value,{revision,changedBy})=>new Promise((resolve,reject)=>{assert.equal(changedBy.name,'Test Person');writes.push(`${value.id}:start:${revision}`);releases.push(error=>{writes.push(value.id+':end');error?reject(error):resolve(8)})})},
     currentPerson:()=>({id:'b',name:'Test Person',kuerzel:'TP'}),Uint8Array,refreshOverview(){},Promise};
-  const api=runInNewContext(`(()=>{let project={id:'A',nodes:[1]},pdfName='',pdfKey=null,projectHasBeenSaved=true,conflictId=null,saveQueue=Promise.resolve();${source};return {persistProject,set:p=>{project=p}}})()`,ctx);
+  const api=runInNewContext(`(()=>{let project={id:'A',nodes:[1]},pdfName='',pdfKey=null,pdfBytes=null,lockedId=null,projectHasBeenSaved=true,conflictId=null,saveQueue=Promise.resolve();${source};return {persistProject,set:p=>{project=p}}})()`,ctx);
   const wait=()=>new Promise(resolve=>setTimeout(resolve,5));
   const first=api.persistProject();api.set({id:'B',nodes:[2]});const second=api.persistProject();
   await wait();assert.deepEqual(writes,['A:start:7'],'zweiter Schreibvorgang startet vor Ende des ersten');

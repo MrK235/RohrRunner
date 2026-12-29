@@ -43,7 +43,7 @@ pub struct Entry {
     pub path: String,
     pub modified: f64,
     pub size: u64,
-    /// Inhalt der Kopfdateien; bei allen anderen Dateien leer.
+    /// Inhalt der Kopfdateien und Bearbeitungssperren; bei allen anderen Dateien leer.
     pub text: Option<String>,
 }
 
@@ -52,6 +52,8 @@ pub struct Scan {
     pub entries: Vec<Entry>,
     /// Verzeichnisse und Kopfdateien, die sich nicht lesen ließen.
     pub problems: Vec<String>,
+    /// Uhrzeit des Servers in Millisekunden, falls Bearbeitungssperren vorhanden sind.
+    pub now: Option<f64>,
 }
 
 #[derive(Serialize, Default, Debug)]
@@ -90,6 +92,16 @@ fn temporary(directory: &Path, name: &str) -> PathBuf {
         .map(|age| age.subsec_nanos())
         .unwrap_or(0);
     directory.join(format!(".{name}.{}-{number}-{nonce}.tmp", std::process::id()))
+}
+
+/// Uhrzeit des Servers, abgelesen an einer eben angelegten Datei.
+fn server_time(directory: &Path) -> io::Result<SystemTime> {
+    let probe = temporary(directory, "uhr");
+    let now = fs::write(&probe, b"")
+        .and_then(|()| fs::metadata(&probe))
+        .and_then(|data| data.modified());
+    let _ = fs::remove_file(&probe);
+    now
 }
 
 /// Ersetzt die Zieldatei. Unter Windows scheitert das kurzzeitig, solange jemand sie gerade liest.
@@ -270,12 +282,7 @@ impl Folder {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(text(error)),
         };
-        let probe = temporary(lock.parent().unwrap_or(&lock), "uhr");
-        let now = fs::write(&probe, b"")
-            .and_then(|()| fs::metadata(&probe))
-            .and_then(|data| data.modified());
-        let _ = fs::remove_file(&probe);
-        let now = now.map_err(text)?;
+        let now = server_time(lock.parent().unwrap_or(&lock)).map_err(text)?;
         Ok(Some(now.duration_since(changed).unwrap_or_default().as_secs_f64()))
     }
 
@@ -327,6 +334,10 @@ impl Folder {
             result.problems.extend(part.problems);
         }
         result.entries.sort_by(|a, b| a.path.cmp(&b.path));
+        // Nur mit der Uhr des Servers lässt sich beurteilen, wie alt eine Bearbeitungssperre ist.
+        if result.entries.iter().any(|entry| entry.path.ends_with(&format!("/{LOCK_SUFFIX}"))) {
+            result.now = server_time(&root).ok().map(millis);
+        }
         Ok(result)
     }
 
@@ -349,8 +360,9 @@ impl Folder {
                 continue;
             }
             let header = HEADERS.contains(&name.as_str());
+            let lock = name == LOCK_SUFFIX;
             let lower = name.to_lowercase();
-            if !kind.is_file() || !(header || lower.ends_with(".rohrrunner") || lower.ends_with(".pdf") || name == LOCK_SUFFIX) {
+            if !kind.is_file() || !(header || lower.ends_with(".rohrrunner") || lower.ends_with(".pdf") || lock) {
                 continue;
             }
             let Ok(data) = entry.metadata() else { continue };
@@ -363,6 +375,9 @@ impl Folder {
                         None
                     }
                 }
+            } else if lock && data.len() <= MAX_HEADER_BYTES {
+                // Bearbeitungssperren ändern sich laufend und dürfen jederzeit verschwinden.
+                fs::read_to_string(entry.path()).ok()
             } else {
                 None
             };
@@ -534,6 +549,22 @@ mod tests {
         assert_eq!(folder.scan().unwrap().entries[5].text.as_deref(), Some("\"neu\""), "Änderungen erscheinen sofort");
         fs::write(temp.0.join("K/P/projekt.json"), [0xff, 0xfe]).unwrap();
         assert_eq!(folder.scan().unwrap().problems, ["K/P/projekt.json"]);
+    }
+
+    #[test]
+    fn scan_reads_editing_locks_with_the_time_of_the_server() {
+        let temp = Temp::new("bearbeitung");
+        let folder = temp.folder();
+        fs::create_dir_all(temp.0.join("K/P/A")).unwrap();
+        folder.write("K/P/A/anlage.json", b"{}").unwrap();
+        assert!(folder.scan().unwrap().now.is_none(), "ohne Sperre entsteht keine Prüfdatei");
+        folder.write("K/P/A/sperre.json", b"\"wer\"").unwrap();
+        folder.create_new("K/P/A/anlage.sperre.json", b"kurz").unwrap();
+        let scan = folder.scan().unwrap();
+        let lock = &scan.entries[1];
+        assert_eq!((scan.entries.len(), lock.path.as_str(), lock.text.as_deref()), (2, "K/P/A/sperre.json", Some("\"wer\"")));
+        assert!((scan.now.unwrap() - lock.modified).abs() < 60_000.0);
+        assert!(temp.names().iter().all(|name| !name.ends_with(".tmp")));
     }
 
     #[test]

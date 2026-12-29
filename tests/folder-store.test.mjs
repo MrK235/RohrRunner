@@ -1,25 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, renameSync, cpSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, cpSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { webcrypto } from 'node:crypto';
 import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 import { folderBackend, removeFolder, temporaryFolder } from './helpers/folder-backend.mjs';
 
-const context = { console, crypto: webcrypto, setTimeout, TextEncoder, TextDecoder, Error };
+const context = { console, crypto: webcrypto, setTimeout, clearTimeout, TextEncoder, TextDecoder, Error };
 context.globalThis = context;
 createContext(context);
-for (const file of ['project-model', 'project-store', 'folder-store']) runInContext(readFileSync(new URL(`../src/${file}.js`, import.meta.url), 'utf8'), context);
-const { RohrRunnerFolderStore: Folder, RohrRunnerModel: Model } = context;
+for (const file of ['project-model', 'project-store', 'folder-store', 'folder-buffer']) runInContext(readFileSync(new URL(`../src/${file}.js`, import.meta.url), 'utf8'), context);
+const { RohrRunnerFolderStore: Folder, RohrRunnerFolderBuffer: Buffer, RohrRunnerModel: Model } = context;
 const plain = value => JSON.parse(JSON.stringify(value));
 
 const summarize = record => ({ terminals: record.nodes.length });
 const net = (id, name, extra = {}) => ({ id, name, nodes: [{ id: 's', type: 'start', x: 1, y: 1 }], edges: [], settings: { fluid: 'R448A' }, calibration: 0.05, ...extra });
 const names = path => readdirSync(path).sort();
 // Ein Arbeitsplatz: eigener Speicher und eigene Verbindung zum gemeinsamen Ordner.
-async function station(path, { delay = 0, name = 'Lena Brandt', kuerzel = 'LB', now } = {}) {
-  const backend = folderBackend({ delay }), person = { id: `b-${kuerzel}`, name, kuerzel }, store = Folder.create(backend, { summarize, person: () => person, ...(now && { now }) });
-  await store.connect(path);
+async function station(path, { delay = 0, name = 'Lena Brandt', kuerzel = 'LB', now, wrap = backend => backend } = {}) {
+  const backend = wrap(folderBackend({ delay })), person = { id: `b-${kuerzel}`, name, kuerzel }, store = Folder.create(backend, { summarize, person: () => person, ...(now && { now }) });
+  await store.connect(path, { create: true });
   return { store, backend, person };
 }
 const within = (name, run) => test(name, async t => { const path = await temporaryFolder(); try { await run(path, t); } finally { await removeFolder(path); } });
@@ -238,4 +238,191 @@ within('Ein Ordner aus einer neueren Version wird nicht angefasst', async path =
   writeFileSync(join(path, 'rohrrunner-ordner.json'), '{"version":2}');
   await assert.rejects(Folder.create(folderBackend(), {}).connect(path), /neueren RohrRunner-Version/);
   await assert.rejects(Folder.create(folderBackend(), {}).connect(join(path, 'fehlt')), /nicht gefunden/);
+});
+
+// Bearbeitungssperren
+const jonas = { name: 'Jonas Sommer', kuerzel: 'JS' }, age = (file, seconds) => utimesSync(file, new Date(Date.now() - seconds * 1000), new Date(Date.now() - seconds * 1000));
+const locked = (promise, pattern = /Lena Brandt bearbeitet diese Anlage gerade/) => assert.rejects(promise, error => error.name === 'LockedError' && pattern.test(error.message));
+
+within('Bearbeitungssperre: Einer bearbeitet, alle anderen sehen ihn und ändern nichts', async path => {
+  const a = await station(path), b = await station(path, jonas); const { project } = await sample(a.store);
+  const lock = join(path, 'Musterkauf Handels KG', '2026-014 Umbau Filiale Nord', 'NK-Verbund', 'sperre.json');
+  assert.equal(await a.store.lock('nk'), null);
+  const holder = plain(await b.store.lock('nk'));
+  assert.deepEqual([holder.name, holder.kuerzel, holder.own, holder.me, holder.stale], ['Lena Brandt', 'LB', false, false, false]);
+  assert.ok(Math.abs(holder.since - Date.now()) < 5000);
+  assert.deepEqual(plain(await b.store.lock('nk', { take: true })).name, 'Lena Brandt', 'eine lebende Sperre lässt sich nicht übernehmen');
+  await locked(b.store.save(net('nk', 'NK-Verbund', { calibration: 9 }), { revision: 1 }));
+  await locked(b.store.save(net('nk', 'NK-Verbund', { calibration: 9 })));
+  await locked(b.store.rename('nk', 'Anders')); await locked(b.store.assign('nk', project.id, { name: 'Anders' })); await locked(b.store.remove('nk'));
+  await b.store.snapshot('nk');
+  const stock = await b.store.inventory();
+  assert.deepEqual([stock.plants[0].lock.name, stock.plants[0].lock.own, stock.problems.length], ['Lena Brandt', false, 0]);
+  assert.equal((await a.store.inventory()).plants[0].lock.own, true);
+  assert.equal((await b.store.get('nk')).calibration, 0.05, 'lesen geht immer');
+  assert.equal(await a.store.save(net('nk', 'NK-Verbund', { calibration: 2 }), { revision: 1 }), 2);
+  assert.deepEqual([(await b.store.status('nk')).revision, (await b.store.status('nk')).holder.name], [2, 'Lena Brandt']);
+  await a.store.rename('nk', 'NK 1');
+  assert.equal(existsSync(lock), false); assert.equal((await b.store.status('nk')).holder.name, 'Lena Brandt', 'die Sperre zieht beim Umbenennen mit um');
+  await b.store.unlock('nk'); assert.equal((await b.store.status('nk')).holder.name, 'Lena Brandt', 'eine fremde Sperre bleibt');
+  await a.store.unlock('nk');
+  assert.equal((await b.store.status('nk')).holder, null);
+  assert.equal(await b.store.lock('nk'), null);
+  await b.store.remove('nk');
+  assert.equal(await a.store.status('nk'), null);
+  assert.ok(!names(join(path, '_Papierkorb', names(join(path, '_Papierkorb'))[0])).includes('sperre.json'));
+});
+
+within('Beim gleichzeitigen Öffnen erhält genau einer die Anlage', async path => {
+  const stations = await Promise.all(Array.from({ length: 6 }, (_, i) => station(path, { delay: 2, name: `Person ${i}`, kuerzel: `P${i}` })));
+  await stations[0].store.save(net('n', 'Netz'));
+  for (let round = 0; round < 6; round++) {
+    const results = await Promise.all(stations.map(({ store }) => store.lock('n'))), winner = results.indexOf(null);
+    assert.equal(results.filter(result => result === null).length, 1, `Runde ${round}`);
+    for (const [i, result] of results.entries()) if (i !== winner) assert.equal(result.name, `Person ${winner}`);
+    await stations[winner].store.unlock('n');
+  }
+});
+
+within('Ohne Lebenszeichen darf ein anderer übernehmen, der frühere Inhaber merkt es', async path => {
+  const a = await station(path), b = await station(path, jonas), lock = join(path, '_Ohne Kunde', 'Netz', 'sperre.json');
+  await a.store.save(net('n', 'Netz'), { hold: true });
+  assert.ok(existsSync(lock), 'ein neues Rohrnetz ist von Anfang an gesperrt');
+  const since = JSON.parse(readFileSync(lock, 'utf8')).seit;
+  age(lock, 280); assert.equal((await b.store.lock('n', { take: true })).stale, false, 'vor Ablauf von fünf Minuten nicht');
+  assert.equal(await a.store.lock('n'), null);
+  assert.ok(Date.now() - statSync(lock).mtimeMs < 5000, 'das Lebenszeichen erneuert die Sperre');
+  assert.equal(JSON.parse(readFileSync(lock, 'utf8')).seit, since, 'der Beginn bleibt stehen');
+  age(lock, 320);
+  assert.equal((await b.store.lock('n')).stale, true, 'übernommen wird nur auf Wunsch');
+  assert.equal((await b.store.inventory()).plants[0].lock.stale, true);
+  assert.equal(await b.store.lock('n', { take: true }), null);
+  assert.equal((await a.store.lock('n')).name, 'Jonas Sommer');
+  await locked(a.store.save(net('n', 'Netz', { calibration: 7 }), { revision: 1, hold: true }), /Jonas Sommer bearbeitet/);
+  await a.store.unlock('n');
+  assert.equal((await b.store.status('n')).holder.own, true);
+});
+
+within('Dieselbe Person kann an anderer Stelle sofort weiterarbeiten; unlesbare Sperren laufen ab', async path => {
+  const a = await station(path), again = await station(path), lock = join(path, '_Ohne Kunde', 'Netz', 'sperre.json');
+  await a.store.save(net('n', 'Netz'), { hold: true });
+  assert.deepEqual([(await again.store.lock('n')).me, (await again.store.lock('n')).own], [true, false]);
+  await locked(again.store.save(net('n', 'Netz', { calibration: 3 }), { revision: 1 }), /an anderer Stelle geöffnet/);
+  assert.equal(await again.store.lock('n', { take: true }), null);
+  assert.equal((await a.store.lock('n')).me, true);
+  writeFileSync(lock, '{"kenn');
+  assert.deepEqual([(await a.store.lock('n', { take: true })).name, (await a.store.inventory()).problems.length], ['', 0]);
+  age(lock, 400); assert.equal(await a.store.lock('n', { take: true }), null);
+});
+
+// Ausfall des Netzlaufwerks
+const offline = 'Verbindung verloren';
+// Lässt ab dem n-ten Zugriff alles scheitern. done: Der erste davon wird noch ausgeführt, nur die Antwort fehlt.
+const breaker = () => {
+  const control = { left: Infinity, done: false };
+  return { control, wrap: backend => Object.fromEntries(Object.entries(backend).map(([name, run]) => [name, typeof run !== 'function' ? run : async (...args) => {
+    if (control.left > 0) { control.left--; return run(...args); }
+    if (control.done) { control.done = false; await run(...args); }
+    throw offline;
+  }])) };
+};
+// Ein Abbruch kann eine kurze Sperre hinterlassen; ihre Wartezeit wird hier übersprungen.
+const expireLocks = path => { for (const file of readdirSync(path, { recursive: true })) if (String(file).endsWith('.sperre.json')) age(join(path, String(file)), 60); };
+
+for (const done of [false, true]) within(`Abbruch an jeder Stelle${done ? ', auch wenn nur die Antwort fehlt' : ''}: Der nächste Versuch schließt ab, ohne Konflikt und ohne zweite Anlage`, async path => {
+  const { control, wrap } = breaker(), a = await station(path, { wrap }), b = await station(path, jonas), customer = await b.store.saveCustomer({ name: 'Musterkauf' }), project = await b.store.saveProject({ name: 'Umbau', customerId: customer.id });
+  const dir = join(path, 'Musterkauf', 'Umbau'); let failed = 0, step = 0, broken = true;
+  // Speichert mit einem Abbruch nach step Zugriffen und wiederholt es wie die App mit derselben Kennung.
+  const attempt = async (record, options) => {
+    Object.assign(control, { left: step, done });
+    const saved = await a.store.save(record, { ...options, hold: true }).then(() => true, error => { assert.equal(error.message, offline); return false; });
+    if (!control.left) broken = true;
+    Object.assign(control, { left: Infinity, done: false }); expireLocks(path);
+    if (!saved) { failed++; await a.store.save(record, { ...options, hold: true }); }
+    expireLocks(path);
+  };
+  for (; broken; step++) {
+    broken = false;
+    const id = `n${step}`, first = net(id, `Netz ${step}`, { projectId: project.id, pdfName: `Plan ${step}.pdf`, pdfKey: `pdf-${step}` });
+    await attempt(first, { pdfBytes: new Uint8Array([step]).buffer, attempt: `neu-${step}` });
+    const { revision } = await b.store.get(id);
+    await attempt({ ...first, calibration: 100 + step }, { revision, attempt: `weiter-${step}` });
+    const record = await b.store.get(id);
+    assert.deepEqual([record.calibration, [...new Uint8Array(record.pdfBytes)]], [100 + step, [step]], `Abbruch nach ${step} Zugriffen`);
+  }
+  assert.ok(failed > 15, `${failed} Abbrüche geprüft`);
+  const stock = await b.store.inventory();
+  assert.deepEqual([stock.plants.length, stock.problems.length], [step, 0]);
+  // Fehlt nur die Antwort auf das Anlegen eines Namens, bleibt höchstens dieser leere Eintrag zurück.
+  const empty = readdirSync(dir).filter(name => !name.includes('.') && !names(join(dir, name)).length), blank = names(join(dir, 'Grundrisse')).filter(name => !statSync(join(dir, 'Grundrisse', name)).size);
+  assert.deepEqual([empty.length, blank.length], done ? [1, 1] : [0, 0]);
+  assert.deepEqual([names(dir).length - 2 - empty.length, names(join(dir, 'Grundrisse')).length - blank.length], [step, step], 'jede Anlage und jeder Grundriss liegt genau einmal im Ordner');
+});
+
+within('Ein fremder Stand nach dem Abbruch bleibt ein Konflikt, eine gelöschte Anlage entsteht nicht neu', async path => {
+  const { control, wrap } = breaker(), a = await station(path, { wrap }), b = await station(path, jonas);
+  await a.store.save(net('n', 'Netz'));
+  assert.equal(await a.store.save(net('n', 'Netz', { calibration: 1 }), { revision: 1, attempt: 'v' }), 2);
+  assert.equal(await a.store.save(net('n', 'Netz', { calibration: 2 }), { revision: 1, attempt: 'v' }), 3, 'der eigene, nicht bestätigte Stand ist kein Konflikt');
+  assert.equal(await b.store.save(net('n', 'Netz', { calibration: 3 }), { revision: 3, attempt: 'w' }), 4);
+  await assert.rejects(a.store.save(net('n', 'Netz', { calibration: 4 }), { revision: 1, attempt: 'v' }), error => error.name === 'ConflictError' && !error.removed);
+  assert.equal((await a.store.get('n')).vorgang, undefined, 'die Kennung gehört nicht zum Rohrnetz');
+  await b.store.remove('n');
+  await assert.rejects(a.store.save(net('n', 'Netz'), { revision: 4 }), error => error.name === 'ConflictError' && error.removed);
+  control.left = 0; await assert.rejects(a.store.save(net('n', 'Netz'), { revision: 4 }), new RegExp(offline));
+});
+
+within('Ein leerer Ordner an derselben Stelle gilt als nicht erreichbar, nicht als leerer Bestand', async path => {
+  const { store } = await station(path); await sample(store); await store.inventory();
+  renameSync(path, `${path}-weg`); mkdirSync(path);
+  try {
+    await assert.rejects(store.inventory(), /nicht erreichbar/);
+    await assert.rejects(store.save(net('nk', 'NK-Verbund', { calibration: 2 }), { revision: 1 }), error => error.name !== 'ConflictError' && /nicht erreichbar/.test(error.message));
+    await assert.rejects(store.save(net('neu', 'Neu')), /nicht erreichbar/);
+    await assert.rejects(Folder.create(folderBackend(), {}).connect(path), /nicht erreichbar/);
+    assert.deepEqual(names(path), [], 'es entsteht kein zweiter Bestand');
+  } finally { await removeFolder(path); renameSync(`${path}-weg`, path); }
+  assert.equal(await store.save(net('nk', 'NK-Verbund', { calibration: 2 }), { revision: 1 }), 2);
+});
+
+within('Ein Netzlaufwerk, das nicht antwortet, hält nichts auf', async path => {
+  const backend = folderBackend(); let hangs = false;
+  const store = Folder.create({ ...backend, read: (...args) => hangs ? new Promise(() => {}) : backend.read(...args) }, { summarize, limit: () => 60 });
+  await store.connect(path, { create: true }); await store.save(net('n', 'Netz'));
+  hangs = true; await assert.rejects(store.save(net('n', 'Netz', { calibration: 2 }), { revision: 1 }), /antwortet nicht/);
+  hangs = false; assert.equal(await store.save(net('n', 'Netz', { calibration: 2 }), { revision: 1 }), 2);
+});
+
+// Zwischenspeicher mit einer einfachen Ablage anstelle von IndexedDB
+function memoryBuffer() {
+  const table = keyOf => { const data = new Map(), text = key => JSON.stringify(key); return { get: async key => data.get(text(key))?.[1], all: async () => [...data.values()].map(item => item[1]), keys: async () => [...data.values()].map(item => item[0]), has: async key => data.has(text(key)), put: async (value, key = keyOf(value)) => { data.set(text(key), [key, value]); }, delete: async key => { data.delete(text(key)); } }; };
+  const entries = table(value => [value.folder, value.id]), plans = table();
+  return { buffer: Buffer.create({ run: (mode, action) => action(entries, plans) }), plans };
+}
+
+within('Zwischenspeicher: Änderungen überstehen Ausfall und Neustart und werden danach übertragen', async path => {
+  const { control, wrap } = breaker(), a = await station(path, { wrap }), { buffer, plans } = memoryBuffer();
+  await a.store.save(net('n', 'Netz'));
+  const change = { folder: path, record: net('n', 'Netz', { calibration: 5 }), revision: 1, attempt: 'v', changedBy: a.person };
+  await buffer.put(change); await buffer.put({ folder: path, record: net('neu', 'Neu', { pdfName: 'EG.pdf', pdfKey: 'pdf-1' }), attempt: 'x' }, new Uint8Array([8]).buffer);
+  control.left = 0; await assert.rejects(buffer.transfer(a.store, path, 'n'), new RegExp(offline));
+  assert.equal((await buffer.list(path)).length, 2, 'ohne Verbindung bleibt alles gesichert');
+  // Die Antwort auf den letzten Schreibvorgang geht verloren, danach startet RohrRunner neu.
+  control.left = Infinity; await a.store.save(change.record, { revision: 1, attempt: 'v', changedBy: a.person });
+  const next = await station(path);
+  assert.deepEqual([await buffer.transfer(next.store, path, 'n'), await buffer.transfer(next.store, path, 'neu')], [null, null]);
+  assert.deepEqual([(await next.store.get('n')).calibration, (await next.store.get('n')).changedBy.name, [...new Uint8Array((await next.store.get('neu')).pdfBytes)]], [5, 'Lena Brandt', [8]]);
+  assert.deepEqual([(await buffer.list(path)).length, (await plans.keys()).length], [0, 0], 'danach ist der Zwischenspeicher leer');
+});
+
+within('Zwischenspeicher: Konflikte und Sperren bleiben zur Entscheidung liegen, Neueres wird nicht entfernt', async path => {
+  const a = await station(path), b = await station(path, jonas), { buffer } = memoryBuffer();
+  await a.store.save(net('n', 'Netz')); await b.store.save(net('n', 'Netz', { calibration: 2 }), { revision: 1 });
+  const old = await buffer.put({ folder: path, record: net('n', 'Netz', { calibration: 5 }), revision: 1, attempt: 'v' });
+  assert.equal((await buffer.transfer(a.store, path, 'n')).name, 'ConflictError');
+  await b.store.lock('n'); assert.equal((await buffer.transfer(a.store, path, 'n')).holder.name, 'Jonas Sommer');
+  await buffer.put({ folder: path, record: net('n', 'Netz', { calibration: 6 }), revision: 1, attempt: 'v' });
+  assert.equal(await buffer.remove(path, 'n', old), false);
+  assert.equal((await buffer.get(path, 'n')).record.calibration, 6);
+  assert.deepEqual([(await buffer.list('/anderer Ordner')).length, (await b.store.get('n')).calibration], [0, 2]);
 });

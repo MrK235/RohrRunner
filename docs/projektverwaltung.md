@@ -1,6 +1,6 @@
 # Plan: Erweiterte Projektverwaltung
 
-Stand: 29. Dezember 2026. Die Schritte 1 bis 5 sind umgesetzt, die Schritte 6 und 7 stehen aus. Vor Abschluss von Schritt 7 ist der gemeinsame Ordner nicht für den laufenden Betrieb gedacht.
+Stand: 29. Dezember 2026. Die Schritte 1 bis 6 sind umgesetzt, Schritt 7 steht aus. Vor Abschluss von Schritt 7 ist der gemeinsame Ordner nicht für den laufenden Betrieb gedacht.
 
 ## Ziel
 
@@ -103,14 +103,14 @@ Jede RohrRunner-Installation kennt ihren Bearbeiter. Alle Bearbeiter zusammen st
 
 ## Gemeinsames Arbeiten
 
-Umgesetzt sind die Punkte 3, 4 und 6: Zwei Arbeitsplätze überschreiben sich nicht, und Änderungen anderer erscheinen in der Übersicht nach spätestens 15 Sekunden. Für jeden Schreibvorgang gilt zusätzlich eine kurze Sperre (`….sperre.json`), damit Prüfen und Schreiben nicht auseinanderfallen. Die Punkte 1, 2 und 5 folgen in Schritt 6: Bis dahin sieht man nicht, wer eine Anlage gerade bearbeitet, und nach einem Ausfall des Netzlaufwerks lassen sich ungespeicherte Änderungen nur exportieren.
+Für jeden Schreibvorgang gilt zusätzlich zur Bearbeitungssperre eine kurze Sperre (`….sperre.json`), damit Prüfen und Schreiben nicht auseinanderfallen.
 
-1. **Sperre je Anlage.** Beim Öffnen legt RohrRunner `sperre.json` an, und zwar nur, wenn sie noch nicht existiert. Andere öffnen die Anlage schreibgeschützt und sehen, wer sie seit wann bearbeitet. Verschiedene Anlagen desselben Projekts sind gleichzeitig bearbeitbar.
-2. **Lebenszeichen.** Die Sperre wird alle 30 Sekunden erneuert. Bleibt sie 5 Minuten aus, darf ein anderer Bearbeiter übernehmen. Verglichen werden Zeitstempel des Servers, nicht die Uhren der Rechner.
-3. **Revision als zweite Sicherung.** Vor jedem Schreiben werden Sperre und Revision geprüft. Liegt ein neuerer Stand im Ordner, wird nichts überschrieben, sondern gefragt.
+1. **Sperre je Anlage.** Beim Öffnen legt RohrRunner `sperre.json` an, und zwar nur, wenn sie noch nicht existiert. Andere öffnen die Anlage schreibgeschützt und sehen, wer sie seit wann bearbeitet. Neue Stände lassen sich nachladen, eine Kopie ist jederzeit möglich, und nach der Freigabe genügt ein Klick zum Bearbeiten. Umbenennen, Verschieben und Löschen sind für andere ebenfalls gesperrt. Verschiedene Anlagen desselben Projekts sind gleichzeitig bearbeitbar.
+2. **Lebenszeichen.** Die Sperre wird alle 30 Sekunden erneuert. Bleibt sie 5 Minuten aus, darf ein anderer Bearbeiter übernehmen, auf Wunsch und nicht von selbst. Dieselbe Person darf es sofort, etwa nach einem Absturz oder an einem zweiten Rechner. Verglichen werden Zeitstempel des Servers, nicht die Uhren der Rechner.
+3. **Revision als zweite Sicherung.** Vor jedem Schreiben werden Sperre und Revision geprüft. Liegt ein neuerer Stand im Ordner, wird nichts überschrieben, sondern gefragt. Wer trotzdem überschreibt, behält den anderen Stand als Sicherungsstand. Bricht die Verbindung mitten im Speichern ab, erkennt der nächste Versuch den eigenen Stand an einer Kennung (`vorgang`) und meldet keinen falschen Konflikt.
 4. **Sicher schreiben.** Erst in eine temporäre Datei im selben Ordner, danach umbenennen.
-5. **Zuerst lokal.** Änderungen werden wie bisher sofort lokal gesichert und nach einer kurzen Pause in den Ordner übertragen. Fällt das Netzlaufwerk aus, geht die Arbeit lokal weiter und wird später abgeglichen.
-6. **Übersicht aktuell halten.** Kopfdaten werden beim Öffnen der Übersicht und danach regelmäßig neu eingelesen, geänderte Dateien anhand von Zeitstempel und Größe.
+5. **Zuerst lokal.** Änderungen werden wie bisher sofort lokal gesichert und nach einer kurzen Pause in den Ordner übertragen. Fällt das Netzlaufwerk aus, geht die Arbeit lokal weiter und wird später abgeglichen, auch nach einem Absturz oder Neustart. Die Kopfzeile zeigt so lange „Nur lokal gesichert“. Hat inzwischen jemand anderes übernommen, geändert oder gelöscht, bleibt der eigene Stand liegen, bis er als Kopie weitergeführt oder verworfen wird. Neue Kunden und Projekte lassen sich ohne Verbindung nicht anlegen.
+6. **Übersicht aktuell halten.** Kopfdaten werden beim Öffnen der Übersicht und danach alle 15 Sekunden neu eingelesen, geänderte Dateien anhand von Zeitstempel und Größe.
 
 Der Name des Bearbeiters ist keine Anmeldung und kein Zugriffsschutz. Rechte regelt die Freigabe des Netzlaufwerks: Wer den Ordner beschreiben darf, kann alle Projekte ändern.
 
@@ -174,7 +174,7 @@ Vorhandene Projekte bleiben unverändert erhalten und erscheinen unter „Ohne K
 | 3 (erledigt) | Neues Projekt, Angaben bearbeiten, Editor-Kopfzeile, Ausgaben | neues `src/project-form.js`, `src/app.js`, `src/plan-pdf.js`, `src/csv-export.js` | Angaben erscheinen in Editor, PDF und CSV |
 | 4 (erledigt) | Vorschläge aus dem Grundriss | neues `src/pdf-title-block.js` | Synthetische Schriftfelder werden erkannt, Dateien ohne Text führen zu keinem Fehler |
 | 5 (erledigt) | Projektordner in der Desktop-App, Einrichtung und gemeinsame `bearbeiter.json` | `src-tauri/src/lib.rs`, neue `src-tauri/src/folder.rs`, `src/folder-store.js` und `src/folder-setup.js` | Zwei Installationen sehen denselben Bestand; gleichzeitiges Eintragen verliert keinen Bearbeiter |
-| 6 | Sperren, Ausfall des Netzlaufwerks, Konflikte | wie Schritt 5 | Gleichzeitiges Öffnen, Abbruch und Wiederverbinden verlieren in Tests keine Daten |
+| 6 (erledigt) | Sperren, Ausfall des Netzlaufwerks, Konflikte | wie Schritt 5, neues `src/folder-buffer.js` | Gleichzeitiges Öffnen, Abbruch und Wiederverbinden verlieren in Tests keine Daten |
 | 7 | Test auf dem echten Netzlaufwerk, Dokumentation | `README.md`, `ARCHITECTURE.md`, `BUGS.md` | Zwei Rechner haben die Fälle aus Schritt 6 durchgespielt |
 
 Die Schritte 1 bis 4 funktionieren ohne Netzlaufwerk und sind einzeln nutzbar. Neue Dateien müssen in Offline-Cache (`sw.js`) und Zusammenstellung für Web und Desktop aufgenommen werden.
@@ -182,6 +182,8 @@ Die Schritte 1 bis 4 funktionieren ohne Netzlaufwerk und sind einzeln nutzbar. N
 ## Risiken
 
 - Geprüft wurde bisher unter Linux auf lokaler Platte, auch mit zwei gebauten Installationen gleichzeitig. Windows und ein echtes Netzlaufwerk stehen aus.
+- Eine geöffnete Anlage bleibt gesperrt, solange RohrRunner läuft, auch über Nacht. Andere sehen, bei wem, und können eine Kopie anlegen.
+- Ist ein Netzlaufwerk nicht eingehängt, liegt an seiner Stelle oft ein leerer Ordner. RohrRunner erkennt das an der fehlenden Datei `rohrrunner-ordner.json` und legt dort nichts an.
 - Exklusives Anlegen und Umbenennen hängen vom Server ab, besonders bei NAS-Geräten. Deshalb prüft die Einrichtung den gewählten Ordner praktisch, und die Revision sichert zusätzlich ab. Schritt 7 ist Pflicht.
 - Synchronisierte Ordner wie OneDrive oder Nextcloud sind kein Netzlaufwerk: Sperren kommen dort verspätet an. Sie werden nicht unterstützt.
 - Kontakte und Bearbeiternamen sind personenbezogene Daten und liegen lesbar im Ordner. Das Feld Kontakt bleibt optional; zu Bearbeitern werden nur Name und Kürzel erfasst, keine Arbeitszeiten.

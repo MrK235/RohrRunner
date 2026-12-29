@@ -6,11 +6,13 @@
      Kunde/Projekt/Grundrisse/Plan.pdf
      Kunde/Projekt/Anlage/Anlage.rohrrunner   maßgeblich: Netz, Vorgaben, Ergebnis, Revision
      Kunde/Projekt/Anlage/anlage.json         Kopfdaten für die Übersicht, daraus jederzeit neu erzeugbar
+     Kunde/Projekt/Anlage/sperre.json         nur solange jemand die Anlage geöffnet hat
      Kunde/Projekt/Anlage/Staende/…           Sicherungsstände
 
    Rohrnetze ohne Projekt liegen unter „_Ohne Kunde“. Zugeordnet wird über IDs und die Lage im Ordner; umbenannte
    oder verschobene Verzeichnisse werden deshalb wiedergefunden. Jeder Schreibvorgang hält eine kurze Sperre und
-   prüft die Revision, damit zwei Arbeitsplätze sich nie überschreiben. */
+   prüft die Revision, damit zwei Arbeitsplätze sich nie überschreiben. Die Bearbeitungssperre „sperre.json“ zeigt
+   zusätzlich, wer eine Anlage geöffnet hat; sie braucht regelmäßige Lebenszeichen. */
 (function (root) {
   'use strict';
   const Model = root.RohrRunnerModel,
@@ -25,8 +27,26 @@
     LOCK_WAIT_MS = 15000,
     // Eine kurze Sperre dauert Bruchteile einer Sekunde; bleibt sie so lange, ist ihr Besitzer abgestürzt.
     LOCK_STALE_S = 30,
+    EDIT_LOCK = 'sperre.json',
+    // Meldet sich ein Arbeitsplatz so lange nicht, dürfen andere seine Anlage übernehmen.
+    EDIT_STALE_S = 5 * 60,
+    // Ein weggebrochenes Netzlaufwerk antwortet oft gar nicht, statt einen Fehler zu melden.
+    LIMIT_MS = {scan: 60000, read: 120000, write: 120000, copy: 120000},
+    LIMIT_DEFAULT_MS = 20000,
     SNAPSHOT_INTERVAL_MS = 15 * 60 * 1000,
     SNAPSHOT_LIMIT = 5;
+
+  class LockedError extends Error {
+    constructor(holder) {
+      super(
+        holder.me
+          ? 'Sie haben diese Anlage an anderer Stelle geöffnet.'
+          : `${holder.name || 'Ein anderer Arbeitsplatz'} bearbeitet diese Anlage gerade.`
+      );
+      this.name = 'LockedError';
+      this.holder = holder;
+    }
+  }
 
   // Verbindet den Speicher mit den Befehlen der Desktop-App.
   function desktopBackend(invoke) {
@@ -80,7 +100,7 @@
     JSON.stringify([record.nodes, record.edges, record.settings, record.calibration, record.name]);
 
   /* backend: Dateizugriff (siehe desktopBackend), summarize: Kopfdaten eines Rohrnetzes für die Übersicht,
-     person: Bearbeiter dieser Installation für Sperren und Sicherungsstände. */
+     person: Bearbeiter dieser Installation für Sperren und Sicherungsstände, session: Kennung dieses Fensters. */
   function create(
     files,
     {
@@ -88,6 +108,8 @@
       person = () => null,
       now = () => Date.now(),
       uuid = () => root.crypto.randomUUID(),
+      session = uuid(),
+      limit = name => LIMIT_MS[name] || LIMIT_DEFAULT_MS,
       wait = ms => new Promise(resolve => root.setTimeout(resolve, ms))
     } = {}
   ) {
@@ -98,15 +120,31 @@
         .map(([name, run]) => [
           name,
           async (...values) => {
+            let timer = 0;
             try {
-              return await run(...values);
+              return await Promise.race([
+                run(...values),
+                new Promise((resolve, reject) => {
+                  timer = root.setTimeout(() => reject(new Error('Der Projektordner antwortet nicht.')), limit(name));
+                })
+              ]);
             } catch (error) {
               throw error instanceof Error ? error : new Error(String(error));
+            } finally {
+              root.clearTimeout(timer);
             }
           }
         ])
     );
-    let index = null;
+    let index = null,
+      // Zählt Änderungen am Aufbau des Ordners; ein älteres Verzeichnis wird vor der nächsten Nutzung neu gelesen.
+      layout = 0,
+      indexed = -1;
+    const outdated = () => {
+      layout++;
+    };
+    // Begonnene Anlagen und Grundrisse; ein neuer Versuch nach einem Abbruch verwendet denselben Namen.
+    const started = new Map();
     // Zuletzt gelesener oder geschriebener Inhalt je Rohrnetz; erspart beim Speichern das erneute Lesen.
     const contents = new Map();
     const encode = value => new TextEncoder().encode(JSON.stringify(value, null, 2)),
@@ -201,7 +239,9 @@
     /* Baut das Verzeichnis des Bestands neu auf. Maßgeblich für die Zuordnung ist die Lage im Ordner, damit auch im
        Explorer verschobene Projekte richtig erscheinen. */
     async function scan() {
-      const {entries, problems} = await backend.scan(),
+      const seen = layout;
+      await assertFolder();
+      const {entries, problems, now: serverTime} = await backend.scan(),
         next = {
           customers: new Map(),
           projects: new Map(),
@@ -212,9 +252,15 @@
         },
         byDirectory = new Map(),
         files = new Set(entries.map(entry => entry.path)),
-        parsed = new Map();
+        parsed = new Map(),
+        locks = new Map();
       for (const entry of entries)
-        if (typeof entry.text === 'string')
+        if (lastOf(entry.path) === EDIT_LOCK)
+          locks.set(
+            parentOf(entry.path),
+            holderFrom(entry.text, ((serverTime ?? entry.modified) - entry.modified) / 1000)
+          );
+        else if (typeof entry.text === 'string')
           try {
             const value = JSON.parse(entry.text);
             if (typeof value?.id !== 'string' || !value.id) throw new Error('ID fehlt');
@@ -262,7 +308,10 @@
         }
       }
       for (const path of plantPaths)
-        add(next.plants, path, {projectId: byDirectory.get(parentOf(parentOf(path)))?.value.id || null});
+        add(next.plants, path, {
+          projectId: byDirectory.get(parentOf(parentOf(path)))?.value.id || null,
+          lock: locks.get(parentOf(path)) || null
+        });
       for (const item of next.plants.values()) {
         const {value, dir} = item;
         if (!files.has(`${dir}/${value.datei}`))
@@ -295,9 +344,26 @@
         });
       }
       index = next;
+      indexed = seen;
       return next;
     }
-    const known = async () => index || scan();
+    const known = async () => (index && indexed === layout ? index : scan());
+    async function assertVersion() {
+      if (!((await readJson(MARKER)).version <= FORMAT))
+        throw new Error(
+          'Der Projektordner stammt aus einer neueren RohrRunner-Version. Bitte RohrRunner aktualisieren.'
+        );
+    }
+    // Unterscheidet einen leeren Bestand von einem Ordner, der gerade nicht erreichbar ist.
+    async function assertFolder() {
+      try {
+        await readText(MARKER);
+      } catch (error) {
+        throw new Error(
+          /nicht gefunden/.test(error.message) ? 'Der Projektordner ist nicht erreichbar.' : error.message
+        );
+      }
+    }
     // Findet einen Eintrag auch dann, wenn sein Verzeichnis seit dem letzten Lesen umbenannt wurde.
     async function locate(kind, file, id) {
       const item = (await known())[kind].get(id);
@@ -314,7 +380,7 @@
 
     const customerOf = ({value}) => ({...value}),
       projectOf = ({value, customerId}) => ({...value, customerId: customerId || value.customerId}),
-      plantOf = ({value, projectId}) => ({...value, projectId});
+      plantOf = ({value, projectId, lock}) => ({...value, projectId, ...(lock && {lock})});
     const snapshotOf = ({id, name, plantId, automatic, time}) => ({
       id,
       name,
@@ -337,6 +403,8 @@
         pdfFile: pdfFile || null,
         revision: revision || 1,
         updatedAt: updatedAt || 0,
+        // Kennzeichnet den Speichervorgang, aus dem dieser Stand stammt.
+        vorgang: record.vorgang || null,
         summary: record.nodes ? summarize(record) : record.summary || null
       };
     }
@@ -349,11 +417,13 @@
       if (source && parentOf(source) === plans) return lastOf(source);
       if (!pdfBytes && !source) return null;
       await backend.makeDirectory(plans);
-      const base = safeName(String(record.pdfName || '').replace(/\.pdf$/i, ''), 'Grundriss');
+      const place = `${plans} ${record.pdfKey}`,
+        base = safeName(String(record.pdfName || '').replace(/\.pdf$/i, ''), 'Grundriss');
       for (let number = 1; number < 1000; number++) {
         const path = `${plans}/${number === 1 ? base : `${base} (${number})`}.pdf`;
         // Der leere Platzhalter reserviert den Namen, bevor der Inhalt folgt.
-        if (!(await backend.createNew(path, ''))) continue;
+        if (started.get(place) !== path && !(await backend.createNew(path, ''))) continue;
+        started.set(place, path);
         if (pdfBytes) await backend.write(path, new Uint8Array(pdfBytes));
         else await backend.copy(source, path);
         index.plans.set(record.pdfKey, path);
@@ -364,13 +434,62 @@
     async function plantDirectory(projectId) {
       if (projectId) {
         const project = await findProject(projectId);
-        if (!project) throw new Error('Das Projekt wurde im Projektordner nicht gefunden.');
+        if (!project)
+          throw Object.assign(new ConflictError(), {
+            removed: true,
+            message: 'Das Projekt wurde im Projektordner nicht gefunden.'
+          });
         return project.dir;
       }
       await backend.makeDirectory(LOOSE);
       return LOOSE;
     }
-    const lockOf = plant => `${plant.dir}/anlage.sperre.json`;
+    const lockOf = plant => `${plant.dir}/anlage.sperre.json`,
+      editLock = plant => `${plant.dir}/${EDIT_LOCK}`;
+
+    // Angaben einer Bearbeitungssperre. Eine unlesbare gilt bis zu ihrem Ablauf als fremde Sperre.
+    function holderFrom(text, age) {
+      let value = null;
+      try {
+        value = JSON.parse(text);
+      } catch {}
+      const own = value?.kennung === session;
+      return {
+        id: value?.wer?.id || null,
+        name: value?.wer?.name || '',
+        kuerzel: value?.wer?.kuerzel || '',
+        since: Date.parse(value?.seit) || 0,
+        own,
+        me: !own && Boolean(value?.wer?.id) && value.wer.id === person()?.id,
+        stale: age > EDIT_STALE_S
+      };
+    }
+    // Wer die Anlage geöffnet hat; null, wenn sie frei ist. Das Alter gilt nach der Uhr des Servers.
+    async function holderOf(plant) {
+      const path = editLock(plant),
+        age = await backend.lockAge(path);
+      if (age === null) return null;
+      try {
+        return holderFrom(await readText(path), age);
+      } catch (error) {
+        if ((await backend.lockAge(path)) === null) return null;
+        throw error;
+      }
+    }
+    const writeHolder = (plant, since = now()) => {
+      const {id, name, kuerzel} = person() || {};
+      return writeJson(editLock(plant), {
+        kennung: session,
+        wer: {id, name, kuerzel},
+        seit: new Date(since).toISOString()
+      });
+    };
+    // Lässt eine Änderung nur zu, wenn niemand anderes die Anlage geöffnet hat; läuft unter der kurzen Sperre.
+    async function assertFree(plant) {
+      const holder = await holderOf(plant);
+      if (holder && !holder.own && !holder.stale) throw new LockedError(holder);
+      return holder;
+    }
 
     // Hält vor einer Änderung den bisherigen Stand fest, höchstens alle 15 Minuten.
     async function keepPrevious(plant, header) {
@@ -415,25 +534,42 @@
       contents.set(header.id, {revision: header.revision, text: content(saved)});
     }
 
-    async function save(record, {pdfBytes = null, revision, changedBy = null} = {}) {
+    /* revision: zuletzt bekannter Stand; undefined überschreibt ohne Prüfung. attempt kennzeichnet alle Versuche, eine
+       Änderung auf diesen Stand zu speichern: Bricht die Verbindung nach dem Schreiben ab, erkennt der nächste
+       Versuch den eigenen Stand wieder. hold setzt die Bearbeitungssperre, falls sie fehlt. */
+    async function save(record, {pdfBytes = null, revision, changedBy = null, attempt = null, hold = false} = {}) {
       if (record.id.startsWith('stand/')) return saveSnapshot(record, revision);
       let plant = await findPlant(record.id);
       const fresh = !plant;
+      if (fresh && revision !== undefined) throw Object.assign(new ConflictError(), {removed: true});
       if (fresh) {
-        const parent = await plantDirectory(record.projectId),
-          name = safeName(record.name, 'Rohrnetz'),
-          dir = await newDirectory(parent, name);
-        plant = {
-          dir,
-          projectId: record.projectId || null,
-          value: {id: record.id, datei: `${name}${EXTENSION}`, revision: 0}
-        };
+        plant = started.get(record.id);
+        // Ein abgebrochener erster Versuch hat das Verzeichnis schon angelegt.
+        if (plant)
+          try {
+            await backend.makeDirectory(plant.dir);
+          } catch {
+            plant = null;
+          }
+        if (!plant) {
+          const parent = await plantDirectory(record.projectId),
+            name = safeName(record.name, 'Rohrnetz'),
+            dir = await newDirectory(parent, name);
+          plant = {
+            dir,
+            projectId: record.projectId || null,
+            value: {id: record.id, datei: `${name}${EXTENSION}`, revision: 0}
+          };
+          started.set(record.id, plant);
+        }
       }
       // Große Pläne außerhalb der Sperre schreiben, damit sie kurz bleibt.
       const pdfFile = await placePlan(record, parentOf(plant.dir), pdfBytes);
       return withLock(lockOf(plant), async () => {
-        const header = fresh ? plant.value : await readJson(`${plant.dir}/anlage.json`);
-        if (!fresh && revision !== undefined && header.revision !== revision) throw new ConflictError();
+        const header = fresh ? plant.value : await readJson(`${plant.dir}/anlage.json`),
+          holder = await assertFree(plant),
+          ownAttempt = Boolean(attempt) && header.vorgang === attempt;
+        if (!fresh && revision !== undefined && header.revision !== revision && !ownAttempt) throw new ConflictError();
         const previous = fresh ? null : await previousContent(plant, header),
           sameContent = previous?.text === content(record),
           same = sameContent && (header.pdfKey || null) === (record.pdfKey || null);
@@ -443,11 +579,16 @@
           pdfFile,
           pdfKey: pdfFile ? record.pdfKey : null,
           changedBy: same ? header.changedBy || null : changedBy,
+          vorgang: attempt,
           revision: header.revision + 1,
           updatedAt: now()
         };
+        if (hold && !holder?.own) await writeHolder(plant);
         await writePlant(plant, next, headerOf(next, header.datei));
         index.plants.set(record.id, plant);
+        started.delete(record.id);
+        // Die eigene Sperre aus einem abgestürzten Fenster hat ausgedient, sobald dessen Änderungen übertragen sind.
+        if (!hold && holder?.me) await backend.discard(editLock(plant)).catch(() => {});
         return next.revision;
       });
     }
@@ -498,8 +639,9 @@
         } catch {
           throw new Error(`Der Grundriss „${lastOf(plan)}“ fehlt im Projektordner.`);
         }
+      const {vorgang, ...saved} = record;
       return {
-        ...record,
+        ...saved,
         ...(snapshot && {...snapshotOf(snapshot), revision: record.revision || 1}),
         projectId: plant.projectId,
         pdfBytes
@@ -511,9 +653,15 @@
       const plant = await findPlant(id);
       if (!plant) throw new Error('Rohrnetz wurde nicht gefunden.');
       return withLock(lockOf(plant), async lock => {
+        await assertFree(plant);
         const header = await readJson(`${plant.dir}/anlage.json`),
           record = await readJson(`${plant.dir}/${header.datei}`),
-          next = {...(await change(record, plant, lock)), revision: header.revision + 1, updatedAt: now()};
+          next = {
+            ...(await change(record, plant, lock)),
+            vorgang: null,
+            revision: header.revision + 1,
+            updatedAt: now()
+          };
         await writePlant(plant, next, headerOf(next, header.datei));
         return next.revision;
       });
@@ -527,6 +675,13 @@
         await backend.open(path, fresh);
         index = null;
         contents.clear();
+        started.clear();
+        // Ist ein Netzlaufwerk nicht eingehängt, liegt dort oft ein leerer Ordner. In ihm darf kein neuer Bestand
+        // entstehen.
+        if (!fresh) {
+          await assertFolder();
+          await assertVersion();
+        }
         const text = JSON.stringify(
           {art: 'rohrrunner-projektordner', version: FORMAT, erstellt: new Date(now()).toISOString()},
           null,
@@ -535,12 +690,7 @@
         // Danach gilt: Fehlt die Bearbeiterliste oder ist sie nicht lesbar, liegt ein Fehler vor. Sie wird nie aus
         // einem gescheiterten Lesevorgang heraus neu angelegt.
         await backend.createNew(PEOPLE, JSON.stringify({version: FORMAT, bearbeiter: []}, null, 2));
-        if (await backend.createNew(MARKER, text)) return;
-        const marker = await readJson(MARKER);
-        if (!(marker.version <= FORMAT))
-          throw new Error(
-            'Der Projektordner stammt aus einer neueren RohrRunner-Version. Bitte RohrRunner aktualisieren.'
-          );
+        if (!(await backend.createNew(MARKER, text))) await assertVersion();
       },
       disconnect: () => backend.close(),
       async list() {
@@ -586,7 +736,7 @@
             const dir = await renameDirectory(previous.dir, safeName(saved.name, 'Kunde'));
             lock.path = `${dir}/kunde.sperre.json`;
           }
-          index = null;
+          outdated();
           return saved;
         });
       },
@@ -620,7 +770,7 @@
           if (previous.customerId !== project.customerId) dir = await moveDirectory(dir, customer.dir, name);
           else if (Model.projectTitle(current) !== Model.projectTitle(saved)) dir = await renameDirectory(dir, name);
           lock.path = `${dir}/projekt.sperre.json`;
-          index = null;
+          outdated();
           return saved;
         });
       },
@@ -630,7 +780,7 @@
         if ([...plants.values()].some(plant => plant.projectId === id))
           throw new Error('Das Projekt enthält noch Anlagen.');
         if (project) await backend.trash(project.dir, `${dayOf(new Date(now()))} ${lastOf(project.dir)}`);
-        index = null;
+        outdated();
       },
       async removeCustomer(id) {
         const {customers, projects} = await scan(),
@@ -638,10 +788,36 @@
         if ([...projects.values()].some(project => project.customerId === id))
           throw new Error('Der Kunde hat noch Projekte.');
         if (customer) await backend.trash(customer.dir, `${dayOf(new Date(now()))} ${lastOf(customer.dir)}`);
-        index = null;
+        outdated();
       },
       get,
       save,
+      /* Bearbeitungssperre: lock liefert null, wenn dieses Fenster die Anlage bearbeiten darf, sonst den Inhaber. Erneutes
+         Aufrufen ist das Lebenszeichen. take übernimmt eine Anlage, deren Inhaber sich nicht mehr meldet oder die
+         dieselbe Person an anderer Stelle geöffnet hat. */
+      async lock(id, {take = false} = {}) {
+        if (id.startsWith('stand/')) return null;
+        const plant = await findPlant(id);
+        if (!plant) return null;
+        return withLock(lockOf(plant), async () => {
+          const holder = await holderOf(plant);
+          if (holder && !holder.own && !(take && (holder.stale || holder.me))) return holder;
+          await writeHolder(plant, holder?.own ? holder.since : now());
+          return null;
+        });
+      },
+      async unlock(id) {
+        const plant = id.startsWith('stand/') ? null : await findPlant(id);
+        if (plant)
+          await withLock(lockOf(plant), async () => {
+            if ((await holderOf(plant))?.own) await backend.discard(editLock(plant));
+          });
+      },
+      // Stand und Inhaber einer Anlage, die hier nur gelesen wird; null, wenn es sie nicht mehr gibt.
+      async status(id) {
+        const plant = await findPlant(id);
+        return plant && {revision: plant.value.revision, holder: await holderOf(plant)};
+      },
       hasPdf: async key => Boolean(key) && (await known()).plans.has(key),
       async rename(id, name, changedBy = null) {
         const snapshot = (await known()).snapshots.get(id);
@@ -649,13 +825,13 @@
           const label = safeName(name, 'Stand'),
             file = lastOf(snapshot.path).replace(/^(\d{4}-\d{2}-\d{2}_\d{6}_[^_]*).*$/, '$1');
           await backend.rename(snapshot.path, `${parentOf(snapshot.path)}/${file}_${label}${EXTENSION}`);
-          index = null;
+          outdated();
           return 1;
         }
         const revision = await modify(id, record => ({...record, name, changedBy})),
           plant = index.plants.get(id);
         await renameDirectory(plant.dir, safeName(name, 'Rohrnetz'));
-        index = null;
+        outdated();
         return revision;
       },
       async assign(id, projectId, {name = '', changedBy = null} = {}) {
@@ -668,7 +844,7 @@
             lock.path = lockOf(plant);
             return {...next, pdfFile, changedBy: next.name === record.name ? record.changedBy || null : changedBy};
           });
-        index = null;
+        outdated();
         return revision;
       },
       async snapshot(id) {
@@ -677,7 +853,7 @@
         await withLock(lockOf(plant), () =>
           writeSnapshot(plant, plant.value, now(), '', path => backend.copy(`${plant.dir}/${plant.value.datei}`, path))
         );
-        index = null;
+        outdated();
       },
       // Gelöschtes bleibt im Papierkorb des Projektordners erhalten, samt allen Sicherungsständen.
       async remove(id) {
@@ -685,9 +861,14 @@
           plant = snapshot ? null : await findPlant(id),
           day = dayOf(new Date(now()));
         if (snapshot) await backend.trash(snapshot.path, `${day} ${lastOf(snapshot.path)}`);
-        else if (plant) await backend.trash(plant.dir, `${day} ${lastOf(plant.dir)}`);
+        else if (plant) {
+          await withLock(lockOf(plant), async () => {
+            if (await assertFree(plant)) await backend.discard(editLock(plant));
+          });
+          await backend.trash(plant.dir, `${day} ${lastOf(plant.dir)}`);
+        }
         contents.delete(id);
-        index = null;
+        outdated();
       },
 
       // Bearbeiter
@@ -783,7 +964,7 @@
           }
           result.copied++;
         }
-        index = null;
+        outdated();
         return result;
       }
     };
@@ -805,5 +986,5 @@
       });
     }
   }
-  root.RohrRunnerFolderStore = {create, desktopBackend, safeName, MARKER};
+  root.RohrRunnerFolderStore = {create, desktopBackend, safeName, MARKER, LockedError};
 })(typeof window !== 'undefined' ? window : globalThis);

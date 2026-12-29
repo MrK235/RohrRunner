@@ -83,7 +83,7 @@ test('neue Namen folgen der höchsten vergebenen Nummer', () => {
 test('Undo umfasst Einstellungen, Maßstab und Namen; ein verworfener Schritt erhält den Wiederholen-Verlauf', () => {
   const app=compactSource('src/app.js'),source=app.slice(app.indexOf('  let currentSettings='),app.indexOf('  function applySettingsToUI('));
   const fields={projectName:{value:'Netz'}};let scale=0;
-  const context=createContext({JSON,Map,fields,defaults:{evaporationC:-10},multiSelection:new Set(),updateHistoryButtons(){},renderAll(){},invalidate(){},drawNetwork(){},
+  const context=createContext({JSON,Map,fields,readOnly:()=>false,defaults:{evaporationC:-10},multiSelection:new Set(),updateHistoryButtons(){},renderAll(){},invalidate(){},drawNetwork(){},
     resetPipe:()=>{context.pipeStartSplit=false},pipeStartSplit:false,selection:null,history:[],future:[],syncScaleField:()=>{scale=context.project.calibration},
     applySettingsToUI:settings=>{context.applied=settings;runInContext('currentSettings=applied',context)},
     setProjectName:name=>{context.named=name;runInContext('currentName=named',context)},project:{name:'Netz',calibration:0.05,nodes:[]}});

@@ -2,40 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, renameSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { start, flow, openApp, parallel } from './helpers.mjs';
-import { folderBackend, removeFolder, temporaryFolder } from '../helpers/folder-backend.mjs';
+import { start, flow, parallel } from './helpers.mjs';
+import { checked, chip, closed, create, jonas, names, projects, saved, teamFlow, turn, use } from './team.mjs';
+import { folderBackend } from '../helpers/folder-backend.mjs';
 
 const session = await start();
 test.after(() => session.stop());
 
-const saved = app => app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert', { timeout: 8000 });
-const names = path => readdirSync(path).sort();
-// Fenster im Hintergrund hält der Browser an; bedient wird deshalb immer das vordere.
-const turn = app => app.page.bringToFront();
-const lena = { id: 'b-lena', name: 'Lena Brandt', kuerzel: 'LB' }, jonas = { id: 'b-jonas', name: 'Jonas Sommer', kuerzel: 'JS' };
-const chip = app => app.page.$eval('#overviewFolder', button => button.textContent.replace('\u200e', '').trim());
-const closed = app => app.page.waitForFunction(() => !document.getElementById('folderDialog').open);
-const checked = (app, pattern) => app.page.waitForFunction(source => new RegExp(source).test(document.getElementById('folderChecks').textContent), {}, pattern.source);
-const projects = app => app.page.$$eval('.overview-project b', list => list.map(item => item.textContent));
-const use = async (app, path) => {
-  if (!await app.count('#folderDialog[open]')) await app.click('#overviewFolder');
-  await app.page.$eval('#folderPath', (input, value) => { input.value = value; input.dispatchEvent(new Event('input')); }, path);
-  await app.page.waitForFunction(() => !document.getElementById('folderUse').disabled);
-  await app.click('#folderUse'); await closed(app);
-};
-const create = async (app, values) => {
-  await app.click('#overviewNew'); await app.page.waitForSelector('#projectForm[open]');
-  for (const [id, text] of Object.entries(values)) await app.field(`#form${id}`, text);
-  await app.click('#formSubmit'); await app.page.waitForFunction(() => document.getElementById('overview').hidden); await saved(app);
-};
-
 test('Gemeinsamer Projektordner', { concurrency: parallel(4) }, async t => {
-  // Zwei Arbeitsplätze: getrennter Browserspeicher, gemeinsamer Ordner.
-  const team = (name, body) => flow(session, t, name, async first => {
-    const path = await temporaryFolder(), context = await first.browser.createBrowserContext(), opened = [];
-    const station = async (person, extra = {}) => { const app = await openApp({ ...session, browser: context }, { person, desktop: { files: folderBackend({ delay: 1 }), finish_close: () => null, cancel_close: () => null, ...extra } }); opened.push(app); return app; };
-    try { await body(first, station, path); for (const app of opened) assert.deepEqual(app.errors, []); } finally { await context.close(); await removeFolder(path); }
-  }, { person: lena, desktop: { files: folderBackend({ delay: 1 }), folder_pick: () => null, finish_close: () => null, cancel_close: () => null } });
+  const team = teamFlow(session, t);
   await Promise.all([
     team('Einrichten, kopieren und am zweiten Arbeitsplatz dasselbe sehen', async (a, station, path) => {
       await a.page.waitForSelector('#folderDialog[open]');
@@ -62,22 +37,6 @@ test('Gemeinsamer Projektordner', { concurrency: parallel(4) }, async t => {
       assert.deepEqual(names(join(path, 'Musterkauf', 'Umbau Nord')), ['NK', 'projekt.json']);
       await b.page.reload({ waitUntil: 'load' }); await b.page.waitForSelector('.overview-project');
       assert.equal(await chip(b), `${path}verbunden`, 'nach dem Neustart wieder verbunden');
-    }),
-    team('Beide ändern dieselbe Anlage: Der zweite wird gefragt, nichts geht verloren', async (a, station, path) => {
-      await use(a, path); await create(a, { Customer: 'Musterkauf', Name: 'Umbau', Plant: 'NK' });
-      const b = await station(jonas); await use(b, path); await b.page.waitForSelector('.overview-project');
-      await b.click('.overview-plant'); await b.page.waitForFunction(() => document.getElementById('overview').hidden);
-      await turn(a); await a.tool('start'); await a.plan(200, 400); await saved(a);
-      await turn(b); await b.tool('start'); await b.plan(600, 500);
-      await b.page.waitForSelector('#conflictNotice:not(.hidden)');
-      assert.match(await b.text('#conflictText'), /an einem anderen Arbeitsplatz geändert/);
-      assert.match(await b.text('#saveState'), /anderer Arbeitsplatz/);
-      await b.click('[data-conflict="copy"]'); await saved(b);
-      assert.deepEqual(names(join(path, 'Musterkauf', 'Umbau')), ['NK', 'NK · Kopie', 'projekt.json']);
-      const start = file => JSON.parse(readFileSync(join(path, 'Musterkauf', 'Umbau', file, `${file}.rohrrunner`), 'utf8')).nodes[0].x;
-      assert.ok(Math.abs(start('NK') - 200) < 3 && Math.abs(start('NK · Kopie') - 600) < 3, 'beide Stände sind erhalten');
-      const header = JSON.parse(readFileSync(join(path, 'Musterkauf', 'Umbau', 'NK', 'anlage.json'), 'utf8'));
-      assert.deepEqual([header.bearbeiter.name, header.changedBy.name], ['Lena Brandt', 'Lena Brandt']);
     }),
     team('Name ändern gilt für alle, Ausgeschiedene lassen sich ausblenden, vergebene Kürzel nicht verwenden', async (a, station, path) => {
       await use(a, path); await create(a, { Customer: 'Musterkauf', Name: 'Umbau', Plant: 'NK' });
@@ -145,11 +104,13 @@ const options = () => b.page.$$eval('#formPerson option', list => list.map(item 
       while (!calls.length) await new Promise(done => setTimeout(done, 30));
       assert.deepEqual(calls, ['schließen']);
       assert.equal(JSON.parse(readFileSync(join(path, 'Musterkauf', 'Umbau', 'NK', 'NK.rohrrunner'), 'utf8')).nodes.length, 1, 'die letzte Änderung ist gespeichert');
+      assert.deepEqual(names(join(path, 'Musterkauf', 'Umbau', 'NK')), ['NK.rohrrunner', 'anlage.json'], 'die Sperre ist freigegeben');
       calls.length = 0; renameSync(path, `${path}-weg`);
       await b.tool('endpoint'); await b.plan(600, 400);
       await b.page.evaluate(() => window.dispatchEvent(new Event('rohrrunner-close')));
       await b.page.waitForSelector('#confirmDialog[open]');
-      assert.deepEqual([calls, await b.text('#confirmTitle')], [['anhalten'], 'Änderungen nicht gespeichert']);
+      assert.deepEqual([calls, await b.text('#confirmTitle')], [['anhalten'], 'Noch nicht im Projektordner']);
+      assert.match(await b.text('#confirmMessage'), /Änderungen an „NK“ sind auf diesem Rechner gesichert/);
       renameSync(`${path}-weg`, path);
       await b.page.keyboard.press('Escape');
     }),

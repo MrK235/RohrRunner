@@ -9,7 +9,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{Manager, State, WindowEvent};
+use tauri::{Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
@@ -117,84 +117,95 @@ async fn folder_pick(app: tauri::AppHandle) -> Result<Option<String>, String> {
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
-#[tauri::command]
-async fn folder_inspect(path: String) -> Inspection {
-    folder::inspect(Path::new(&path))
+/// Führt Dateizugriffe auf eigenen Threads aus: Ein weggebrochenes Netzlaufwerk kann sie minutenlang aufhalten,
+/// die übrige Anwendung soll dabei bedienbar bleiben.
+async fn on_folder<T: Send + 'static>(
+    app: tauri::AppHandle,
+    run: impl FnOnce(&Folder) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || run(&app.state::<Folder>()))
+        .await
+        .map_err(|error| format!("Dateizugriff abgebrochen: {error}"))?
 }
 
 #[tauri::command]
-async fn folder_open(folder: State<'_, Folder>, path: String, create: bool) -> Result<(), String> {
-    folder.open(Path::new(&path), create)
+async fn folder_inspect(app: tauri::AppHandle, path: String) -> Result<Inspection, String> {
+    on_folder(app, move |_| Ok(folder::inspect(Path::new(&path)))).await
 }
 
 #[tauri::command]
-async fn folder_close(folder: State<'_, Folder>) -> Result<(), String> {
-    folder.close();
+async fn folder_open(app: tauri::AppHandle, path: String, create: bool) -> Result<(), String> {
+    on_folder(app, move |folder| folder.open(Path::new(&path), create)).await
+}
+
+#[tauri::command]
+async fn folder_close(app: tauri::AppHandle) -> Result<(), String> {
+    app.state::<Folder>().close();
     Ok(())
 }
 
 #[tauri::command]
-async fn folder_scan(folder: State<'_, Folder>) -> Result<Scan, String> {
-    folder.scan()
+async fn folder_scan(app: tauri::AppHandle) -> Result<Scan, String> {
+    on_folder(app, |folder| folder.scan()).await
 }
 
 #[tauri::command]
-async fn folder_read(folder: State<'_, Folder>, path: String) -> Result<tauri::ipc::Response, String> {
-    folder.read(&path).map(tauri::ipc::Response::new)
+async fn folder_read(app: tauri::AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
+    on_folder(app, move |folder| folder.read(&path))
+        .await
+        .map(tauri::ipc::Response::new)
 }
 
 /// Der Inhalt kommt wie bei Exporten als Rohdaten, der Pfad in der Kopfzeile.
 #[tauri::command]
-async fn folder_write(folder: State<'_, Folder>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+async fn folder_write(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let path = request
         .headers()
         .get("x-path")
         .and_then(|value| value.to_str().ok())
         .map(decode_header)
         .ok_or("Pfad fehlt.")?;
-    match request.body() {
-        tauri::ipc::InvokeBody::Raw(bytes) => folder.write(&path, bytes),
-        tauri::ipc::InvokeBody::Json(value) => {
-            let bytes = serde_json::from_value::<Vec<u8>>(value.clone())
-                .map_err(|error| format!("Daten sind ungültig: {error}"))?;
-            folder.write(&path, &bytes)
-        }
-    }
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        tauri::ipc::InvokeBody::Json(value) => serde_json::from_value::<Vec<u8>>(value.clone())
+            .map_err(|error| format!("Daten sind ungültig: {error}"))?,
+    };
+    on_folder(app, move |folder| folder.write(&path, &bytes)).await
 }
 
 #[tauri::command]
-async fn folder_create_new(folder: State<'_, Folder>, path: String, text: String) -> Result<bool, String> {
-    folder.create_new(&path, text.as_bytes())
+async fn folder_create_new(app: tauri::AppHandle, path: String, text: String) -> Result<bool, String> {
+    on_folder(app, move |folder| folder.create_new(&path, text.as_bytes())).await
 }
 
 #[tauri::command]
-async fn folder_make_directory(folder: State<'_, Folder>, path: String) -> Result<bool, String> {
-    folder.make_directory(&path)
+async fn folder_make_directory(app: tauri::AppHandle, path: String) -> Result<bool, String> {
+    on_folder(app, move |folder| folder.make_directory(&path)).await
 }
 
 #[tauri::command]
-async fn folder_rename(folder: State<'_, Folder>, from: String, to: String) -> Result<(), String> {
-    folder.rename(&from, &to)
+async fn folder_rename(app: tauri::AppHandle, from: String, to: String) -> Result<(), String> {
+    on_folder(app, move |folder| folder.rename(&from, &to)).await
 }
 
 #[tauri::command]
-async fn folder_copy(folder: State<'_, Folder>, from: String, to: String) -> Result<(), String> {
-    folder.copy(&from, &to)
+async fn folder_copy(app: tauri::AppHandle, from: String, to: String) -> Result<(), String> {
+    on_folder(app, move |folder| folder.copy(&from, &to)).await
 }
 
 #[tauri::command]
-async fn folder_discard(folder: State<'_, Folder>, path: String) -> Result<(), String> {
-    folder.discard(&path)
+async fn folder_discard(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    on_folder(app, move |folder| folder.discard(&path)).await
 }
 
 #[tauri::command]
-async fn folder_lock_age(folder: State<'_, Folder>, path: String) -> Result<Option<f64>, String> {
-    folder.lock_age(&path)
+async fn folder_lock_age(app: tauri::AppHandle, path: String) -> Result<Option<f64>, String> {
+    on_folder(app, move |folder| folder.lock_age(&path)).await
 }
 
 #[tauri::command]
-async fn folder_trash(folder: State<'_, Folder>, path: String, label: String) -> Result<String, String> {
-    folder.trash(&path, &label)
+async fn folder_trash(app: tauri::AppHandle, path: String, label: String) -> Result<String, String> {
+    on_folder(app, move |folder| folder.trash(&path, &label)).await
 }
 
 /// Schließt das Fenster, nachdem die Oberfläche die letzten Änderungen gespeichert hat.

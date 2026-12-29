@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const HEADERS = ['kunde.json', 'projekt.json', 'anlage.json'];
 export const temporaryFolder = () => mkdtemp(join(tmpdir(), 'rohrrunner-ordner-'));
-export const removeFolder = path => rm(path, { recursive: true, force: true });
+export const removeFolder = path => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 
 export function folderBackend({ delay = 0 } = {}) {
   let root = null, counter = 0;
@@ -27,7 +27,7 @@ export function folderBackend({ delay = 0 } = {}) {
       const header = HEADERS.includes(entry.name);
       if (!(header || /\.(rohrrunner|pdf)$/i.test(entry.name) || entry.name === 'sperre.json')) continue;
       const data = await stat(resolve(path)).catch(() => null);
-      if (data) result.entries.push({ path, modified: data.mtimeMs, size: data.size, text: header ? await readFile(resolve(path), 'utf8') : null });
+      if (data) result.entries.push({ path, modified: data.mtimeMs, size: data.size, text: header || entry.name === 'sperre.json' ? await readFile(resolve(path), 'utf8').catch(() => null) : null });
     }
   };
   const commands = {
@@ -42,6 +42,7 @@ export function folderBackend({ delay = 0 } = {}) {
       const result = { entries: [], problems: [] };
       if (!root) throw 'Kein Projektordner verbunden.';
       for (const entry of await readdir(root, { withFileTypes: true })) if (entry.isDirectory() && entry.name !== '_Papierkorb' && !entry.name.startsWith('.')) await scanDirectory(entry.name, 1, result).catch(() => result.problems.push(entry.name));
+      result.now = Date.now();
       result.entries.sort((a, b) => (a.path < b.path ? -1 : 1));
       return result;
     },

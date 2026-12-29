@@ -49,7 +49,7 @@ function groupsFor(file) {
   if (file === 'src/project-overview.js') return ['overview', 'editor', 'shell'];
   if (file === 'src/project-form.js') return ['editor', 'shell'];
   if (file === 'src/pdf-title-block.js') return ['title', 'shell'];
-  if (file === 'src/folder-store.js') return ['folder', 'shell'];
+  if (['src/folder-store.js', 'src/folder-buffer.js'].includes(file)) return ['folder', 'shell'];
   if (file === 'src/folder-setup.js') return ['editor', 'shell'];
   // Rust hat eigene Tests: cargo test --lib in src-tauri.
   if (file.startsWith('src-tauri/')) return ['shell'];

@@ -67,6 +67,8 @@ export async function openApp(session, { width = 1440, height = 900, person = { 
         return { value: await files[name](...order.map(key => args?.[key])) };
       } catch (error) { return { error: String(error?.message || error) }; }
     });
+    // Regelmäßige Prüfungen des Projektordners laufen in Tests im Sekundentakt.
+    if (desktop.hurry) await page.evaluateOnNewDocument(() => { const every = window.setInterval; window.setInterval = (run, ms, ...args) => every.call(window, run, { 15000: 700, 30000: 900 }[ms] || ms, ...args); });
     await page.evaluateOnNewDocument(() => {
       window.__TAURI__ = { core: { invoke: async (command, args, options) => {
         const raw = args instanceof Uint8Array, reply = await window.testInvoke(command, raw ? null : args || null, raw ? decodeURIComponent(options.headers['x-path'] || '') : '', raw ? [...args] : null);

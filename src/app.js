@@ -232,8 +232,10 @@
   }
   function restore(value, changed = true) {
     const state = JSON.parse(value),
-      {bearbeiter, projectId} = project;
+      {id, bearbeiter, projectId} = project;
     project = state.project;
+    // Eine Kopie behält ihre eigene Kennung, auch wenn der Schritt davor noch zum Original gehörte.
+    if (id) project.id = id;
     // Bearbeiter und Zuordnung sind keine Zeichenaktionen und bleiben beim Rückgängigmachen stehen.
     if (bearbeiter !== undefined) project.bearbeiter = bearbeiter;
     project.projectId = projectId || null;
@@ -247,6 +249,7 @@
     if (changed) invalidate();
   }
   function undo() {
+    if (readOnly()) return;
     if (pipeStartSplit) {
       cancelPipe();
       drawNetwork();
@@ -259,7 +262,7 @@
     updateHistoryButtons();
   }
   function redo() {
-    if (!future.length) return;
+    if (readOnly() || !future.length) return;
     history.push(snapshot());
     resetPipe();
     restore(future.pop());
@@ -391,6 +394,8 @@
   const localStore = RohrRunnerStore.create(),
     desktopInvoke = window.__TAURI__?.core?.invoke,
     folderFiles = typeof desktopInvoke === 'function' ? RohrRunnerFolderStore.desktopBackend(desktopInvoke) : null;
+  // Änderungen für den Projektordner werden zuerst auf diesem Rechner gesichert.
+  const buffer = folderFiles && RohrRunnerFolderBuffer.create();
   let store = localStore,
     folderPeople = [];
   const revisions = new Map(),
@@ -398,7 +403,8 @@
     channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('rohrrunner.projects') : null;
   let projectHasBeenSaved = false,
     saveQueue = Promise.resolve(),
-    conflictId = null;
+    conflictId = null,
+    conflict = {};
   const SAVE_STATES = {idle: 'Noch nicht gespeichert', saving: 'Speichert …', saved: 'Gespeichert'};
   function setSaveState(kind, text = SAVE_STATES[kind]) {
     const box = $('saveState'),
@@ -407,6 +413,145 @@
     box.replaceChildren(dot, ` ${text}`);
     box.title = text;
   }
+  /* Zugriff auf Anlagen im gemeinsamen Projektordner. holders enthält die hier nur gelesenen: Inhaber der
+     Bearbeitungssperre (null, wenn sie inzwischen frei ist), gelesene und neueste Revision. */
+  const holders = new Map(),
+    // Kennung dieses Fensters; sie übersteht ein Neuladen, damit die eigene Sperre die eigene bleibt.
+    session = (() => {
+      try {
+        const known = sessionStorage.getItem('rohrrunner.sitzung.v1') || windowId;
+        sessionStorage.setItem('rohrrunner.sitzung.v1', known);
+        return known;
+      } catch {
+        return windowId;
+      }
+    })();
+  let lockedId = null;
+  const readOnly = () => holders.has(project.id);
+  // Gibt die Sperre frei, sobald alles Vorherige gespeichert ist.
+  function releaseLock() {
+    const id = lockedId,
+      owner = store;
+    lockedId = null;
+    if (id)
+      saveQueue = saveQueue
+        .catch(() => {})
+        .then(() => owner.unlock(id))
+        .catch(() => {});
+    return saveQueue;
+  }
+  // Bedienelemente, die das geöffnete Rohrnetz ändern. Ansehen, Exportieren und eigene Standardwerte bleiben möglich.
+  const EDITING = [
+    '.rail .tool:not([data-tool="select"])',
+    '#projectName',
+    '#openPdf',
+    '#calibrate',
+    '.scale-readout',
+    '#calculate',
+    '#resetSettings',
+    '#resetSizing',
+    '#panelCalculation .form-grid',
+    ...['#terminalList', '#edgeList', '#results', '#materials'].flatMap(list => [`${list} input`, `${list} select`])
+  ].join();
+  function syncEditing() {
+    for (const element of document.querySelectorAll(EDITING)) element.inert = readOnly();
+  }
+  // Listen und Ergebnisse werden laufend neu gezeichnet.
+  new MutationObserver(() => readOnly() && syncEditing()).observe(document.querySelector('.inspector'), {
+    childList: true,
+    subtree: true
+  });
+  function syncAccess() {
+    if (lockedId && lockedId !== project.id) releaseLock();
+    const locked = readOnly();
+    document.body.classList.toggle('read-only', locked);
+    syncEditing();
+    if (locked && tool !== 'select') setTool('select');
+    drawLockNotice();
+  }
+  const clock = time =>
+    new Date(time).toLocaleString('de-DE', {
+      ...(new Date(time).toDateString() !== new Date().toDateString() && {day: '2-digit', month: '2-digit'}),
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  function holderText(holder) {
+    const since = holder.since ? ` seit ${clock(holder.since)}` : '';
+    if (holder.me) return `Sie haben diese Anlage${since} an anderer Stelle geöffnet.`;
+    const name = holder.name || 'Ein anderer Arbeitsplatz';
+    return holder.stale
+      ? `${name} hat diese Anlage${since} geöffnet, meldet sich aber nicht mehr.`
+      : `${name} bearbeitet diese Anlage${since}.`;
+  }
+  function drawLockNotice() {
+    const access = holders.get(project.id),
+      box = $('lockNotice');
+    box.hidden = !access;
+    if (!access) return;
+    const {holder, revision, seen, removed} = access,
+      text = removed
+        ? 'Diese Anlage wurde inzwischen gelöscht.'
+        : holder
+          ? `${holderText(holder)} Hier ist sie schreibgeschützt.`
+          : 'Diese Anlage ist wieder frei.',
+      take = removed
+        ? ''
+        : !holder
+          ? 'Bearbeiten'
+          : holder.me
+            ? 'Hier weiterbearbeiten'
+            : holder.stale
+              ? 'Bearbeitung übernehmen'
+              : '';
+    // Nur Neues schreiben: Der Hinweis wird vorgelesen und laufend geprüft.
+    if ($('lockText').textContent !== text) $('lockText').textContent = $('lockText').title = text;
+    $('lockTake').hidden = !take;
+    $('lockTake').textContent = take;
+    $('lockReload').hidden = removed || Boolean(take) || seen === revision;
+  }
+  function refuseEditing() {
+    if (!readOnly()) return false;
+    toast($('lockText').textContent);
+    return true;
+  }
+  // Schaltet das geöffnete Rohrnetz auf Lesen um, nachdem jemand anderes es übernommen hat.
+  function becomeReader(holder) {
+    stopSaveTimers();
+    const revision = revisions.get(project.id);
+    lockedId = null;
+    holders.set(project.id, {holder, revision, seen: revision});
+    syncAccess();
+    setSaveState('idle', 'Schreibgeschützt');
+  }
+  async function takeLock() {
+    const {id} = project,
+      access = holders.get(id);
+    if (!access) return;
+    const holder = await store.lock(id, {take: true});
+    if (holder) {
+      holders.set(id, {...access, holder});
+      drawLockNotice();
+      return;
+    }
+    // Inzwischen geänderte Anlagen werden vor dem Bearbeiten neu gelesen.
+    await openStoredProject(id);
+  }
+  for (const [id, run] of [
+    ['lockTake', takeLock],
+    ['lockReload', () => openStoredProject(project.id)],
+    ['lockCopy', () => continueAsCopy()]
+  ])
+    $(id).onclick = async () => {
+      const buttons = [...$('lockNotice').querySelectorAll('button')];
+      for (const button of buttons) button.disabled = true;
+      try {
+        await run();
+      } catch (error) {
+        notifyError(error.message);
+      } finally {
+        for (const button of buttons) button.disabled = false;
+      }
+    };
   // Ein geladener Plan oder die Zuordnung zu einem Projekt zählt bereits als Inhalt, auch wenn noch kein Netz
   // gezeichnet ist.
   const nothingToSave = () => !projectHasBeenSaved && !project.nodes.length && !pdfBytes && !project.projectId;
@@ -449,43 +594,105 @@
     };
   }
   const fileBase = (name, assigned) => (assigned ? `${Model.projectTitle(assigned.project)} - ${name}` : name);
+  // Speichervorgang je Rohrnetz: Er bleibt gleich, bis der Ordner einen Stand bestätigt hat.
+  const attempts = new Map(),
+    // Grundrisse, die sicher im Projektordner liegen.
+    placedPlans = new Set();
+  function attemptFor(id) {
+    if (!attempts.has(id)) attempts.set(id, crypto.randomUUID());
+    return attempts.get(id);
+  }
+  // Hält den Stand des geöffneten Rohrnetzes fest; der Inhalt des Plans folgt über bytes.
+  function captureProject() {
+    project.name = $('projectName').value.trim() || 'Neues Rohrnetz';
+    project.settings = settingsFromUI();
+    const bytes = projectPdfBytes();
+    bytes.catch(() => {});
+    return {
+      record: {...clone(project), version: 1, pdfName, pdfKey: pdfBytes ? pdfKey : null},
+      bytes,
+      changedBy: currentPerson()
+    };
+  }
+  // Sichert eine Änderung für den Projektordner auf diesem Rechner; null, wenn das nicht möglich ist.
+  async function keepLocally({record, bytes, changedBy}) {
+    const entry = {
+      folder: folder.path,
+      record,
+      revision: revisions.get(record.id),
+      attempt: attemptFor(record.id),
+      changedBy
+    };
+    try {
+      return await buffer.put(entry, placedPlans.has(record.pdfKey) ? null : await bytes);
+    } catch (error) {
+      console.warn('Zwischenspeicher ist nicht verfügbar.', error);
+      return null;
+    }
+  }
+  function showKept(reason = 'Der Projektordner ist nicht erreichbar.') {
+    setSaveState('warn', 'Nur lokal gesichert');
+    $('saveState').title =
+      `Auf diesem Rechner gesichert, noch nicht im Projektordner. Wird automatisch nachgeholt. (${reason})`;
+  }
   function persistProject() {
     if (nothingToSave()) {
       setSaveState('idle');
       return Promise.resolve(false);
     }
-    if (conflictId === project.id) return Promise.resolve(false);
-    project.name = $('projectName').value.trim() || 'Neues Rohrnetz';
-    project.settings = settingsFromUI();
-    const savedProject = clone(project),
-      savedPdf = {name: pdfName, key: pdfKey},
-      bytesReady = projectPdfBytes();
-    bytesReady.catch(() => {});
+    if (readOnly()) return Promise.resolve(false);
+    // Der folgende Stand ist der neueste; ein noch laufender Zeitgeber würde ihn nur ein zweites Mal sichern.
+    if (store.shared) stopSaveTimers();
+    const state = captureProject(),
+      {record, changedBy} = state,
+      {id} = record,
+      target = store,
+      path = folder.path,
+      kept = target.shared ? keepLocally(state) : null;
+    // Bis zur Entscheidung über einen Konflikt bleibt der Projektordner unberührt.
+    if (conflictId === id) return Promise.resolve(kept).then(() => false);
     const job = saveQueue
       .catch(() => {})
       .then(async () => {
-        const bytes = await bytesReady,
-          known = await store.hasPdf(savedPdf.key);
+        const bytes = await state.bytes,
+          stamp = await kept;
         try {
-          const revision = await store.save(
-            {...savedProject, version: 1, pdfName: savedPdf.name, pdfKey: bytes ? savedPdf.key : null},
-            {
+          const known = await target.hasPdf(record.pdfKey),
+            revision = await target.save(record, {
               pdfBytes: bytes && !known ? new Uint8Array(bytes) : null,
-              revision: revisions.get(savedProject.id),
-              changedBy: currentPerson()
-            }
-          );
-          revisions.set(savedProject.id, revision);
-          channel?.postMessage({type: 'saved', id: savedProject.id, windowId});
+              revision: revisions.get(id),
+              changedBy,
+              ...(target.shared && {attempt: attemptFor(id), hold: project.id === id})
+            });
+          revisions.set(id, revision);
+          attempts.delete(id);
+          channel?.postMessage({type: 'saved', id, windowId});
         } catch (error) {
-          if (error.name !== 'ConflictError') throw error;
-          if (project.id === savedProject.id) showConflict();
-          return false;
+          if (['ConflictError', 'LockedError'].includes(error.name)) {
+            if (project.id === id) showConflict(error);
+            return false;
+          }
+          if (!stamp) throw error;
+          if (bytes) await buffer.keepPlan(record.pdfKey, bytes);
+          if (project.id === id) {
+            projectHasBeenSaved = true;
+            showKept(error.message);
+            // Eine unterbrochene Netzverbindung kommt oft von selbst wieder.
+            if (!scheduleSave.timer) scheduleSave.timer = setTimeout(flushSave, 10000);
+          }
+          folderLost(error);
+          return true;
         }
-        if (project.id === savedProject.id) {
+        if (target.shared) {
+          if (record.pdfKey) placedPlans.add(record.pdfKey);
+          if (stamp) await buffer.remove(path, id, stamp).catch(() => {});
+          folderFound();
+        }
+        if (project.id === id) {
           projectHasBeenSaved = true;
+          lockedId = target.shared ? id : null;
           setSaveState('saved');
-        }
+        } else if (target.shared) await target.unlock(id).catch(() => {});
         refreshOverview();
         requestPersistentStorage();
         return true;
@@ -502,23 +709,36 @@
     } catch {}
   }
   function scheduleSave() {
-    clearTimeout(scheduleSave.timer);
-    scheduleSave.timer = 0;
+    stopSaveTimers();
     if (nothingToSave()) {
       setSaveState('idle');
       return;
     }
+    if (readOnly()) return;
+    if (store.shared)
+      scheduleSave.keeping = setTimeout(() => {
+        scheduleSave.keeping = 0;
+        const {id} = project;
+        keepLocally(captureProject()).then(stamp => {
+          // Bis zum nächsten Versuch, den Ordner zu erreichen, vergehen einige Sekunden.
+          if (stamp && project.id === id && folder.state === 'lost' && conflictId !== id) showKept();
+        });
+      }, 180);
     if (conflictId === project.id) return;
+    const lost = store.shared && folder.state === 'lost';
     setSaveState('saving');
-    scheduleSave.timer = setTimeout(flushSave, store.saveDelay || 180);
+    scheduleSave.timer = setTimeout(flushSave, lost ? 10000 : store.saveDelay || 180);
+  }
+  function stopSaveTimers() {
+    clearTimeout(scheduleSave.timer);
+    clearTimeout(scheduleSave.keeping);
+    scheduleSave.timer = scheduleSave.keeping = 0;
   }
   function flushSave() {
-    clearTimeout(scheduleSave.timer);
-    scheduleSave.timer = 0;
+    stopSaveTimers();
     return persistProject().catch(error => {
       setSaveState('warn', 'Speicherung fehlgeschlagen');
       $('saveState').title = error?.message || '';
-      // Eine unterbrochene Netzverbindung kommt oft von selbst wieder.
       if (store.shared) scheduleSave.timer = setTimeout(flushSave, 10000);
     });
   }
@@ -530,34 +750,97 @@
     target.addEventListener(name, () => {
       if (scheduleSave.timer && (name === 'pagehide' || document.visibilityState === 'hidden')) flushSave();
     });
-  function showConflict() {
+  /* Der gespeicherte Stand passt nicht mehr zu dem hier. error.holder: Jemand anderes bearbeitet die Anlage inzwischen,
+     error.removed: Sie wurde gelöscht. In beiden Fällen lässt sie sich nicht überschreiben. */
+  function showConflict({holder = null, removed = false} = {}) {
     conflictId = project.id;
+    conflict = {holder, removed};
     clearTimeout(scheduleSave.timer);
-    setSaveState('warn', `Nicht gespeichert: ${store.shared ? 'anderer Arbeitsplatz' : 'anderes Fenster'}`);
-    $('conflictText').textContent =
-      `Dieses Projekt wurde ${store.shared ? 'an einem anderen Arbeitsplatz' : 'in einem anderen Fenster'} geändert. Hier wird bis zur Entscheidung nicht mehr gespeichert.`;
+    scheduleSave.timer = 0;
+    holders.delete(project.id);
+    syncAccess();
+    const {shared} = store;
+    setSaveState('warn', `Nicht gespeichert: ${shared ? 'anderer Arbeitsplatz' : 'anderes Fenster'}`);
+    $('conflictText').textContent = removed
+      ? 'Diese Anlage oder ihr Projekt wurde inzwischen gelöscht. Ihr Stand ist auf diesem Rechner gesichert.'
+      : holder
+        ? `${holder.me ? 'Sie haben' : `${holder.name || 'Ein anderer Arbeitsplatz'} hat`} diese Anlage inzwischen ${holder.me ? 'an anderer Stelle geöffnet' : 'übernommen'}. Ihr Stand ist auf diesem Rechner gesichert und noch nicht im Projektordner.`
+        : `Dieses Projekt wurde ${shared ? 'an einem anderen Arbeitsplatz' : 'in einem anderen Fenster'} geändert. Hier wird bis zur Entscheidung nicht mehr gespeichert.`;
+    $('conflictNotice').querySelector('[data-conflict="overwrite"]').hidden = Boolean(holder || removed);
+    // Meist hält nur das eigene, abgestürzte Fenster die Sperre noch.
+    $('conflictNotice').querySelector('[data-conflict="take"]').hidden = !holder?.me;
+    $('conflictNotice').querySelector('[data-conflict="copy"]').className = holder?.me ? 'secondary' : 'primary';
+    $('conflictNotice').querySelector('[data-conflict="reload"]').textContent = removed
+      ? 'Eigenen Stand verwerfen'
+      : 'Anderen Stand laden';
     $('conflictNotice').classList.remove('hidden');
   }
   function clearConflict() {
     conflictId = null;
     $('conflictNotice').classList.add('hidden');
   }
+  // Führt das geöffnete Rohrnetz unter eigenem Namen neben dem vorhandenen weiter.
+  async function continueAsCopy() {
+    const id = project.id,
+      path = folder.path;
+    releaseLock();
+    holders.delete(id);
+    project.id = 'rr-' + crypto.randomUUID();
+    projectHasBeenSaved = false;
+    setProjectName(`${$('projectName').value.trim() || 'Neues Rohrnetz'} · Kopie`);
+    if (project.projectId && !(await store.assignment(project.projectId).catch(() => assignment))) {
+      project.projectId = null;
+      assignment = null;
+      syncAssignment();
+    }
+    syncAccess();
+    // Erst wenn die Kopie gesichert ist, darf der Stand unter der alten Kennung weichen.
+    if ((await persistProject()) && store.shared) await buffer.remove(path, id).catch(() => {});
+  }
   $('conflictNotice').addEventListener('click', async event => {
     const action = event.target.dataset.conflict;
     if (!action) return;
-    const id = project.id;
+    const {id} = project,
+      before = conflict;
+    if (
+      before.removed &&
+      action === 'reload' &&
+      !(await confirmInApp(
+        'Eigenen Stand verwerfen',
+        `Ihren Stand von „${project.name}“ endgültig verwerfen?`,
+        'Verwerfen'
+      ))
+    )
+      return;
     clearConflict();
     try {
+      if (before.removed && action === 'reload') {
+        await buffer.remove(folder.path, id);
+        resetProject();
+        showOverview({canReturn: false});
+        return;
+      }
       if (action === 'reload') {
-        await openStoredProject(id);
+        await openStoredProject(id, {discardLocal: true});
         return;
       }
       if (action === 'copy') {
-        project.id = 'rr-' + crypto.randomUUID();
-        setProjectName(`${$('projectName').value.trim() || 'Neues Rohrnetz'} · Kopie`);
-      } else revisions.delete(id);
+        await continueAsCopy();
+        return;
+      }
+      if (action === 'take') {
+        // Hat die andere Stelle inzwischen etwas gespeichert, fragt der Vergleich der Stände danach noch einmal.
+        const holder = await store.lock(id, {take: true});
+        if (holder) showConflict({holder});
+        else await persistProject();
+        return;
+      }
+      // Der überschriebene Stand bleibt im Projektordner als Sicherungsstand erhalten.
+      if (store.shared) await store.snapshot(id);
+      revisions.delete(id);
       await persistProject();
     } catch (error) {
+      if (store.shared && project.id === id) showConflict(before);
       notifyError('Konflikt konnte nicht gelöst werden: ' + (error?.message || error));
     }
   });
@@ -666,7 +949,15 @@
   }
   async function loadStock() {
     if (!store.shared) return store.inventory();
-    const inventory = await store.inventory();
+    // Zuerst das Lokale: Es ist auch ohne Verbindung zu sehen.
+    await refreshKept();
+    let inventory;
+    try {
+      inventory = await store.inventory();
+    } catch (error) {
+      folderLost(error);
+      throw error;
+    }
     try {
       folderPeople = await store.people();
     } catch (error) {
@@ -693,6 +984,7 @@
       manage: manageStock,
       people: availablePeople,
       me: currentPerson,
+      kept: () => keptEntries,
       // Ein noch leeres neues Projekt ist nicht Teil des Bestands.
       currentId: () => (projectHasBeenSaved ? project.id : null)
     });
@@ -791,7 +1083,7 @@
       storedResult: $('results').dataset.hasResult === '1' && storedResultUsable(project)
     };
     const applyState = state => {
-      clearTimeout(scheduleSave.timer);
+      stopSaveTimers();
       stopPreviousCalculation();
       pdfRenderTask?.cancel();
       cancelAnimationFrame(zoomFrame);
@@ -801,6 +1093,7 @@
       syncAssignment();
       clearConflict();
       projectHasBeenSaved = state.saved;
+      syncAccess();
       history = state.history;
       future = state.future;
       selection = state.selection;
@@ -861,12 +1154,66 @@
     releasePdfStates(pdf);
     pdfStates.set(pdfId, currentPdfState());
   }
-  async function openStoredProject(id) {
-    const record = await store.get(id);
-    if (!record) throw new Error('Projekt wurde nicht gefunden.');
-    const {pdfBytes: bytes, pdfName: label, pdfKey: key, revision, updatedAt, version, changedBy, ...next} = record;
+  // discardLocal: Auf diesem Rechner gesicherte, nicht übertragene Änderungen verwerfen.
+  async function openStoredProject(id, {discardLocal = false} = {}) {
+    const {shared} = store,
+      path = folder.path,
+      kept = shared && !discardLocal ? await buffer.get(path, id) : null;
+    if (kept) {
+      await openKeptProject(kept);
+      return;
+    }
+    // Erst sperren, dann lesen: Der gelesene Stand ist damit der neueste.
+    const holder = shared ? await store.lock(id) : null,
+      wasOpen = project.id === id;
+    let record;
+    try {
+      record = await store.get(id);
+      if (!record) throw new Error('Projekt wurde nicht gefunden.');
+      const {pdfBytes: bytes, pdfName: label, pdfKey: key, revision, updatedAt, version, changedBy, ...next} = record,
+        assigned = next.projectId ? await store.assignment(next.projectId) : null;
+      if (holder) holders.set(id, {holder, revision, seen: revision});
+      else holders.delete(id);
+      await switchProject(next, {
+        assigned,
+        saved: true,
+        bytes: bytes ? new Uint8Array(bytes).buffer : null,
+        pdfLabel: label || '',
+        storedPdfKey: key,
+        name: next.name || 'Neues Rohrnetz',
+        storedResult: true
+      });
+      revisions.set(id, revision);
+      attempts.delete(id);
+      if (shared && key) placedPlans.add(key);
+    } catch (error) {
+      if (!wasOpen) {
+        holders.delete(id);
+        if (shared && !holder) store.unlock(id).catch(() => {});
+      }
+      throw error;
+    }
+    if (shared) {
+      lockedId = holder ? null : id;
+      if (discardLocal) await buffer.remove(path, id);
+    }
+    // Öffnen ist keine Änderung: Ohne diese Zeilen erhielte jeder, der die Anlage gerade bearbeitet, einen Konflikt.
+    stopSaveTimers();
+    if (holder) setSaveState('idle', 'Schreibgeschützt');
+    else setSaveState('saved');
+    channel?.postMessage({type: 'opened', id, windowId});
+  }
+  // Öffnet einen Stand, der es noch nicht in den Projektordner geschafft hat, und überträgt ihn.
+  async function openKeptProject({id, record, revision, attempt, pdfBytes: ownBytes}) {
+    const {pdfName: label, pdfKey: key, version, ...next} = record;
+    let bytes = ownBytes;
+    if (key && !bytes)
+      try {
+        bytes = (await store.get(id))?.pdfBytes;
+      } catch {}
+    if (key && !bytes) throw new Error('Der Grundriss ist erst wieder mit dem Projektordner verfügbar.');
     await switchProject(next, {
-      assigned: next.projectId ? await store.assignment(next.projectId) : null,
+      assigned: next.projectId ? await store.assignment(next.projectId).catch(() => null) : null,
       saved: true,
       bytes: bytes ? new Uint8Array(bytes).buffer : null,
       pdfLabel: label || '',
@@ -874,20 +1221,24 @@
       name: next.name || 'Neues Rohrnetz',
       storedResult: true
     });
-    revisions.set(id, revision);
-    // Öffnen ist keine Änderung: Ohne diese Zeilen erhielte jeder, der die Anlage gerade bearbeitet, einen Konflikt.
-    clearTimeout(scheduleSave.timer);
-    scheduleSave.timer = 0;
-    setSaveState('saved');
-    channel?.postMessage({type: 'opened', id, windowId});
+    holders.delete(id);
+    syncAccess();
+    if (revision === undefined) revisions.delete(id);
+    else revisions.set(id, revision);
+    if (attempt) attempts.set(id, attempt);
+    await flushSave();
   }
   // Sichert das geöffnete Rohrnetz, bevor ein anderes an seine Stelle tritt.
   async function leaveProject() {
-    if (conflictId === project.id)
-      throw new Error(
-        `Es wurde ${store.shared ? 'an einem anderen Arbeitsplatz' : 'in einem anderen Fenster'} geändert. Zuerst im Rohrnetz entscheiden, welcher Stand gilt.`
-      );
+    const undecided = () => {
+      if (conflictId === project.id)
+        throw new Error(
+          `Es wurde ${store.shared ? 'an einem anderen Arbeitsplatz' : 'in einem anderen Fenster'} geändert. Zuerst im Rohrnetz entscheiden, welcher Stand gilt.`
+        );
+    };
+    undecided();
     await persistProject();
+    undecided();
   }
   async function activateProject(id) {
     if (id === project.id) {
@@ -1039,6 +1390,10 @@
   function updateCanvasGuide() {
     const guide = $('canvasGuide');
     if (!guide) return;
+    if (readOnly()) {
+      guide.classList.add('hidden');
+      return;
+    }
     const hasStart = project.nodes.some(n => n.type === 'start'),
       hasEndpoint = project.nodes.some(n => n.type === 'endpoint'),
       hasEdge = project.edges.length > 0;
@@ -1779,6 +2134,7 @@
   // Erst nach dem Schließen von Übersicht oder Dialog ist die Zeichenfläche wieder fokussierbar.
   const focusStage = () => setTimeout(() => stage.focus({preventScroll: true}));
   function setTool(value) {
+    if (value !== 'select' && refuseEditing()) value = 'select';
     if (value !== 'calibrate') {
       calibrationPending = false;
       calibrationPoints = [];
@@ -2161,7 +2517,7 @@
     return false;
   }
   function startNetworkDrag(e, hit) {
-    if (tool !== 'select') return;
+    if (tool !== 'select' || readOnly()) return;
     remember();
     if (hit.kind !== 'node' || !multiSelection.has(hit.id)) multiSelection.clear();
     selection = {kind: hit.kind, id: hit.id};
@@ -3133,6 +3489,7 @@
     renderEdges();
   }
   function duplicateSelection() {
+    if (refuseEditing()) return;
     const ids = multiSelection.size
       ? [...multiSelection]
       : selection?.kind === 'node'
@@ -3184,7 +3541,7 @@
     }
   }
   function onDelete() {
-    if (!selection && !multiSelection.size) return;
+    if ((!selection && !multiSelection.size) || refuseEditing()) return;
     remember();
     let next = project;
     const ids = multiSelection.size ? [...multiSelection] : [selection.id];
@@ -3658,6 +4015,7 @@
     );
   }
   function openRiserDialog(edge, fromList = false) {
+    if (refuseEditing()) return;
     if (calculationStatusTimer !== null) return toast('Berechnung läuft noch.');
     const result = project.lastResult,
       row =
@@ -4452,6 +4810,7 @@
     })();
   }
   function calculate(locked = null) {
+    if (refuseEditing()) return;
     setTool('select');
     const candidate = clone({nodes: project.nodes, edges: project.edges}),
       repaired = Editor.repairAnchors(candidate);
@@ -4848,7 +5207,7 @@
   // Verwirft die Ansicht und beginnt ein leeres Rohrnetz ohne Kunde; Speichern ist Sache des Aufrufers.
   function resetProject() {
     hideOverview();
-    clearTimeout(scheduleSave.timer);
+    stopSaveTimers();
     pdfRenderTask?.cancel();
     pdfRenderVersion++;
     cancelAnimationFrame(zoomFrame);
@@ -4869,6 +5228,7 @@
     syncAssignment();
     clearConflict();
     projectHasBeenSaved = false;
+    syncAccess();
     selection = null;
     resetPipe();
     history = [];
@@ -4998,7 +5358,10 @@
         if (!choice) return false;
         replace = choice === 'accept';
       }
+      const holder = replace && store.shared ? await store.lock(existing.id) : null;
+      if (holder) throw new RohrRunnerFolderStore.LockedError(holder);
       next.id = replace ? existing.id : 'rr-' + crypto.randomUUID();
+      holders.delete(next.id);
       next.sourceId = origin || next.id;
       if (replace) next.projectId = existing.projectId || null;
       const person = Model.cleanPerson(bearbeiter) || (replace && existing.bearbeiter);
@@ -5065,6 +5428,8 @@
       return true;
     }
     try {
+      if (id === project.id && readOnly() && ['rename', 'delete'].includes(action))
+        throw new Error($('lockText').textContent);
       // Beim geöffneten Projekt gehören noch nicht gespeicherte Änderungen dazu.
       if (id === project.id && ['snapshot', 'export'].includes(action)) await persistProject();
       if (action === 'snapshot') {
@@ -5106,12 +5471,14 @@
             store.shared ? 'In den Papierkorb' : 'Dauerhaft löschen'
           );
         if (!accepted) return false;
-        if (id === project.id) {
+        const isOpen = id === project.id;
+        if (isOpen) {
           resetProject();
           showOverview({canReturn: false});
         }
         await saveQueue.catch(() => {});
         await store.remove(id);
+        if (isOpen && store.shared) await buffer.remove(folder.path, id);
       }
       await projectOverview.refresh();
       return true;
@@ -5150,6 +5517,7 @@
   // Öffnet die Dialoge der Projektverwaltung aus Übersicht und Editor.
   async function manageStock(kind, payload = {}) {
     try {
+      if (kind === 'assign' && payload.record.id === project.id && refuseEditing()) return;
       if (kind === 'customer') await projectForm.openCustomer(payload);
       else if (kind === 'remove') {
         const {name, id} = payload.project;
@@ -5361,7 +5729,45 @@
     detail.textContent = {connected: 'verbunden', lost: 'nicht erreichbar', opening: 'verbindet …'}[state] || '';
     button.title = path ? `Projektordner ${path}` : 'Gemeinsamen Projektordner einrichten';
   }
-  const folderStore = () => RohrRunnerFolderStore.create(folderFiles, {summarize, person: currentPerson});
+  const folderStore = () => RohrRunnerFolderStore.create(folderFiles, {summarize, person: currentPerson, session});
+  // Auf diesem Rechner gesicherte Rohrnetze, die noch nicht im Projektordner stehen; ohne das geöffnete.
+  let keptEntries = [];
+  async function refreshKept() {
+    const entries = store.shared ? await buffer.list(folder.path).catch(() => []) : [];
+    keptEntries = entries
+      .filter(entry => entry.id !== project.id)
+      .map(({id, record, savedAt}) => ({id, name: record.name, savedAt}));
+  }
+  // Holt nach, was während einer Unterbrechung nur lokal gesichert wurde. Was eine Entscheidung braucht, bleibt liegen
+  // und erscheint in der Übersicht.
+  async function transferKept() {
+    await refreshKept();
+    let copied = 0;
+    for (const {id} of [...keptEntries]) {
+      if (id === project.id) continue;
+      try {
+        if (!(await buffer.transfer(store, folder.path, id))) copied++;
+      } catch (error) {
+        console.warn('Übertragung in den Projektordner ist fehlgeschlagen.', error);
+      }
+    }
+    await refreshKept();
+    if (copied)
+      toast(
+        `${copied} ${copied === 1 ? 'lokal gesichertes Rohrnetz' : 'lokal gesicherte Rohrnetze'} in den Projektordner übertragen.`
+      );
+    if (copied || keptEntries.length) refreshOverview();
+  }
+  function folderLost(error) {
+    if (!store.shared || folder.state === 'lost') return;
+    console.warn('Projektordner ist nicht erreichbar.', error);
+    setFolder(folder.path, 'lost');
+  }
+  function folderFound() {
+    if (!store.shared || folder.state === 'connected') return;
+    setFolder(folder.path, 'connected');
+    transferKept();
+  }
   async function openFolder(next, path, options) {
     await next.connect(path, options);
     if (currentPerson()) {
@@ -5381,6 +5787,7 @@
   }
   async function connectFolder(path, {create, copy, copied}) {
     await leaveProject();
+    await releaseLock();
     const next = folderStore(),
       before = folder;
     let result = null;
@@ -5396,30 +5803,94 @@
     localStorage.setItem(FOLDER_STORAGE, JSON.stringify({path}));
     setFolder(path, 'connected');
     useStore(next);
+    await transferKept();
     if (result?.copied)
       toast(`${result.copied} ${result.copied === 1 ? 'Rohrnetz' : 'Rohrnetze'} in den Projektordner kopiert.`);
   }
   async function leaveFolder() {
-    if (folder.state === 'connected') await leaveProject();
+    await leaveProject();
+    await releaseLock();
+    await refreshKept();
+    const waiting = keptEntries.length;
     await folderFiles.close();
     localStorage.setItem(FOLDER_STORAGE, JSON.stringify({path: ''}));
     folderPeople = [];
     setFolder('', 'local');
     useStore(localStore);
+    if (waiting)
+      toast(
+        `${waiting} ${waiting === 1 ? 'Rohrnetz ist' : 'Rohrnetze sind'} noch nicht im Projektordner. Die Übertragung folgt, sobald er wieder verbunden ist.`
+      );
   }
   // Solange der Ordner fehlt, wird nichts heimlich im lokalen Bestand gespeichert.
-  async function reconnectFolder(path = folder.path) {
-    const next = folderStore();
-    store = next;
-    setFolder(path, 'opening');
+  async function reconnectFolder(path = folder.path, quiet = false) {
+    if (!store.shared) store = folderStore();
+    const target = store;
+    if (!quiet) setFolder(path, 'opening');
     try {
-      await openFolder(next, path, {create: false});
-      setFolder(path, 'connected');
+      await openFolder(target, path, {create: false});
+      if (store !== target) return;
+      folderFound();
+      if (scheduleSave.timer) flushSave();
     } catch (error) {
-      setFolder(path, 'lost');
-      console.warn('Projektordner ist nicht erreichbar.', error);
+      if (store !== target) return;
+      if (!quiet) folderLost(error);
     }
     syncPersonButton();
+  }
+  // Lebenszeichen für die Sperre des geöffneten Rohrnetzes.
+  async function keepLock() {
+    const {id} = project,
+      target = store;
+    if (!target.shared || folder.state !== 'connected' || !projectHasBeenSaved || readOnly() || conflictId === id)
+      return;
+    try {
+      const holder = await target.lock(id);
+      if (project.id !== id || store !== target) {
+        if (!holder) await target.unlock(id);
+      } else if (!holder) lockedId = id;
+      else if (scheduleSave.timer || (await buffer.get(folder.path, id))) showConflict({holder});
+      else becomeReader(holder);
+    } catch (error) {
+      if (store === target) folderLost(error);
+    }
+  }
+  // Sieht nach, ob eine nur gelesene oder von jemand anderem übernommene Anlage wieder frei ist.
+  async function followHolder() {
+    const {id} = project,
+      target = store,
+      waiting = conflictId === id && conflict.holder;
+    if (!readOnly() && !waiting) return;
+    const status = await target.status(id);
+    if (project.id !== id || store !== target) return;
+    if (waiting) {
+      if (status?.holder && !status.holder.own && !status.holder.stale) return;
+      clearConflict();
+      await flushSave();
+      return;
+    }
+    const access = holders.get(id);
+    if (!access) return;
+    holders.set(id, {...access, holder: status?.holder || null, seen: status?.revision, removed: !status});
+    drawLockNotice();
+  }
+  let watching = false;
+  async function watchFolder() {
+    if (!store.shared || watching || folder.state === 'opening') return;
+    watching = true;
+    try {
+      const lost = folder.state === 'lost';
+      if (lost) await reconnectFolder(folder.path, true);
+      if (folder.state !== 'connected') return;
+      await followHolder();
+      // Andere Arbeitsplätze ändern den Bestand, ohne sich zu melden.
+      const idle = !document.hidden && !document.querySelector('dialog[open]') && !projectOverview.busy();
+      if (overviewOpen() && idle) await projectOverview.refresh(null, !lost);
+    } catch (error) {
+      folderLost(error);
+    } finally {
+      watching = false;
+    }
   }
   const folderSetup = RohrRunnerFolderSetup.create({
     inspect: path => folderFiles.inspect(path),
@@ -5436,11 +5907,8 @@
     }
   });
   $('overviewFolder').onclick = () => folderSetup.open();
-  // Andere Arbeitsplätze ändern den Bestand, ohne sich zu melden; deshalb wird regelmäßig nachgesehen.
-  setInterval(() => {
-    if (!store.shared || !overviewOpen() || document.hidden || document.querySelector('dialog[open]')) return;
-    if (folder.state === 'connected' && !projectOverview.busy()) projectOverview.refresh(null, true);
-  }, 15000);
+  setInterval(watchFolder, 15000);
+  setInterval(keepLock, 30000);
   // Die Desktop-App wartet mit dem Schließen, bis die letzten Änderungen gespeichert sind.
   window.addEventListener('rohrrunner-close', async () => {
     commitField();
@@ -5448,13 +5916,18 @@
     await saveQueue.catch(() => {});
     if (scheduleSave.timer || conflictId === project.id) {
       await desktopInvoke('cancel_close');
-      const close = await confirmInApp(
-        'Änderungen nicht gespeichert',
-        'Die letzten Änderungen konnten nicht gespeichert werden. Beim Schließen gehen sie verloren. Über „Exportieren“ lassen sie sich vorher als Datei sichern.',
-        'Trotzdem schließen'
-      );
+      const kept = store.shared && (await buffer.get(folder.path, project.id).catch(() => null)),
+        close = await confirmInApp(
+          kept ? 'Noch nicht im Projektordner' : 'Änderungen nicht gespeichert',
+          kept
+            ? `Ihre letzten Änderungen an „${project.name}“ sind auf diesem Rechner gesichert, aber noch nicht im Projektordner. Andere sehen sie erst, wenn RohrRunner hier wieder mit dem Ordner verbunden ist.`
+            : 'Die letzten Änderungen konnten nicht gespeichert werden. Beim Schließen gehen sie verloren. Über „Exportieren“ lassen sie sich vorher als Datei sichern.',
+          kept ? 'Schließen' : 'Trotzdem schließen'
+        );
       if (!close) return;
     }
+    // Die Freigabe darf das Schließen nicht aufhalten; ohne sie läuft die Sperre nach fünf Minuten ab.
+    await Promise.race([releaseLock(), new Promise(resolve => setTimeout(resolve, 3000))]);
     await desktopInvoke('finish_close');
   });
   $('resetProject').onclick = () => manageStock('create');
@@ -5701,6 +6174,7 @@
     );
   $('zoomLabel').onclick = () => resetView();
   $('resetSettings').onclick = () => {
+    if (refuseEditing()) return;
     remember();
     const mode = document.querySelector('[data-setting="mode"]').value;
     for (const [k, v] of Object.entries({
@@ -6286,10 +6760,18 @@
     if (document.activeElement?.matches?.('input,select,textarea')) document.activeElement.blur();
   };
   async function saveNow() {
+    if (refuseEditing()) return;
     commitField();
-    clearTimeout(scheduleSave.timer);
+    stopSaveTimers();
     try {
-      toast((await persistProject()) ? 'Projekt gespeichert.' : 'Noch nichts zu speichern.');
+      const done = await persistProject();
+      toast(
+        !done
+          ? 'Noch nichts zu speichern.'
+          : store.shared && folder.state === 'lost'
+            ? 'Auf diesem Rechner gesichert. Der Projektordner ist gerade nicht erreichbar.'
+            : 'Projekt gespeichert.'
+      );
     } catch {
       notifyError('Speicherung fehlgeschlagen.');
     }

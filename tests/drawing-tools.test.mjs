@@ -28,7 +28,7 @@ test('switching away from calibration releases its click interception', () => {
   const context = createContext({
     tool: 'calibrate', calibrationPending: true, calibrationPoints: [{ x: 12, y: 4 }], calibrationHover: { x: 15, y: 6 },
     pipeStart: null, pipePoints: [], pipeAxis: null, pipeHover: null, pipeCornerHistory: [],
-    stage, document: { querySelectorAll: () => buttons }, $: id => ({ emptyState, canvasHint })[id], drawNetwork() {}, cancelPipe() {},
+    stage, document: { querySelectorAll: () => buttons }, $: id => ({ emptyState, canvasHint })[id], drawNetwork() {}, cancelPipe() {}, refuseEditing: () => false,
   });
   runInContext(`${setToolSource}\n${selectPointSource}`, context);
   context.setTool('pipe');
