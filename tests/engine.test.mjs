@@ -300,7 +300,7 @@ test('Rohränderung koppelt Massenstrom, aber nicht einen unbelasteten Seitenast
 test('Fast-Path bleibt außerhalb geprüfter Bereiche und beim R448A-Viskositätslimit deaktiviert', () => {
   const data = context.RohrStoffdaten;
   for (const overrides of [
-    { fluid: 'R744' }, { superheatK: 2.9 }, { suctionLimitK: 5.01 },
+    { fluid: 'R744' }, { superheatK: 2.9 }, { subcoolingK: 10.1 },
     { fluid: 'R448A', condensationC: 55, subcoolingK: 4 }
   ]) assert.equal(context.RohrnetzFastData.create(data, { ...settings, ...overrides }), data);
 });
