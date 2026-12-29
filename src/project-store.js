@@ -1,5 +1,5 @@
 /* Lokaler Projektspeicher (IndexedDB). Rohrnetze und Grundrisse liegen getrennt, damit Speichern und
-   Projektliste keine PDF-Daten lesen. Der Speicher „projects“ enthält aus früheren Versionen die Rohrnetze,
+   Projektübersicht keine PDF-Daten lesen. Der Speicher „projects“ enthält aus früheren Versionen die Rohrnetze,
    im Datenmodell also die Anlagen; Kunden und ihre Projekte liegen in „customers“ und „customerProjects“. Jeder Datensatz trägt eine Revision: Hat ein anderes Fenster
    inzwischen gespeichert, wird nichts überschrieben, sondern ein Konflikt gemeldet. */
 (function (root) {

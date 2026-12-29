@@ -88,12 +88,12 @@ test('Export und Öffnen im Browser', { concurrency: parallel(4) }, async t => {
       await message(app, /^Projekt importiert/);
       assert.equal(await app.value('#projectName'), 'Paketnetz');
       assert.match(await app.network(), /4 Knoten · 3 Leitungen/);
-      // Derselbe Weg über den Startbildschirm eines frischen Fensters.
-      await app.page.evaluate(() => { document.getElementById('welcomeScreen').classList.remove('welcome-hidden'); });
-      assert.equal(await app.count('#welcomeOpen'), 1);
-      await drop(app, '#welcomeScreen', 'zip');
+      // Derselbe Weg über die Projektübersicht.
+      await app.projectList();
+      assert.equal(await app.count('#overviewOpen'), 1);
+      await drop(app, '#overview', 'zip');
       await app.page.waitForSelector('#confirmDialog[open]'); await app.click('#confirmAlternative');
-      await app.page.waitForSelector('#welcomeScreen.welcome-hidden');
+      await app.page.waitForFunction(() => document.getElementById('overview').hidden);
       await drop(app, '#stage', 'Bild.png');
       assert.equal(await message(app, /^Bitte eine PDF-Datei, eine \.rohrrunner-Datei oder ein Projektpaket ablegen/), false);
       await drop(app, '#stage', 'defekt.rohrrunner');

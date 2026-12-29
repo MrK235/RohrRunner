@@ -373,7 +373,7 @@ test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente
     assert.ok(html.includes(`<label>${label}<span class="field-unit"><input data-setting="${key}"`),`${label}: Beschriftung`);
   assert.doesNotMatch(app, /window\.(?:confirm|prompt)\(/);
   assert.match(app, /\$\('resetProject'\)\.onclick=\(\)=>resetProject\(\)/);
-  assert.match(app, /project-rename/);
+  assert.match(read('src/project-overview.js'), /project-rename/);
   assert.doesNotMatch(html, /id="downloadProject"/);
   assert.match(html, /src="src\/zip\.js"/);
   assert.match(app, /RohrRunnerZip\.create\(files\)/);
@@ -388,7 +388,7 @@ test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente
   assert.deepEqual(missing, [], `Fehlende UI-Elemente: ${missing.join(', ')}`);
 
   const dialogs = [...html.matchAll(/<dialog\b[\s\S]*?<\/dialog>/g)].map(match => match[0]);
-  assert.equal(dialogs.length, 6);
+  assert.equal(dialogs.length, 5);
   for (const dialog of dialogs) {
     for (const button of dialog.matchAll(/<button\b([^>]*)>/g)) {
       assert.match(button[1], /\btype="(?:button|submit)"/, `Dialogbutton ohne expliziten Typ: ${button[0]}`);

@@ -90,32 +90,32 @@ export async function openApp(session, { width = 1440, height = 900, person = { 
     network: () => app.text('#networkCount'),
     // Der Fokus wechselt kurz verzögert auf die Zeichenfläche; vorher getippter Text ginge dorthin.
     async newProject() {
-      await app.click('#welcomeNew');
-      await page.waitForFunction(() => document.querySelector('#welcomeScreen.welcome-hidden') && document.activeElement.id === 'stage');
+      await app.click('#overviewNew');
+      await page.waitForFunction(() => document.querySelector('#overview[hidden]') && document.activeElement.id === 'stage');
     },
     async field(selector, value) {
       await page.$eval(selector, element => { element.focus(); element.select(); });
       await page.keyboard.type(String(value));
       await page.keyboard.press('Tab');
     },
-    // Beim Öffnen wird die Liste neu gezeichnet; danach liegt der Fokus auf dem ersten „Öffnen“. Vorher
-    // gefundene Zeilen können bereits ersetzt sein.
+    // Beim Öffnen wird der Bestand neu gelesen; das Speichern des geöffneten Projekts kann ihn noch einmal zeichnen.
     async projectList() {
+      await page.evaluate(() => document.getElementById('overviewList').replaceChildren());
       await app.click('#projectsButton');
-      await page.waitForFunction(() => document.activeElement?.dataset.projectAction === 'open');
+      await page.waitForSelector('.overview-project');
     },
-    // Öffnet ein Projekt aus der Liste des Startbildschirms. Die Liste wird beim Öffnen des Dialogs neu
-    // gezeichnet; Suchen und Klicken müssen deshalb in einem Schritt geschehen.
+    // Öffnet ein Projekt aus der Übersicht beim Start. Sie kann währenddessen neu gezeichnet werden; Suchen und
+    // Klicken müssen deshalb in einem Schritt geschehen.
     async openProject(name = '') {
-      await app.click('#welcomeProjects');
-      await page.waitForSelector('.project-row');
+      await page.waitForSelector('.overview-project');
       const found = await page.evaluate(title => {
-        const row = [...document.querySelectorAll('.project-row')].find(item => item.querySelector('b').textContent.startsWith(title));
-        row?.querySelector('[data-project-action="open"]').click();
+        const row = [...document.querySelectorAll('.overview-project')].find(item => item.querySelector('b').textContent.startsWith(title));
+        row?.click();
+        if (row) document.querySelector('#overviewDetails [data-project-action="open"]').click();
         return Boolean(row);
       }, name);
       assert.ok(found, `Projekt ${name} fehlt in der Liste`);
-      await page.waitForFunction(() => !document.getElementById('projectsDialog').open).catch(async error => {
+      await page.waitForFunction(() => document.getElementById('overview').hidden).catch(async error => {
         throw new Error(`Projekt ${name} wurde nicht geöffnet: ${await app.text('#toastText')} ${errors.join(' | ')}`, { cause: error });
       });
     },

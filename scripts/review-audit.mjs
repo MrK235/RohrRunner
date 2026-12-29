@@ -238,7 +238,7 @@ if (process.argv.includes('--stress')) {
       $: () => ({ value: 'A', innerHTML: '' }), settingsFromUI: () => ({}), clone: plain,
       projectPdfBytes: () => new Promise(resolve => { release = resolve; }),
       store: { hasPdf: async () => false, save: async (value, { pdfBytes }) => { record = { ...value, pdfBytes }; return 1; } }, revisions: new Map(), pdfKey: 'pdf-A', conflictId: null,
-      nothingToSave: () => false, setSaveState() {}, requestPersistentStorage() {}, channel: null, showConflict() {}, Uint8Array, renderProjectList() {} });
+      nothingToSave: () => false, setSaveState() {}, requestPersistentStorage() {}, channel: null, showConflict() {}, Uint8Array, refreshOverview() {}, currentPerson: () => null });
     runInContext(sourceFunction('persistProject'), c);
     const saving = c.persistProject(); c.project = { id: 'B', nodes: [2] }; c.pdfName = 'B.pdf';
     release(new Uint8Array([65]).buffer); await saving;

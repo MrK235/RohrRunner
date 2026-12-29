@@ -1,5 +1,5 @@
 (() => {
-  const currentText = document.querySelector('.welcome-version')?.textContent || '';
+  const currentText = document.querySelector('.overview-version')?.textContent || '';
   const notice = document.getElementById('updateNotice');
   const parseVersion = value => {
     const match = String(value)

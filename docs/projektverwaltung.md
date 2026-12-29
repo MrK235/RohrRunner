@@ -1,6 +1,6 @@
 # Plan: Erweiterte Projektverwaltung
 
-Stand: 29. Dezember 2026. Schritt 1 ist umgesetzt, die Schritte 2 bis 7 stehen aus.
+Stand: 29. Dezember 2026. Die Schritte 1 und 2 sind umgesetzt, die Schritte 3 bis 7 stehen aus.
 
 ## Ziel
 
@@ -125,7 +125,7 @@ Empfehlung: Der gemeinsame Ordner kommt in die Desktop-App. Die Browserversion e
 - „kuhl“, „kuehl“ und „kühl“ sind gleichwertig.
 - Treffer sind markiert. Liegt der Treffer in einer nicht sichtbaren Angabe, nennt die Zeile den Grund, zum Beispiel „Kältemittel R744 in TK-Verbund“.
 - Eine Suche schließt abgeschlossene Projekte ein, auch wenn sie ausgeblendet sind.
-- Strg+K springt aus dem Editor in die Suche.
+- Strg+K springt aus dem Editor in die Suche. Pfeiltasten wählen ein Projekt, die Eingabetaste öffnet die passende Anlage.
 
 ## Vorschläge aus dem Grundriss
 
@@ -145,7 +145,7 @@ Empfehlung: Der gemeinsame Ordner kommt in die Desktop-App. Die Browserversion e
 
 Das [optische Konzept](https://claude.ai/artifact/Cpv6KbQE4FkgsrmHx6DatW) ist zunächst nur für den Ersteller sichtbar.
 
-1. **Projektübersicht** ersetzt Startdialog und Projektdialog. Links Kunden, Bearbeiter und Filter, in der Mitte die Projekte gruppiert nach Kunde, Bearbeiter oder Status, rechts Angaben und Anlagen des gewählten Projekts. Anlagen öffnen sich direkt aus der Liste. Unter 1180 px Breite erscheint die rechte Spalte als Einblendung.
+1. **Projektübersicht** ersetzt Startdialog und Projektdialog. Links Kunden, Bearbeiter und Filter, in der Mitte die Projekte gruppiert nach Kunde, Bearbeiter oder Status, rechts Angaben und Anlagen des gewählten Projekts. Anlagen öffnen sich direkt aus der Liste. Innerhalb einer Gruppe steht das zuletzt geänderte Projekt oben. Sicherungsstände stehen bei ihrer Anlage. Unter 1180 px Breite erscheint die rechte Spalte als Einblendung.
 2. **Neues Projekt** fragt Kunde, Projekt, Nummer, Standort, Bearbeiter und erste Anlage ab. Pflicht sind nur Kunde und Projekt; der eigene Name ist als Bearbeiter voreingestellt.
 3. **Editor-Kopfzeile** zeigt Kunde, Projekt und Anlage, den eigenen Namen mit Kürzel sowie Speicherort, Schreibschutz und Verbindungsstatus.
 4. **Einrichtung** erfasst zuerst den eigenen Namen, dann den Projektordner. Sie zeigt die dort erfassten Bearbeiter und übernimmt vorhandene Projekte.
@@ -161,7 +161,7 @@ Vorhandene Projekte bleiben unverändert erhalten und erscheinen unter „Ohne K
 | Schritt | Inhalt | Betroffene Dateien | Fertig, wenn |
 | --- | --- | --- | --- |
 | 1 (erledigt) | Datenmodell, lokale Datenbank Version 3, Übernahme des Bestands, Name des Bearbeiters in der Installation | `src/project-store.js`, neues `src/project-model.js` | Alte Projekte erscheinen vollständig unter „Ohne Kunde“; der Name bleibt nach einem Neustart erhalten |
-| 2 | Übersicht mit Gruppierung und Suche | neues `src/project-overview.js`, `index.html`, `src/style.css`, `src/theme.css` | Suche und Gruppierung sind getestet, auch mit 500 synthetischen Projekten |
+| 2 (erledigt) | Übersicht mit Gruppierung und Suche | neues `src/project-overview.js`, `index.html`, `src/style.css`, `src/theme.css` | Suche und Gruppierung sind getestet, auch mit 500 synthetischen Projekten |
 | 3 | Neues Projekt, Angaben bearbeiten, Editor-Kopfzeile, Ausgaben | `src/app.js`, `src/plan-pdf.js`, `src/csv-export.js` | Angaben erscheinen in Editor, PDF und CSV |
 | 4 | Vorschläge aus dem Grundriss | neues `src/pdf-title-block.js` | Synthetische Schriftfelder werden erkannt, Dateien ohne Text führen zu keinem Fehler |
 | 5 | Projektordner in der Desktop-App, Einrichtung und gemeinsame `bearbeiter.json` | `src-tauri/src/lib.rs`, neues `src/folder-store.js` | Zwei Installationen sehen denselben Bestand; gleichzeitiges Eintragen verliert keinen Bearbeiter |

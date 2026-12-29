@@ -53,7 +53,7 @@ test('Kühlstellen und Ergebnisse reagieren in beiden Designmodi auf Hover', () 
   assert.match(dark,/\.edge-card:hover\{[^}]*background:/);
   assert.match(dark,/\.edge-card.check:hover\{[^}]*background:/);
   assert.match(dark,/\.edge-card.limit:hover\{[^}]*background:/);
-  assert.match(light,/html\[data-theme="light"\] \.terminal-card:hover,/);
+  assert.match(light,/html\[data-theme="light"\] \.terminal-card:hover \{/);
   assert.match(light,/html\[data-theme="light"\] \.edge-card.check:hover/);
   assert.match(dark,/\.result-section:hover,\.endpoint-result:hover\{[^}]*background:/);
   assert.match(dark,/\.result-section.check:hover,\.endpoint-result.check:hover\{[^}]*background:/);
@@ -190,7 +190,7 @@ test('Projekt- und PDF-Import haben Größen- und Komplexitätsgrenzen', async (
   assert.throws(()=>validate({version:1,nodes:Array(3001),edges:[]}),/zu viele Knoten/);
   assert.throws(()=>validate({version:1,nodes:[],edges:Array(5001)}),/zu viele/);
   assert.throws(()=>validate({version:1,nodes:[],edges:[],pdfBase64:'a'.repeat(Math.ceil(25*1024*1024/3)*4+1)}),/Eingebettetes PDF/);
-  const pdf=app.slice(app.indexOf('async function importPdfFile('),app.indexOf('  stage.addEventListener(\'dragover\'')).trim();
+  const pdf=app.slice(app.indexOf('async function importPdfFile('),app.indexOf('  async function openPdfFile(')).trim();
   const importPdf=runInNewContext(`(${pdf})`,{MAX_PDF_BYTES:25*1024*1024});
   await assert.rejects(importPdf({size:25*1024*1024+1,arrayBuffer:()=>{throw new Error('PDF wurde geladen')}}),/PDF ist zu groß/);
   assert.match(app,/if\(file\.size>\(packed\?MAX_PACKAGE_BYTES:MAX_PROJECT_BYTES\)\)throw Error/);
@@ -207,10 +207,10 @@ const switchHarness=(app,overrides={})=>{
   const stop=app.slice(app.indexOf('function abortWorkerJobs('),app.indexOf('  function startEmpty(')).trim();
   const open=app.slice(app.indexOf('function storedResultUsable('),app.indexOf('  async function restoreProjects(')).trim();
   const block=()=>({innerHTML:'',dataset:{},classList:{add(){},toggle(){}},replaceChildren(){}});
-  const nodes={calculate:{disabled:true,innerHTML:''},projectName:{value:'Alt'},pageLabel:{textContent:''},projectsDialog:{close(){}},emptyState:block(),
+  const nodes={calculate:{disabled:true,innerHTML:''},projectName:{value:'Alt'},pageLabel:{textContent:''},emptyState:block(),
     results:block(),materials:block(),issues:block(),resultNotices:block(),calculationError:block(),exportCsv:block(),exportMaterialsCsv:block()};
   const ctx={clearInterval:()=>{},clearTimeout:()=>{},cancelAnimationFrame:()=>{},scheduleSave:{timer:0},pending:new Map([[3,{}]]),$:id=>nodes[id],
-    store:{get:async id=>id==='new'?{id:'new',settings:{},nodes:[],edges:[],revision:4}:null},revisions:new Map(),channel:null,windowId:'w',clearConflict(){},uid:()=>'pdf-1',currentPdfState:()=>({}),persistProject:async()=>{},
+    store:{get:async id=>id==='new'?{id:'new',settings:{},nodes:[],edges:[],revision:4}:null},revisions:new Map(),channel:null,windowId:'w',hideOverview(){},focusStage(){},clearConflict(){},uid:()=>'pdf-1',currentPdfState:()=>({}),persistProject:async()=>{},
     canvas:{},zoomFrame:0,migrateTerminalRisers:()=>{},defaults:{},document:{querySelector:()=>null},renderAll:()=>{},updateScale:()=>{},fitSurface:()=>{},
     settingsFromUI:()=>({}),showResult:()=>{},clearResultsView:()=>{nodes.results.dataset.hasResult='';nodes.results.innerHTML='Berechnung starten'},
     invalidate:()=>{},syncCsvButtons:()=>{},localStorage:{setItem:()=>{}},notifyError:message=>{ctx.error=message},updateHistoryButtons:()=>{},setProjectName:name=>{nodes.projectName.value=name},applySettingsToUI:()=>{},releasePdfStates:()=>{},...overrides};
@@ -254,7 +254,7 @@ test('Speichervorgänge laufen nacheinander und vermischen keine Projekte', asyn
   const ctx={$:()=>({value:''}),settingsFromUI:()=>({}),clone:value=>JSON.parse(JSON.stringify(value)),nothingToSave:()=>false,setSaveState(){},
     projectPdfBytes:async()=>null,requestPersistentStorage(){},channel:null,revisions:new Map([['A',7]]),showConflict:()=>conflicts.push('A'),
     store:{hasPdf:async()=>false,save:(value,{revision,changedBy})=>new Promise((resolve,reject)=>{assert.equal(changedBy.name,'Test Person');writes.push(`${value.id}:start:${revision}`);releases.push(error=>{writes.push(value.id+':end');error?reject(error):resolve(8)})})},
-    currentPerson:()=>({id:'b',name:'Test Person',kuerzel:'TP'}),Uint8Array,renderProjectList(){},Promise};
+    currentPerson:()=>({id:'b',name:'Test Person',kuerzel:'TP'}),Uint8Array,refreshOverview(){},Promise};
   const api=runInNewContext(`(()=>{let project={id:'A',nodes:[1]},pdfName='',pdfKey=null,projectHasBeenSaved=true,conflictId=null,saveQueue=Promise.resolve();${source};return {persistProject,set:p=>{project=p}}})()`,ctx);
   const wait=()=>new Promise(resolve=>setTimeout(resolve,5));
   const first=api.persistProject();api.set({id:'B',nodes:[2]});const second=api.persistProject();

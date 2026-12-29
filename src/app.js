@@ -440,7 +440,7 @@
           projectHasBeenSaved = true;
           setSaveState('saved');
         }
-        renderProjectList();
+        refreshOverview();
         requestPersistentStorage();
         return true;
       });
@@ -512,7 +512,7 @@
     channel.onmessage = ({data}) => {
       if (data?.windowId === windowId) return;
       if (data?.type === 'saved') {
-        renderProjectList();
+        refreshOverview();
         if (data.id === project.id && projectHasBeenSaved) showConflict();
       }
       if (data?.id !== project.id || !projectHasBeenSaved) return;
@@ -569,98 +569,61 @@
   // Hier bekannte Bearbeiter zeigen ihren aktuellen Namen, sonst gilt der im Projekt gespeicherte.
   const personName = person =>
     person ? personProfile.known.find(known => known.id === person.id)?.name || person.name || '' : '';
-  const searchText = text => text.normalize('NFC').toLocaleLowerCase('de-DE');
-  // Zeigt nur Projekte, in denen alle Suchwörter vorkommen.
-  function filterProjectList() {
-    const list = $('projectList'),
-      term = $('projectSearch').value.trim(),
-      words = searchText(term).split(/\s+/).filter(Boolean);
-    // Der Dialog ist mittig ausgerichtet; ohne feste Listenhöhe spränge das Suchfeld beim Tippen.
-    if (!words.length) list.style.minHeight = '';
-    else if (!list.style.minHeight) list.style.minHeight = getComputedStyle(list).height;
-    let matches = 0;
-    for (const row of list.querySelectorAll('.project-row')) {
-      row.hidden = !words.every(word => row.dataset.search.includes(word));
-      if (!row.hidden) matches++;
-    }
-    const empty = list.querySelector('.project-no-match');
-    if (empty) empty.textContent = matches ? '' : `Kein Projekt passt zu „${term}“.`;
+  // Bezeichnung des Mediums wie im Auswahlfeld der Berechnung.
+  function mediumLabel(settings) {
+    const secondary = settings.mode === 'secondary',
+      key = secondary ? 'secondaryFluid' : 'fluid',
+      value = settings[key] || defaults[key];
+    return (
+      [...document.querySelectorAll(`[data-setting="${key}"] option`)].find(option => option.value === value)
+        ?.textContent || value
+    );
   }
-  function renderProjectList() {
-    const list = $('projectList');
-    if (!list) return null;
-    return store
-      .list()
-      .then(records => {
-        records.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        list.replaceChildren();
-        $('projectSearch').hidden = !records.length;
-        if (!records.length) {
-          list.style.minHeight = '';
-          list.innerHTML = '<p class="project-empty">Noch keine gespeicherten Projekte.</p>';
-          return;
-        }
-        for (const record of records) {
-          const row = document.createElement('article');
-          row.className = 'project-row';
-          const isCurrent = record.id === project.id;
-          row.classList.toggle('current', isCurrent);
-          row.dataset.search = searchText(
-            [
-              record.name || 'Unbenanntes Projekt',
-              record.pdfName,
-              personName(record.bearbeiter),
-              record.snapshotOf && 'Sicherungsstand'
-            ]
-              .filter(Boolean)
-              .join('\n')
-          );
-          const info = document.createElement('div');
-          info.className = 'project-row-info';
-          const title = document.createElement('b');
-          title.textContent = record.name || 'Unbenanntes Projekt';
-          const detail = document.createElement('small');
-          const changed = record.updatedAt
-            ? new Date(record.updatedAt).toLocaleString('de-DE', {dateStyle: 'medium', timeStyle: 'short'})
-            : '';
-          detail.textContent = `${changed ? `Geändert ${changed} · ` : ''}${record.snapshotOf ? 'Sicherungsstand · ' : ''}${record.pdfName || 'Ohne PDF'} · ${record.nodes?.length || 0} Knoten · ${record.edges?.length || 0} Leitungen${record.bearbeiter ? ` · Bearbeiter ${personName(record.bearbeiter)}` : ''}`;
-          if (isCurrent) {
-            const tag = document.createElement('span');
-            tag.className = 'project-current';
-            tag.textContent = 'Geöffnet';
-            title.append(' ', tag);
-          }
-          info.append(title, detail);
-          const actions = document.createElement('div');
-          actions.className = 'project-row-actions';
-          for (const [action, label] of [
-            ['open', 'Öffnen'],
-            ['snapshot', 'Stand sichern'],
-            ['export', 'Exportieren'],
-            ['rename', 'Umbenennen'],
-            ['delete', 'Löschen']
-          ]) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = action === 'open' ? 'primary' : 'secondary';
-            button.dataset.projectAction = action;
-            button.dataset.projectId = record.id;
-            button.textContent = label;
-            if (action === 'export') button.title = 'Nur die .rohrrunner-Projektdatei exportieren';
-            actions.append(button);
-          }
-          row.append(info, actions);
-          list.append(row);
-        }
-        const empty = document.createElement('p');
-        empty.className = 'project-no-match';
-        empty.setAttribute('role', 'status');
-        list.append(empty);
-        filterProjectList();
-      })
-      .catch(() => {
-        list.textContent = 'Projektliste konnte nicht geladen werden.';
-      });
+  function resultState(record) {
+    if (!record.lastResult) return {state: 'none', label: 'Noch nicht berechnet'};
+    if (!storedResultUsable(record)) return {state: 'stale', label: 'Berechnung veraltet'};
+    return record.lastResult.valid === false
+      ? {state: 'notice', label: 'Berechnung aktuell, Hinweise prüfen'}
+      : {state: 'current', label: 'Berechnung aktuell'};
+  }
+  const overview = $('overview'),
+    projectOverview = RohrRunnerOverview.create({
+      load: () => store.inventory(),
+      helpers: {
+        mediumLabel,
+        resultState,
+        person: person => personProfile.known.find(known => known.id === person.id) || person
+      },
+      act: manageProject,
+      people: () => personProfile.known,
+      me: currentPerson,
+      // Ein noch leeres neues Projekt ist nicht Teil des Bestands.
+      currentId: () => (projectHasBeenSaved ? project.id : null)
+    });
+  const overviewOpen = () => !overview.hidden;
+  // Der Bestand wird nur gelesen, wenn er zu sehen ist; das automatische Speichern läuft sonst ohne ihn.
+  function refreshOverview() {
+    if (overviewOpen()) projectOverview.refresh();
+  }
+  // canReturn: Hinter der Übersicht liegt ein Rohrnetz, zu dem man zurückkehren kann.
+  function showOverview({canReturn = true} = {}) {
+    if (overviewOpen()) {
+      $('overviewSearch').focus();
+      $('overviewSearch').select();
+      return;
+    }
+    $('overviewClose').hidden = !canReturn;
+    overview.hidden = false;
+    syncOverviewModal();
+    // Letzte Änderungen gehören in die Übersicht; das Speichern liest sie anschließend neu ein.
+    if (scheduleSave.timer) flushSave();
+    projectOverview.open();
+  }
+  function hideOverview() {
+    if (!overviewOpen()) return;
+    overview.hidden = true;
+    syncOverviewModal();
+    fitSurface();
   }
   // Liefert 'accept', 'alternative' oder '' bei Abbruch.
   function chooseInApp(title, message, acceptLabel, alternativeLabel = '') {
@@ -807,7 +770,7 @@
   }
   async function activateProject(id) {
     if (id === project.id) {
-      $('projectsDialog').close();
+      hideOverview();
       return;
     }
     try {
@@ -818,7 +781,8 @@
     }
     try {
       await openStoredProject(id);
-      $('projectsDialog').close();
+      hideOverview();
+      focusStage();
     } catch (error) {
       notifyError(
         'Projekt konnte nicht geöffnet werden; das bisherige Projekt bleibt geöffnet. ' + (error?.message || '')
@@ -832,7 +796,7 @@
         await store.save({...JSON.parse(legacy), pdfName: '', pdfKey: null});
         localStorage.removeItem(STORAGE);
       }
-      renderProjectList();
+      refreshOverview();
       if (nothingToSave()) setSaveState('idle');
     } catch (error) {
       setSaveState('warn', 'Speicher nicht verfügbar');
@@ -1691,7 +1655,7 @@
     pipeCornerHistory = [];
     pipeStartSplit = false;
   }
-  // Erst nach dem Schließen von Startbildschirm oder Dialog ist die Zeichenfläche wieder fokussierbar.
+  // Erst nach dem Schließen von Übersicht oder Dialog ist die Zeichenfläche wieder fokussierbar.
   const focusStage = () => setTimeout(() => stage.focus({preventScroll: true}));
   function setTool(value) {
     if (value !== 'calibrate') {
@@ -4548,7 +4512,7 @@
   }
   const appVersion = () =>
     document
-      .querySelector('.welcome-version')
+      .querySelector('.overview-version')
       ?.textContent.replace(/^\s*Version\s*/i, '')
       .trim() || '';
   const {calculationCsv, materialCsv} = RohrRunnerCsv.create({
@@ -4765,7 +4729,7 @@
       )
         return;
     }
-    $('welcomeScreen').classList.add('welcome-hidden');
+    hideOverview();
     if (!skipConfirm)
       try {
         await persistProject();
@@ -4913,7 +4877,7 @@
         name: data.name || 'Importiertes Netz'
       });
       if (replace) revisions.set(next.id, existing.revision);
-      $('welcomeScreen').classList.add('welcome-hidden');
+      hideOverview();
       toast(
         project.nodes.some(node => node.type === 'endpoint')
           ? 'Projekt importiert. Für aktuelle Werte neu berechnen.'
@@ -4940,82 +4904,40 @@
     }
     if (!isPdfFile(file)) return openProjectFile(file);
     try {
-      await importPdfFile(file);
+      await openPdfFile(file);
       return true;
     } catch (error) {
       notifyError('PDF konnte nicht geöffnet werden: ' + error.message);
       return false;
     }
   }
-  $('projectsButton').onclick = () => {
-    $('projectSearch').value = '';
-    $('projectsDialog').showModal();
-    renderProjectList()?.then(() => $('projectList').querySelector('[data-project-action="open"]')?.focus());
+  $('projectsButton').onclick = () => showOverview();
+  $('overviewClose').onclick = () => {
+    hideOverview();
+    $('projectsButton').focus();
   };
-  $('newProjectFromList').onclick = async () => {
-    await resetProject(true);
-    if ($('projectsDialog').open) $('projectsDialog').close();
-    focusStage();
-  };
-  $('projectSearch').oninput = filterProjectList;
-  $('projectSearch').onkeydown = e => {
-    // Escape leert zuerst die Suche und schließt erst danach den Dialog.
-    if (e.key !== 'Escape' || !e.target.value) return;
-    e.preventDefault();
-    e.target.value = '';
-    filterProjectList();
-  };
-  $('projectList').addEventListener('click', async e => {
-    const button = e.target.closest('[data-project-action]');
-    if (!button) return;
-    const {projectAction: action, projectId: id} = button.dataset,
-      row = button.closest('.project-row');
+  overview.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || $('overviewClose').hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (overview.classList.contains('details-open')) overview.classList.remove('details-open');
+    else $('overviewClose').click();
+  });
+  // Führt eine Aktion der Übersicht aus; true, wenn sie abgeschlossen ist.
+  async function manageProject(action, {id, name: recordName, snapshotOf}, newName = '') {
     if (action === 'open') {
       await activateProject(id);
-      return;
-    }
-    if (action === 'cancel-rename') {
-      renderProjectList();
-      return;
-    }
-    if (action === 'rename') {
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'project-rename';
-      // Nur der erste Textknoten ist der Name; dahinter kann die Markierung „Geöffnet“ stehen.
-      input.value = row.querySelector('.project-row-info b').firstChild.textContent;
-      input.setAttribute('aria-label', 'Neuer Projektname');
-      row.querySelector('.project-row-info b').replaceWith(input);
-      const actions = row.querySelector('.project-row-actions');
-      actions.replaceChildren();
-      for (const [key, label] of [
-        ['save-rename', 'Speichern'],
-        ['cancel-rename', 'Abbrechen']
-      ]) {
-        const control = document.createElement('button');
-        control.type = 'button';
-        control.className = key === 'save-rename' ? 'primary' : 'secondary';
-        control.dataset.projectAction = key;
-        control.dataset.projectId = id;
-        control.textContent = label;
-        actions.append(control);
-      }
-      input.focus();
-      input.select();
-      return;
+      return true;
     }
     try {
       // Beim geöffneten Projekt gehören noch nicht gespeicherte Änderungen dazu.
       if (id === project.id && ['snapshot', 'export'].includes(action)) await persistProject();
-      const record = await store.get(id);
-      if (!record) return;
       if (action === 'snapshot') {
         await store.snapshot(id);
-        renderProjectList();
-        toast('Projektstand gesichert und in der Projektliste wiederherstellbar.');
-        return;
-      }
-      if (action === 'export') {
+        toast('Stand gesichert. Er steht in der Übersicht unter „Sicherungsstände“.');
+      } else if (action === 'export') {
+        const record = await store.get(id);
+        if (!record) throw new Error('Projekt wurde nicht gefunden.');
         await exportFile(
           'Projektdatei',
           '.rohrrunner',
@@ -5023,58 +4945,54 @@
           () => storedProjectFile(record),
           record.name
         );
-        return;
-      }
-      if (action === 'save-rename') {
-        const name = row.querySelector('.project-rename').value.trim();
-        if (!name) {
-          toast('Projektname darf nicht leer sein.');
-          row.querySelector('.project-rename').focus();
-          return;
+        return true;
+      } else if (action === 'rename') {
+        if (!newName) {
+          toast('Der Name darf nicht leer sein.');
+          return false;
         }
-        const revision = await store.rename(id, name, currentPerson());
+        const revision = await store.rename(id, newName, currentPerson());
         if (id === project.id) {
-          setProjectName(name);
+          setProjectName(newName);
           revisions.set(id, revision);
         }
         channel?.postMessage({type: 'saved', id, windowId});
-        renderProjectList();
-      } else if (
-        action === 'delete' &&
-        (await confirmInApp(
-          'Projekt löschen',
-          `Projekt „${record.name}“ samt automatischen Sicherungsständen dauerhaft aus diesem Browser löschen? Selbst gesicherte Stände bleiben erhalten. Dies kann nicht rückgängig gemacht werden.`,
+        return true;
+      } else if (action === 'delete') {
+        const accepted = await confirmInApp(
+          snapshotOf ? 'Sicherungsstand löschen' : 'Projekt löschen',
+          snapshotOf
+            ? `„${recordName}“ dauerhaft aus diesem Browser löschen? Dies kann nicht rückgängig gemacht werden.`
+            : `Projekt „${recordName}“ samt automatischen Sicherungsständen dauerhaft aus diesem Browser löschen? Selbst gesicherte Stände bleiben erhalten. Dies kann nicht rückgängig gemacht werden.`,
           'Dauerhaft löschen'
-        ))
-      ) {
-        if (id === project.id) await resetProject(true);
+        );
+        if (!accepted) return false;
+        if (id === project.id) {
+          await resetProject(true);
+          showOverview({canReturn: false});
+        }
         await saveQueue.catch(() => {});
         await store.remove(id);
-        renderProjectList();
       }
+      await projectOverview.refresh();
+      return true;
     } catch (error) {
       notifyError(error.message || 'Projekt konnte nicht verwaltet werden.');
+      return false;
     }
-  });
-  $('projectList').addEventListener('keydown', e => {
-    if (!e.target.matches('.project-rename')) return;
-    if (e.key === 'Enter' || e.key === 'Escape') {
-      e.preventDefault();
-      e.target
-        .closest('.project-row')
-        .querySelector(`[data-project-action="${e.key === 'Enter' ? 'save-rename' : 'cancel-rename'}"]`)
-        .click();
-    }
-  });
+  }
   function syncPersonButton() {
-    const person = currentPerson(),
-      button = $('personButton');
-    $('personShort').textContent = person?.kuerzel || '–';
-    $('personLabel').textContent = person?.name || 'Name eintragen';
-    button.title = person
-      ? `Bearbeiter ${person.name} · Name ändern oder Bearbeiter wechseln`
-      : 'Eigenen Namen eintragen';
-    button.setAttribute('aria-label', button.title);
+    const person = currentPerson();
+    // Der Name steht im Editor und in der Projektübersicht.
+    for (const button of document.querySelectorAll('[data-person-button]')) {
+      button.querySelector('[data-person-short]').textContent = person?.kuerzel || '–';
+      button.querySelector('[data-person-label]').textContent = person?.name || 'Name eintragen';
+      button.title = person
+        ? `Bearbeiter ${person.name} · Name ändern oder Bearbeiter wechseln`
+        : 'Eigenen Namen eintragen';
+      button.setAttribute('aria-label', button.title);
+    }
+    refreshOverview();
   }
   let kuerzelTyped = false;
   function suggestPersonKuerzel() {
@@ -5139,7 +5057,7 @@
       notifyError('Der Name konnte nicht gespeichert werden und gilt nur bis zum Schließen.');
     }
   }
-  $('personButton').onclick = showPersonDialog;
+  for (const button of document.querySelectorAll('[data-person-button]')) button.onclick = showPersonDialog;
   $('personName').oninput = suggestPersonKuerzel;
   $('personKuerzel').oninput = () => {
     kuerzelTyped = Boolean($('personKuerzel').value.trim());
@@ -5166,30 +5084,15 @@
   $('duplicateSelection').onclick = duplicateSelection;
   $('undo').onclick = undo;
   $('redo').onclick = redo;
-  $('welcomeNew').onclick = () => {
-    resetProject(true);
-    fitSurface();
-  };
-  $('welcomePdf').onclick = () => {
-    const shell = document.querySelector('main.shell');
-    shell.inert = false;
-    $('pdfFile').click();
-    syncWelcomeModal();
-  };
-  $('welcomeProjects').onclick = () => $('projectsButton').click();
-  $('welcomeOpen').onclick = () => {
-    const topbar = document.querySelector('.topbar');
-    topbar.inert = false;
-    $('projectFile').click();
-    syncWelcomeModal();
-  };
-  $('projectList').addEventListener(
-    'click',
-    e => {
-      if (e.target.closest('[data-project-action="open"]')) $('welcomeScreen').classList.add('welcome-hidden');
-    },
-    true
-  );
+  $('overviewNew').onclick = () => resetProject(true);
+  // Die versteckten Dateifelder liegen im gesperrten Bereich hinter der Übersicht und brauchen kurz Zugriff.
+  function chooseFile(input) {
+    input.closest('[inert]').inert = false;
+    input.click();
+    syncOverviewModal();
+  }
+  $('overviewPdf').onclick = () => chooseFile($('pdfFile'));
+  $('overviewOpen').onclick = () => chooseFile($('projectFile'));
   try {
     if (sessionStorage.getItem('rohrrunner.narrow.ok') === '1') $('narrowNotice').hidden = true;
   } catch {}
@@ -5199,40 +5102,31 @@
       sessionStorage.setItem('rohrrunner.narrow.ok', '1');
     } catch {}
   };
-  const welcome = $('welcomeScreen');
-  function syncWelcomeModal() {
-    const open = !welcome.classList.contains('welcome-hidden');
+  function syncOverviewModal() {
+    const open = overviewOpen();
     for (const el of [document.querySelector('.topbar'), document.querySelector('main.shell')]) if (el) el.inert = open;
-    if (open && !welcome.contains(document.activeElement) && !document.querySelector('dialog[open]'))
-      $('welcomeNew').focus();
+    if (open && !overview.contains(document.activeElement) && !document.querySelector('dialog[open]'))
+      $('overviewSearch').focus();
   }
-  new MutationObserver(syncWelcomeModal).observe(welcome, {attributes: true, attributeFilter: ['class']});
-  syncWelcomeModal();
-  document.addEventListener('close', () => setTimeout(syncWelcomeModal), true);
-  welcome.addEventListener('dragenter', e => {
-    if ([...e.dataTransfer.types].includes('Files')) {
+  syncOverviewModal();
+  document.addEventListener('close', () => setTimeout(syncOverviewModal), true);
+  const carriesFiles = e => [...e.dataTransfer.types].includes('Files');
+  for (const name of ['dragenter', 'dragover'])
+    overview.addEventListener(name, e => {
+      if (!carriesFiles(e)) return;
       e.preventDefault();
-      welcome.classList.add('is-file-over');
-    }
+      if (name === 'dragover') e.dataTransfer.dropEffect = 'copy';
+      overview.classList.add('is-file-over');
+    });
+  overview.addEventListener('dragleave', e => {
+    if (!overview.contains(e.relatedTarget)) overview.classList.remove('is-file-over');
   });
-  welcome.addEventListener('dragover', e => {
-    if ([...e.dataTransfer.types].includes('Files')) {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
-      welcome.classList.add('is-file-over');
-    }
-  });
-  welcome.addEventListener('dragleave', e => {
-    if (!welcome.contains(e.relatedTarget)) welcome.classList.remove('is-file-over');
-  });
-  welcome.addEventListener('drop', async e => {
-    if (![...e.dataTransfer.types].includes('Files')) return;
+  overview.addEventListener('drop', async e => {
+    if (!carriesFiles(e)) return;
     e.preventDefault();
     e.stopPropagation();
-    welcome.classList.remove('is-file-over');
-    if (!(await openDroppedFile(e.dataTransfer.files))) return;
-    welcome.classList.add('welcome-hidden');
-    fitSurface();
+    overview.classList.remove('is-file-over');
+    await openDroppedFile(e.dataTransfer.files);
   });
   document.querySelectorAll('.inspector-tab').forEach((button, index, buttons) => {
     button.onclick = () => setInspectorTab(button.dataset.panel);
@@ -5716,6 +5610,20 @@
         `${hadPlan ? 'Der neue Plan hat eine andere Blattgröße.' : 'Plan geladen.'} Maßstab und Lage des Netzes prüfen.`
       );
   }
+  // In der Übersicht beginnt ein Grundriss ein neues Projekt, im Editor gehört er zum geöffneten.
+  async function openPdfFile(file) {
+    if (!overviewOpen()) return importPdfFile(file);
+    if (file.size > MAX_PDF_BYTES) throw new Error('PDF ist zu groß (maximal 25 MiB).');
+    const bytes = await file.arrayBuffer();
+    await persistProject();
+    await switchProject(fresh(), {
+      bytes,
+      pdfLabel: file.name,
+      name: file.name.replace(/\.pdf$/i, '').trim() || 'Neues Rohrnetz'
+    });
+    hideOverview();
+    focusStage();
+  }
   stage.addEventListener('dragover', e => {
     if ([...e.dataTransfer.types].includes('Files')) {
       e.preventDefault();
@@ -5842,11 +5750,7 @@
     const file = e.target.files[0];
     if (!file) return;
     try {
-      await importPdfFile(file);
-      if (!$('welcomeScreen').classList.contains('welcome-hidden')) {
-        $('welcomeScreen').classList.add('welcome-hidden');
-        fitSurface();
-      }
+      await openPdfFile(file);
     } catch (error) {
       notifyError('PDF konnte nicht geöffnet werden: ' + error.message);
     }
@@ -5948,6 +5852,15 @@
     {keys: ['y'], ctrl: true, show: 'Strg + Y', text: 'Wiederholen', run: () => redo()},
     {keys: ['z'], ctrl: true, shift: true, show: 'Strg + Umschalt + Z', text: 'Wiederholen', run: () => redo()},
     {keys: ['d'], ctrl: true, show: 'Strg + D', text: 'Auswahl duplizieren', run: () => duplicateSelection()},
+    {
+      keys: ['k'],
+      ctrl: true,
+      anywhere: true,
+      overview: true,
+      show: 'Strg + K',
+      text: 'Projekte suchen',
+      run: () => showOverview()
+    },
     {keys: ['s'], ctrl: true, anywhere: true, show: 'Strg + S', text: 'Projekt speichern', run: () => saveNow()},
     {
       keys: ['enter'],
@@ -5997,7 +5910,7 @@
           item.keys?.includes(key) && Boolean(item.ctrl) === ctrl && (!item.ctrl || Boolean(item.shift) === e.shiftKey)
       );
     if (!entry || e.altKey || e.defaultPrevented) return;
-    if (!$('welcomeScreen').classList.contains('welcome-hidden') || document.querySelector('dialog[open]')) {
+    if (document.querySelector('dialog[open]') || (overviewOpen() && !entry.overview)) {
       if (entry.anywhere) e.preventDefault();
       return;
     }

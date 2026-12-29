@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const allTests = ['tests/editor.test.mjs', 'tests/drawing-tools.test.mjs', 'tests/plan-label-export.test.mjs', 'tests/engine.test.mjs', 'tests/engine-fast.test.mjs', 'tests/calculation-rules.test.mjs', 'tests/browser-shell.test.mjs', 'tests/worker-start.test.mjs', 'tests/zip.test.mjs', 'tests/materials.test.mjs', 'tests/riser-figure.test.mjs', 'tests/project-model.test.mjs'];
+const allTests = ['tests/editor.test.mjs', 'tests/drawing-tools.test.mjs', 'tests/plan-label-export.test.mjs', 'tests/engine.test.mjs', 'tests/engine-fast.test.mjs', 'tests/calculation-rules.test.mjs', 'tests/browser-shell.test.mjs', 'tests/worker-start.test.mjs', 'tests/zip.test.mjs', 'tests/materials.test.mjs', 'tests/riser-figure.test.mjs', 'tests/project-model.test.mjs', 'tests/project-overview.test.mjs'];
 const testByGroup = {
   editor: 'tests/editor.test.mjs',
   drawing: 'tests/drawing-tools.test.mjs',
@@ -17,7 +17,8 @@ const testByGroup = {
   zip: 'tests/zip.test.mjs',
   materials: 'tests/materials.test.mjs',
   riser: 'tests/riser-figure.test.mjs',
-  model: 'tests/project-model.test.mjs'
+  model: 'tests/project-model.test.mjs',
+  overview: 'tests/project-overview.test.mjs'
 };
 
 function changedFiles() {
@@ -42,7 +43,8 @@ function groupsFor(file) {
   if (file === 'src/riser-figure.js') return ['riser', 'shell'];
   if (file === 'src/engine.js' || file === 'src/stoffdaten.js' || file === 'src/fast-data.js' || file.startsWith('data/')) return ['engine', 'fast', 'rules'];
   if (file === 'src/worker.js' || file === 'src/worker-bundle.js' || file === 'scripts/build-worker-bundle.mjs') return ['engine', 'fast', 'rules', 'worker'];
-  if (file === 'src/project-model.js') return ['model', 'shell'];
+  if (file === 'src/project-model.js') return ['model', 'overview', 'shell'];
+  if (file === 'src/project-overview.js') return ['overview', 'editor', 'shell'];
   if (file === 'src/zip.js') return ['zip'];
   if (['src/csv-export.js', 'src/plan-pdf.js', 'src/project-store.js'].includes(file)) return ['plan', 'shell', 'zip'];
   if (file.startsWith('tests/browser/')) return [];

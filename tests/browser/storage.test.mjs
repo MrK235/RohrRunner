@@ -124,13 +124,13 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.value('#personKuerzel'), 'LB');
       await app.page.keyboard.press('Enter');
       assert.equal(await app.count('#personDialog[open]'), 0);
-      assert.deepEqual([await app.text('#personShort'), await app.text('#personLabel')], ['LB', 'Lena Brandt']);
+      assert.deepEqual([await app.text('#personButton [data-person-short]'), await app.text('#personButton [data-person-label]')], ['LB', 'Lena Brandt']);
       await app.sample();
       await app.field('#projectName', 'Erstes');
       await saved(app);
       await app.page.reload({ waitUntil: 'load' });
       assert.equal(await app.count('#personDialog[open]'), 0, 'nach dem Neustart keine erneute Abfrage');
-      assert.equal(await app.text('#personLabel'), 'Lena Brandt');
+      assert.equal(await app.text('#personButton [data-person-label]'), 'Lena Brandt');
       await app.sample();
       await app.field('#projectName', 'Zweites');
       await saved(app);
@@ -140,7 +140,7 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
     }, { person: null }),
     sub('Name später eintragen: auch das schon gezeichnete Projekt erhält ihn, Rückgängig nimmt ihn nicht weg', async app => {
       await app.click('#personCancel');
-      assert.equal(await app.text('#personLabel'), 'Name eintragen');
+      assert.equal(await app.text('#personButton [data-person-label]'), 'Name eintragen');
       await app.sample();
       await saved(app);
       assert.equal((await records(app))[0].bearbeiter, null);
@@ -163,14 +163,14 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.text('#personError'), 'Bitte den Namen der anderen Person eingeben.');
       await app.click('#personCancel');
       await type('Tom Paul', '#personSwitch');
-      assert.equal(await app.text('#personShort'), 'TPA', 'Kürzel TP ist vergeben');
+      assert.equal(await app.text('#personButton [data-person-short]'), 'TPA', 'Kürzel TP ist vergeben');
       await app.field('#projectName', 'Bestand 2');
       await saved(app);
       await app.page.waitForFunction(async () => (await RohrRunnerStore.create().list())[0].name === 'Bestand 2');
       const [record] = await records(app);
       assert.deepEqual([record.bearbeiter.id, record.changedBy.name], ['b-test', 'Tom Paul'], 'zuständig bleibt, zuletzt geändert wechselt');
       await app.projectList();
-      assert.match(await app.text('.project-row-info small'), /Bearbeiter Test Person-Neu$/);
+      assert.match(await app.text('#overviewDetails dl'), /BearbeiterTest Person-Neu/);
       const file = await app.page.evaluate(() => new Promise(resolve => { const create = URL.createObjectURL; URL.createObjectURL = blob => { blob.text().then(resolve); return create(blob); }; document.querySelector('[data-project-action="export"]').click(); }));
       const data = JSON.parse(file);
       assert.equal(data.bearbeiter.name, 'Test Person-Neu');
@@ -243,56 +243,22 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       await app.click('#tabCalculation'); await app.click('#resetSettings');
       assert.deepEqual(await values(), ['20', '7']);
     }),
-    sub('Suche in der Projektliste filtert beim Tippen', async app => {
-      await app.newProject();
-      await app.page.evaluate(async () => {
-        const store = RohrRunnerStore.create(), base = { version: 1, nodes: [], edges: [], settings: {} };
-        await store.save({ ...base, id: 'a', name: 'Markt Kühlraum Nord' });
-        await store.save({ ...base, id: 'b', name: 'Markt Süd', pdfName: 'Erdgeschoss.pdf' });
-        await store.save({ ...base, id: 'c', name: 'Lager' });
-        for (let i = 0; i < 10; i++) await store.save({ ...base, id: `h${i}`, name: `Halle ${i}` });
-      });
-      const names = () => app.page.$$eval('.project-row', rows => rows.filter(row => row.offsetHeight).map(row => row.querySelector('b').firstChild.textContent).sort());
-      const search = async text => { await app.page.$eval('#projectSearch', input => { input.focus(); input.select(); }); await app.page.keyboard.press('Backspace'); await app.page.keyboard.type(text); };
-      const top = () => app.page.$eval('#projectSearch', input => input.getBoundingClientRect().top);
-      await app.projectList();
-      // Die Öffnungsanimation verschiebt den Dialog kurz.
-      await app.page.$eval('#projectsDialog', async dialog => { await Promise.all(dialog.getAnimations().map(animation => animation.finished)); });
-      const all = await names(), start = await top();
-      assert.ok(all.length >= 13);
-      const fits = () => app.page.$eval('#projectsDialog', dialog => dialog.scrollHeight <= dialog.clientHeight);
-      assert.ok(await fits(), 'nur die Liste scrollt, die Knöpfe bleiben sichtbar');
-      await search('mar'); assert.deepEqual(await names(), ['Markt Kühlraum Nord', 'Markt Süd']);
-      await app.page.keyboard.type('kt sü'); assert.deepEqual(await names(), ['Markt Süd']);
-      await search('nord KÜHL'); assert.deepEqual(await names(), ['Markt Kühlraum Nord'], 'Wortfolge und Großschreibung sind egal');
-      await search('erdgeschoss'); assert.deepEqual(await names(), ['Markt Süd'], 'PDF-Name');
-      await search('xyz'); assert.deepEqual(await names(), []);
-      assert.equal(await app.text('.project-no-match'), 'Kein Projekt passt zu „xyz“.');
-      assert.equal(await top(), start, 'Suchfeld bleibt beim Filtern an seinem Platz');
-      assert.ok(await fits(), 'Filtern macht den Dialog nicht scrollbar');
-      // Neu gezeichnete Listen behalten den Filter.
-      await search('lager');
-      await app.click('.project-row:not([hidden]) [data-project-action="snapshot"]');
-      await app.page.waitForFunction(() => document.querySelectorAll('.project-row:not([hidden])').length === 2);
-      await app.page.focus('#projectSearch'); await app.page.keyboard.press('Escape');
-      assert.equal(await app.value('#projectSearch'), '');
-      assert.equal(await app.count('#projectsDialog[open]'), 1, 'Escape leert zuerst die Suche');
-      assert.equal((await names()).length, all.length + 1);
-      await search('süd'); await app.click('#projectsDialog .dialog-actions [data-close]'); await app.projectList();
-      assert.equal((await names()).length, all.length + 1);
-      assert.equal(await app.value('#projectSearch'), '', 'erneutes Öffnen zeigt wieder alle Projekte');
-      await app.page.focus('#projectSearch'); await app.page.keyboard.press('Escape');
-      assert.equal(await app.count('#projectsDialog[open]'), 0);
-    }, { width: 1366, height: 768 }),
     sub('Umbenennen des geöffneten Projekts übernimmt nur den Namen', async app => {
       await app.sample();
       await app.field('#projectName', 'Markt Süd');
       await saved(app);
       await app.projectList();
-      await app.click('.project-row.current [data-project-action="rename"]');
+      await app.click('#overviewDetails [data-project-action="rename"]');
       assert.equal(await app.value('.project-rename'), 'Markt Süd');
-      await app.page.keyboard.press('End'); await app.page.keyboard.type(' 2'); await app.page.keyboard.press('Enter');
-      await app.page.waitForSelector('.project-row.current .project-current');
+      await app.page.keyboard.press('Escape');
+      assert.equal(await app.count('.project-rename'), 0, 'Escape bricht nur das Umbenennen ab');
+      assert.equal(await app.count('#overview:not([hidden])'), 1);
+      await app.click('#overviewDetails [data-project-action="rename"]');
+      await app.page.keyboard.press('Backspace'); await app.page.keyboard.press('Enter');
+      assert.equal(await app.text('#toastText'), 'Der Name darf nicht leer sein.');
+      await app.page.keyboard.type('Markt Süd 2'); await app.page.keyboard.press('Enter');
+      await app.page.waitForFunction(() => document.querySelector('.overview-project b').textContent === 'Markt Süd 2');
+      assert.equal(await app.text('.overview-current'), 'Geöffnet');
       assert.equal(await app.value('#projectName'), 'Markt Süd 2');
       assert.deepEqual((await records(app)).map(record => record.name), ['Markt Süd 2']);
     }),
