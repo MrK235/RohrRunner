@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, renameSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { start, parallel } from './helpers.mjs';
-import { chip, create, jonas, lena, names, saved, teamFlow, turn, use } from './team.mjs';
+import { ageShortLocks, chip, contains, create, jonas, lena, names, plug, saved, teamFlow, turn, unplug, use } from './team.mjs';
 
 const session = await start();
 test.after(() => session.stop());
@@ -12,8 +12,9 @@ const plant = path => join(path, 'Musterkauf', 'Umbau', 'NK');
 const stored = (path, name = 'NK') => JSON.parse(readFileSync(join(path, 'Musterkauf', 'Umbau', name, `${name}.rohrrunner`), 'utf8'));
 const expire = path => { const file = join(plant(path), 'sperre.json'), old = new Date(Date.now() - 400000); utimesSync(file, old, old); };
 const notice = (app, pattern) => app.page.waitForFunction(source => { const box = document.getElementById('lockNotice'); return !box.hidden && new RegExp(source).test(document.getElementById('lockText').textContent); }, {}, pattern.source);
-const state = (app, text) => app.page.waitForFunction(value => document.getElementById('saveState').textContent.trim() === value, { timeout: 15000 }, text);
-const conflict = app => app.page.waitForSelector('#conflictNotice:not(.hidden)');
+const state = (app, text) => app.page.waitForFunction(value => document.getElementById('saveState').textContent.trim() === value, {}, text);
+// Beim Öffnen steht der Hinweis schon da, während die Übersicht noch einen Moment darüberliegt.
+const conflict = app => app.page.waitForFunction(() => document.querySelector('#conflictNotice:not(.hidden)') && document.getElementById('overview').hidden);
 const choices = app => app.page.$$eval('#conflictNotice button', list => list.filter(button => button.offsetWidth).map(button => button.textContent));
 const kept = app => app.page.evaluate(async () => (await new Promise(done => { const open = indexedDB.open('rohrrunner.zwischenspeicher.v1'); open.onsuccess = () => { const all = open.result.transaction('entries').objectStore('entries').getAll(); all.onsuccess = () => { open.result.close(); done(all.result); }; }; })).map(entry => entry.record.name));
 const begin = async (app, path) => { await use(app, path); await create(app, { Customer: 'Musterkauf', Name: 'Umbau', Plant: 'NK' }); };
@@ -64,11 +65,11 @@ test('Gleichzeitig im Projektordner arbeiten', { concurrency: parallel(4) }, asy
       assert.equal(await b.page.$eval('#lockNotice', box => box.hidden), true);
       await b.tool('endpoint'); await b.plan(700, 400); await saved(b);
       assert.deepEqual([stored(path).nodes.length, stored(path, 'NK · Kopie').nodes.length], [1, 2]);
-      assert.deepEqual(names(plant(path)), ['NK.rohrrunner', 'anlage.json', 'sperre.json']);
+      await contains(plant(path), ['NK.rohrrunner', 'anlage.json', 'sperre.json']);
     }),
     team('Ausfall: weiterarbeiten, neu starten, wieder verbinden, nichts geht verloren', async (a, station, path) => {
       await begin(a, path); await a.tool('start'); await a.plan(200, 400); await saved(a);
-      renameSync(path, `${path}-weg`);
+      unplug(path);
       await a.plan(900, 300); await state(a, 'Nur lokal gesichert');
       await a.page.keyboard.down('Control'); await a.page.keyboard.press('s'); await a.page.keyboard.up('Control');
       await a.page.waitForFunction(() => /^Auf diesem Rechner gesichert\. Der Projektordner ist gerade nicht erreichbar/.test(document.getElementById('toastText').textContent));
@@ -84,26 +85,26 @@ test('Gleichzeitig im Projektordner arbeiten', { concurrency: parallel(4) }, asy
       await press(a, '.overview-kept button'); await a.page.waitForFunction(() => document.getElementById('overview').hidden);
       assert.match(await a.network(), /^3 Knoten/);
       await a.tool('endpoint'); await a.plan(600, 650); await new Promise(done => setTimeout(done, 400));
-      renameSync(`${path}-weg`, path);
+      plug(path);
       await saved(a);
       assert.equal(stored(path).nodes.length, 4, 'alle Änderungen aus der Unterbrechung stehen im Ordner');
       assert.deepEqual(await kept(a), []);
       assert.deepEqual(names(join(path, 'Musterkauf', 'Umbau')), ['NK', 'projekt.json']);
     }),
     team('Beim Start wird Liegengebliebenes von selbst übertragen', async (a, station, path) => {
-      await begin(a, path); renameSync(path, `${path}-weg`);
+      await begin(a, path); unplug(path);
       await a.tool('start'); await a.plan(200, 400); await state(a, 'Nur lokal gesichert');
       // Neue Sitzung wie nach einem Absturz: Erst endet das Fenster, dann kommt der Ordner zurück; die alte Sperre ist abgelaufen.
       await a.page.evaluate(() => sessionStorage.clear()); await a.page.goto('about:blank');
-      renameSync(`${path}-weg`, path); expire(path);
+      plug(path); expire(path);
       await a.page.goto(a.url, { waitUntil: 'load' });
       await a.page.waitForFunction(() => /1 lokal gesichertes Rohrnetz in den Projektordner übertragen/.test(document.getElementById('toastText').textContent));
       assert.equal(stored(path).nodes.length, 1); assert.deepEqual(await kept(a), []);
       await a.page.waitForFunction(() => document.querySelector('.overview-plant') && !document.querySelector('.overview-kept'));
-      assert.deepEqual(names(plant(path)), ['NK.rohrrunner', 'anlage.json'], 'die Sperre des abgestürzten Fensters ist entfernt');
+      await contains(plant(path), ['NK.rohrrunner', 'anlage.json'], 'die Sperre des abgestürzten Fensters ist entfernt');
     }),
     team('Neustart gleich nach einem Absturz: Die eigene alte Sperre hält nicht auf', async (a, station, path, link) => {
-      await begin(a, path); link.down = true; await a.tool('start'); await a.plan(200, 400); await state(a, 'Nur lokal gesichert');
+      await begin(a, path); link.down = true; await a.tool('start'); await a.plan(200, 400); await state(a, 'Nur lokal gesichert'); ageShortLocks(path);
       // Erst endet das Fenster, dann kommt die Verbindung zurück; sonst überträgt es selbst noch.
       await a.page.evaluate(() => sessionStorage.clear()); await a.page.goto('about:blank'); link.down = false; await a.page.goto(a.url, { waitUntil: 'load' });
       await press(a, '.overview-kept button'); await conflict(a);
@@ -114,7 +115,7 @@ test('Gleichzeitig im Projektordner arbeiten', { concurrency: parallel(4) }, asy
     }),
     team('Übernahme während eines Ausfalls: Der eigene Stand bleibt und wird zur Kopie', async (a, station, path, link) => {
       await begin(a, path); await a.tool('start'); await a.plan(200, 400); await saved(a);
-      link.down = true; await a.plan(900, 300); await state(a, 'Nur lokal gesichert');
+      link.down = true; await a.plan(900, 300); await state(a, 'Nur lokal gesichert'); ageShortLocks(path);
       const b = await openPlant(station, path); await notice(b, /Lena Brandt bearbeitet/);
       expire(path); await notice(b, /Lena Brandt hat diese Anlage seit \d\d:\d\d geöffnet, meldet sich aber nicht mehr/);
       assert.equal(await b.text('#lockTake'), 'Bearbeitung übernehmen');
@@ -145,7 +146,7 @@ test('Gleichzeitig im Projektordner arbeiten', { concurrency: parallel(4) }, asy
     }),
     team('Gelöscht während eines Ausfalls: Der eigene Stand lässt sich behalten oder verwerfen', async (a, station, path, link) => {
       await begin(a, path); await a.tool('start'); await a.plan(200, 400); await saved(a);
-      link.down = true; await a.plan(900, 300); await state(a, 'Nur lokal gesichert');
+      link.down = true; await a.plan(900, 300); await state(a, 'Nur lokal gesichert'); ageShortLocks(path);
       renameSync(join(path, 'Musterkauf', 'Umbau', 'NK'), join(path, 'NK-weg'));
       link.down = false; await conflict(a);
       assert.match(await a.text('#conflictText'), /inzwischen gelöscht/);

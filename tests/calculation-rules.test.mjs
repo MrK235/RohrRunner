@@ -286,11 +286,13 @@ test('minimale Teillast wird auf ihren Bereich geprüft', () => {
 const issuesAt = (result, type) => result.issues.filter(issue => issue.type === type && issue.edgeId === 'm');
 const withRiser = extra => { const project = tree(); Object.assign(project.edges[0], extra); return project; };
 
+// Eine Engstelle von 1 m genügt für die Überschreitung. Länger fiele der Druck so weit, dass statt der Stoffwerttabellen
+// CoolProp rechnet: Das dauert je Netz rund 10 s und prüft hier nichts zusätzlich.
 test('zu schnelle Steigleitung ist ein eigener Mangel, die Rohrstrecke zeigt nur ihr eigenes Rohr', () => {
-  const free = context.solve(tree()), result = context.solve(withRiser({ riserSizeId: '22x1' }), { suctionLimitK: 20 }), row = suctionRow(result);
+  const free = context.solve(tree()), result = context.solve(withRiser({ riserSizeId: '22x1', riserLengthM: 1 }), { suctionLimitK: 4 }), row = suctionRow(result);
   const [issue, ...others] = issuesAt(result, 'riser-velocity');
   assert.equal(others.length, 0);
-  assert.equal(result.valid, false);
+  assert.deepEqual([result.valid, result.issues.length], [false, 1], 'einziger Mangel');
   assert.equal(issue.severity, 'critical');
   assert.equal(issue.targetIds, undefined, 'Kühlstellen dahinter werden nicht markiert');
   assert.equal(issue.value, row.riserVelocityMaxMS);
@@ -303,8 +305,10 @@ test('zu schnelle Steigleitung ist ein eigener Mangel, die Rohrstrecke zeigt nur
   // Umgekehrt meldet ein zu enges Saugrohr weiterhin die Rohrstrecke.
   const narrow = tree();
   delete narrow.edges[0].suctionRiser;
+  narrow.nodes.forEach(node => { if (node.x >= 10) node.x -= 9; });
+  narrow.edges.forEach(edge => edge.points.forEach(point => { if (point.x >= 10) point.x -= 9; }));
   narrow.edges[0].thermal = { suction: { mode: 'manual', sizeId: '22x1' } };
-  const pipe = context.solve(narrow, { suctionLimitK: 20 });
+  const pipe = context.solve(narrow, { suctionLimitK: 4 });
   assert.equal(issuesAt(pipe, 'velocity').length, 1);
   assert.match(issuesAt(pipe, 'velocity')[0].message, /^Leitung T-1 ↔ Start: /);
   assert.equal(issuesAt(pipe, 'riser-velocity').length, 0);
@@ -322,7 +326,7 @@ test('doppelte Steigleitung: Höchstgeschwindigkeit gilt für beide Leitungen un
   assert.match(issue.message, /in der kleinen Leitung auf [\d,]+ m\/s \(Höchstwert 30 m\/s\)/);
   assert.equal(part.notices.length, 0);
   // Beide Leitungen zu eng: gemeldet wird die schnellere.
-  const full = context.solve(doubled({ riserSmallSizeId: '15x1', riserLargeSizeId: '18x1' }), { suctionLimitK: 20 }), fast = suctionRow(full);
+  const full = context.solve(doubled({ riserSmallSizeId: '15x1', riserLargeSizeId: '18x1', riserLengthM: 1 }), { suctionLimitK: 4 }), fast = suctionRow(full);
   assert.equal(issuesAt(full, 'riser-velocity')[0].severity, 'critical');
   assert.equal(fast.riserVelocityMaxMS, Math.max(fast.riserSmallVelocityMaxMS, fast.riserLargeVelocityMaxMS));
   assert.match(issuesAt(full, 'riser-velocity')[0].message, /\(beide Leitungen offen\)/);

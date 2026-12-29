@@ -30,7 +30,7 @@ const rendered = app => app.page.waitForFunction(() => {
     return hits / (data.length / 4);
   };
   return count(0.35, 0.55, 0.3, 0.2, (r, g, b) => r > 150 && g < 80 && b < 80) > 0.95 && count(0.07, 0.08, 0.6, 0.1, r => r < 90) > 0.02;
-}, { timeout: 15000 });
+});
 
 test('PDF und Direktstart', { concurrency: parallel(3) }, async t => {
   await Promise.all([

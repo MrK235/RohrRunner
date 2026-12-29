@@ -128,6 +128,7 @@ RohrRunner besteht aus statischen Browserdateien. Wichtige Bereiche:
 npm test                 # nur Tests zu geänderten Dateien
 npm run test:all         # vollständige Testsuite, nur bei Bedarf
 npm run test:browser     # Abläufe in einem installierten Chrome oder Firefox
+npm run check            # alle Prüfungen vor einer Veröffentlichung, rund anderthalb Minuten
 npm run format           # Quelltext in src/ formatieren
 npm run build:worker
 npm run build:pdfjs      # vendor/pdfjs/ aus dem npm-Paket erzeugen

@@ -17,6 +17,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       # Alle Prüfungen zu Ende führen, damit jeder Fehler sichtbar wird.
       fail-fast: false
@@ -39,6 +40,23 @@ jobs:
         run: npm ci
       - name: Prüfung ausführen
         run: ${{ matrix.check }}
+
+  # Windows-Fehler sollen vor einem Release auffallen; die Webversion hängt nicht davon ab.
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+      - name: Node.js einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: npm-Abhängigkeiten installieren
+        run: npm ci
+      - name: Browser- und Solver-Tests
+        run: npm run test:all
 
   build:
     needs: test

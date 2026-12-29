@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, renameSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { start, flow, parallel } from './helpers.mjs';
-import { checked, chip, closed, create, jonas, names, projects, saved, teamFlow, turn, use } from './team.mjs';
+import { checked, chip, closed, contains, create, jonas, names, plug, projects, saved, teamFlow, turn, unplug, use } from './team.mjs';
 import { folderBackend } from '../helpers/folder-backend.mjs';
 
 const session = await start();
@@ -115,12 +115,12 @@ const options = () => b.page.$$eval('#formPerson option', list => list.map(item 
     }),
     team('Fehlt der Ordner beim Start, wird nichts lokal gespeichert; später geht es ohne Neustart weiter', async (a, station, path) => {
       await use(a, path); await create(a, { Customer: 'Musterkauf', Name: 'Umbau', Plant: 'NK' });
-      renameSync(path, `${path}-weg`);
+      unplug(path);
       await a.page.reload({ waitUntil: 'load' });
       await a.page.waitForSelector('.overview-recover button');
       assert.equal(await chip(a), `${path}nicht erreichbar`);
       assert.equal(await a.page.evaluate(async () => (await RohrRunnerStore.create().list()).length), 0);
-      renameSync(`${path}-weg`, path);
+      plug(path);
       await a.click('.overview-recover button'); await a.page.waitForSelector('.overview-project');
       assert.equal(await chip(a), `${path}verbunden`);
       assert.deepEqual(await projects(a), ['Umbau']);
@@ -133,7 +133,7 @@ const options = () => b.page.$$eval('#formPerson option', list => list.map(item 
       await a.click('#confirmAccept');
       await a.page.waitForFunction(() => !document.querySelector('.overview-plant'));
       assert.match(names(join(path, '_Papierkorb'))[0], /^\d{4}-\d\d-\d\d NK$/);
-      await turn(b); await b.page.waitForFunction(() => !document.querySelector('.overview-plant'), { timeout: 20000 });
+      await turn(b); await b.page.waitForFunction(() => !document.querySelector('.overview-plant'));
     }),
     team('Schließen wartet auf das Speichern und fragt nach, wenn es scheitert', async (a, station, path) => {
       const calls = [], files = folderBackend(), b = await station(jonas, { files, finish_close: () => { calls.push('schließen'); return null; }, cancel_close: () => { calls.push('anhalten'); return null; } });
@@ -143,14 +143,14 @@ const options = () => b.page.$$eval('#formPerson option', list => list.map(item 
       while (!calls.length) await new Promise(done => setTimeout(done, 30));
       assert.deepEqual(calls, ['schließen']);
       assert.equal(JSON.parse(readFileSync(join(path, 'Musterkauf', 'Umbau', 'NK', 'NK.rohrrunner'), 'utf8')).nodes.length, 1, 'die letzte Änderung ist gespeichert');
-      assert.deepEqual(names(join(path, 'Musterkauf', 'Umbau', 'NK')), ['NK.rohrrunner', 'anlage.json'], 'die Sperre ist freigegeben');
-      calls.length = 0; renameSync(path, `${path}-weg`);
+      await contains(join(path, 'Musterkauf', 'Umbau', 'NK'), ['NK.rohrrunner', 'anlage.json'], 'die Sperre ist freigegeben');
+      calls.length = 0; unplug(path);
       await b.tool('endpoint'); await b.plan(600, 400);
       await b.page.evaluate(() => window.dispatchEvent(new Event('rohrrunner-close')));
       await b.page.waitForSelector('#confirmDialog[open]');
       assert.deepEqual([calls, await b.text('#confirmTitle')], [['anhalten'], 'Noch nicht im Projektordner']);
       assert.match(await b.text('#confirmMessage'), /Änderungen an „NK“ sind auf diesem Rechner gesichert/);
-      renameSync(`${path}-weg`, path);
+      plug(path);
       await b.page.keyboard.press('Escape');
     }),
     flow(session, t, 'im Browser bleibt alles lokal und ohne Ordnerschaltfläche', async app => {

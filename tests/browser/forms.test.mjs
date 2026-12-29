@@ -5,7 +5,7 @@ import { start, flow, parallel } from './helpers.mjs';
 const session = await start();
 test.after(() => session.stop());
 
-const saved = app => app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert', { timeout: 5000 });
+const saved = app => app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert');
 const stock = app => app.page.evaluate(async () => {
   const { customers, projects, plants } = await RohrRunnerStore.create().inventory(), name = id => customers.find(item => item.id === id)?.name;
   return { customers: customers.map(item => item.name).sort(), projects: projects.map(item => [name(item.customerId), item.number, item.name, item.bearbeiter?.name || '', item.status]).sort(), plants: plants.map(item => [projects.find(project => project.id === item.projectId)?.name || '', item.name]).sort() };

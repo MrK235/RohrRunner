@@ -10,9 +10,38 @@ permissions:
   contents: write
 
 jobs:
+  # Die Tests laufen neben dem Bauen; veröffentlicht wird nur, wenn beides gelingt.
+  test:
+    name: Prüfung ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      # Alle Prüfungen zu Ende führen, damit jeder Fehler sichtbar wird.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04, check: npm run test:all }
+          - { name: Windows, os: windows-latest, check: npm run test:all }
+          - { name: Review-Regressionen Linux, os: ubuntu-24.04, check: node scripts/review-audit.mjs }
+          - { name: Review-Regressionen Windows, os: windows-latest, check: node scripts/review-audit.mjs }
+          - { name: Abläufe im Browser, os: ubuntu-24.04, check: npm run test:browser }
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+      - name: Node.js einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: npm-Abhängigkeiten installieren
+        run: npm ci
+      - name: Prüfung ausführen
+        run: ${{ matrix.check }}
+
   build-linux:
     name: Linux AppImage und DEB
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
@@ -45,15 +74,6 @@ jobs:
       - name: npm-Abhängigkeiten installieren
         run: npm ci
 
-      - name: Browser- und Solver-Tests
-        run: npm run test:all
-
-      - name: Review-Regressionen
-        run: node scripts/review-audit.mjs
-
-      - name: Abläufe im Browser
-        run: npm run test:browser
-
       - name: Linux-Pakete bauen
         run: npm run tauri:build:linux
 
@@ -73,6 +93,7 @@ jobs:
   build-windows:
     name: Windows NSIS
     runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
@@ -89,12 +110,6 @@ jobs:
       - name: npm-Abhängigkeiten installieren
         run: npm ci
 
-      - name: Browser- und Solver-Tests
-        run: npm run test:all
-
-      - name: Review-Regressionen
-        run: node scripts/review-audit.mjs
-
       - name: Windows-App bauen
         run: npm run tauri:build:windows
 
@@ -107,7 +122,7 @@ jobs:
 
   release:
     name: GitHub Release erstellen
-    needs: [build-linux, build-windows]
+    needs: [test, build-linux, build-windows]
     runs-on: ubuntu-24.04
     steps:
       - name: Repository auschecken

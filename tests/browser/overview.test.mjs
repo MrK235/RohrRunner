@@ -5,7 +5,7 @@ import { start, flow, parallel } from './helpers.mjs';
 const session = await start();
 test.after(() => session.stop());
 
-const saved = app => app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert', { timeout: 5000 });
+const saved = app => app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert');
 const records = app => app.page.evaluate(() => RohrRunnerStore.create().list());
 const shown = app => app.page.$$eval('.overview-group', groups => groups.map(group => [group.querySelector('h2').textContent, [...group.querySelectorAll('.overview-project b')].map(name => name.textContent)]));
 const names = async app => (await shown(app)).flatMap(([, list]) => list);

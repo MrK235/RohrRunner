@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism } from 'node:os';
 import assert from 'node:assert/strict';
+import { after } from 'node:test';
 import puppeteer from 'puppeteer-core';
 
 const root = new URL('../../', import.meta.url);
@@ -32,15 +33,30 @@ export async function start() {
   return { url: `http://127.0.0.1:${port}/`, name: browserName, stop: () => server.kill() };
 }
 
-// Führt einen Ablauf in einem eigenen Browserprozess aus: Mehrere Fenster eines Prozesses nehmen sich
-// gegenseitig den Fokus. Konsolenfehler lassen den Test scheitern.
-export const flow = (session, t, name, body, options) => t.test(name, { timeout: 60000 }, async () => {
+// Offene Browser dieser Testdatei. Ein Start kostet mehr Zeit als mancher Ablauf, deshalb werden sie wiederverwendet.
+const running = new Set(), idle = [];
+async function borrow() {
+  const free = idle.pop();
+  if (free?.connected) return free;
   const browser = await puppeteer.launch({ browser: browserName, executablePath, headless: true, args: browserName === 'chrome' ? ['--no-sandbox'] : [] });
+  running.add(browser);
+  return browser;
+}
+const discard = async browser => { running.delete(browser); await browser.close().catch(() => {}); };
+after(() => Promise.all([...running].map(discard)));
+
+// Führt einen Ablauf mit eigenem, leerem Browserspeicher aus. Jeder Browser bedient immer nur einen Ablauf zugleich:
+// Mehrere Fenster eines Prozesses nehmen sich gegenseitig den Fokus. Konsolenfehler lassen den Test scheitern; nach
+// einem Fehlschlag beginnt der nächste Ablauf mit einem neuen Browser.
+export const flow = (session, t, name, body, options) => t.test(name, { timeout: 120000 }, async () => {
+  const browser = await borrow();
   try {
-    const app = await openApp({ ...session, browser }, options);
+    const context = await browser.createBrowserContext(), app = await openApp({ ...session, browser: context }, options);
     await body(app);
     assert.deepEqual(app.errors, []);
-  } finally { await browser.close(); }
+    await context.close();
+    idle.push(browser);
+  } catch (error) { await discard(browser); throw error; }
 });
 
 // Bedient die Oberfläche wie eine Person: Klicks auf Planpunkte, Tasten und Felder.
@@ -48,7 +64,8 @@ export async function openApp(session, { width = 1440, height = 900, person = { 
   const page = await session.browser.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  page.setDefaultTimeout(15000);
+  // Greift nur bei einem Fehler; auf ausgelasteten Rechnern dauert mancher Schritt länger als gewohnt.
+  page.setDefaultTimeout(30000);
   // Testläufe sollen nicht bei GitHub nach Updates fragen.
   await page.evaluateOnNewDocument(() => { try { localStorage.setItem('rohrrunner.updateCheck.v1', '0'); } catch {} });
   // Ohne gespeicherten Namen fragt die App beim Start danach; person: null prüft genau das.

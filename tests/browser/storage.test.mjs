@@ -5,7 +5,7 @@ import { start, flow, parallel } from './helpers.mjs';
 const session = await start();
 test.after(() => session.stop());
 
-const saved = app => app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert', { timeout: 5000 });
+const saved = app => app.page.waitForFunction(() => document.getElementById('saveState').textContent.trim() === 'Gespeichert');
 const records = app => app.page.evaluate(() => RohrRunnerStore.create().list());
 const pdfKeys = app => app.page.evaluate(() => new Promise((resolve, reject) => {
   const request = indexedDB.open('rohrrunner.projects.v1');
@@ -20,7 +20,7 @@ const loadPlan = (app, name, width, height) => app.page.evaluate(async (fileName
   transfer.items.add(new File([await doc.save()], fileName, { type: 'application/pdf' }));
   input.files = transfer.files;
   input.dispatchEvent(new Event('change'));
-}, name, width, height).then(() => app.page.waitForFunction(label => document.getElementById('pageLabel').textContent.startsWith(label), { timeout: 10000 }, name));
+}, name, width, height).then(() => app.page.waitForFunction(label => document.getElementById('pageLabel').textContent.startsWith(label), {}, name));
 const reopen = async (app, name) => {
   await app.page.reload({ waitUntil: 'load' });
   await app.openProject(name);

@@ -8,7 +8,7 @@ test('Offline und Auslieferung', { concurrency: parallel(2) }, async t => {
   await Promise.all([
     flow(session, t, 'rechnet nach der Installation ohne Server weiter', async app => {
       await app.page.evaluate(() => navigator.serviceWorker.ready);
-      await app.page.waitForFunction(async () => (await Promise.all((await caches.keys()).map(async key => (await (await caches.open(key)).keys()).length))).some(count => count > 30), { timeout: 20000 });
+      await app.page.waitForFunction(async () => (await Promise.all((await caches.keys()).map(async key => (await (await caches.open(key)).keys()).length))).some(count => count > 30));
       const megabytes = await app.page.evaluate(async () => {
         let size = 0;
         for (const key of await caches.keys()) { const cache = await caches.open(key); for (const request of await cache.keys()) size += (await (await cache.match(request)).blob()).size; }
