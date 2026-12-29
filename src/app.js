@@ -387,8 +387,13 @@
     drawNetwork();
     scheduleSave();
   }
-  const store = RohrRunnerStore.create(),
-    revisions = new Map(),
+  // Lokaler Bestand dieses Rechners. In der Desktop-App kann ein gemeinsamer Projektordner an seine Stelle treten.
+  const localStore = RohrRunnerStore.create(),
+    desktopInvoke = window.__TAURI__?.core?.invoke,
+    folderFiles = typeof desktopInvoke === 'function' ? RohrRunnerFolderStore.desktopBackend(desktopInvoke) : null;
+  let store = localStore,
+    folderPeople = [];
+  const revisions = new Map(),
     windowId = crypto.randomUUID(),
     channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('rohrrunner.projects') : null;
   let projectHasBeenSaved = false,
@@ -407,7 +412,10 @@
   const nothingToSave = () => !projectHasBeenSaved && !project.nodes.length && !pdfBytes && !project.projectId;
   // Projekt und Kunde des geöffneten Rohrnetzes; null, solange es keinem Kunden zugeordnet ist.
   let assignment = null;
-  const knownPerson = person => personProfile.known.find(known => known.id === person?.id) || person || null;
+  // Namen aus dem Projektordner gelten vor denen dieses Rechners, damit eine Umbenennung überall ankommt.
+  const knownPerson = person =>
+    [...folderPeople, ...personProfile.known].find(known => known.id === person?.id) || person || null;
+  const availablePeople = () => (store.shared ? folderPeople.filter(person => person.aktiv) : personProfile.known);
   function syncAssignment() {
     const crumb = $('projectCrumb'),
       label = assignment ? `${assignment.customer.name} / ${Model.projectTitle(assignment.project)}` : 'Kunde zuordnen';
@@ -502,12 +510,17 @@
     }
     if (conflictId === project.id) return;
     setSaveState('saving');
-    scheduleSave.timer = setTimeout(flushSave, 180);
+    scheduleSave.timer = setTimeout(flushSave, store.saveDelay || 180);
   }
   function flushSave() {
     clearTimeout(scheduleSave.timer);
     scheduleSave.timer = 0;
-    return persistProject().catch(() => setSaveState('warn', 'Speicherung fehlgeschlagen'));
+    return persistProject().catch(error => {
+      setSaveState('warn', 'Speicherung fehlgeschlagen');
+      $('saveState').title = error?.message || '';
+      // Eine unterbrochene Netzverbindung kommt oft von selbst wieder.
+      if (store.shared) scheduleSave.timer = setTimeout(flushSave, 10000);
+    });
   }
   // Beim Schließen oder Wegschalten keine Änderung in der Warteschlange lassen.
   for (const [target, name] of [
@@ -520,7 +533,9 @@
   function showConflict() {
     conflictId = project.id;
     clearTimeout(scheduleSave.timer);
-    setSaveState('warn', 'Nicht gespeichert: anderes Fenster');
+    setSaveState('warn', `Nicht gespeichert: ${store.shared ? 'anderer Arbeitsplatz' : 'anderes Fenster'}`);
+    $('conflictText').textContent =
+      `Dieses Projekt wurde ${store.shared ? 'an einem anderen Arbeitsplatz' : 'in einem anderen Fenster'} geändert. Hier wird bis zur Entscheidung nicht mehr gespeichert.`;
     $('conflictNotice').classList.remove('hidden');
   }
   function clearConflict() {
@@ -608,9 +623,6 @@
     setProjectName(project.name);
     renderAll();
   }
-  // Hier bekannte Bearbeiter zeigen ihren aktuellen Namen, sonst gilt der im Projekt gespeicherte.
-  const personName = person =>
-    person ? personProfile.known.find(known => known.id === person.id)?.name || person.name || '' : '';
   // Bezeichnung des Mediums wie im Auswahlfeld der Berechnung.
   function mediumLabel(settings) {
     const secondary = settings.mode === 'secondary',
@@ -621,16 +633,57 @@
         ?.textContent || value
     );
   }
+  const RESULT_LABELS = {
+    none: 'Noch nicht berechnet',
+    stale: 'Berechnung veraltet',
+    notice: 'Berechnung aktuell, Hinweise prüfen',
+    current: 'Berechnung aktuell'
+  };
   function resultState(record) {
-    if (!record.lastResult) return {state: 'none', label: 'Noch nicht berechnet'};
-    if (!storedResultUsable(record)) return {state: 'stale', label: 'Berechnung veraltet'};
-    return record.lastResult.valid === false
-      ? {state: 'notice', label: 'Berechnung aktuell, Hinweise prüfen'}
-      : {state: 'current', label: 'Berechnung aktuell'};
+    const state = record.summary
+      ? record.summary.result
+      : !record.lastResult
+        ? 'none'
+        : !storedResultUsable(record)
+          ? 'stale'
+          : record.lastResult.valid === false
+            ? 'notice'
+            : 'current';
+    return {state, label: RESULT_LABELS[state] || RESULT_LABELS.none};
+  }
+  // Kopfdaten für die Übersicht des Projektordners; dort werden keine ganzen Rohrnetze gelesen.
+  function summarize(record) {
+    const {mode, fluid, secondaryFluid} = record.settings || {},
+      terminals = record.nodes.filter(node => node.type === 'endpoint');
+    return {
+      mode,
+      fluid,
+      secondaryFluid,
+      terminals: terminals.length,
+      coolingKW: terminals.reduce((sum, node) => sum + (Number(node.coolingKW) || 0), 0),
+      result: resultState({...record, summary: null}).state
+    };
+  }
+  async function loadStock() {
+    if (!store.shared) return store.inventory();
+    const inventory = await store.inventory();
+    try {
+      folderPeople = await store.people();
+    } catch (error) {
+      notifyError(error.message);
+    }
+    return {...inventory, people: folderPeople, shared: true};
   }
   const overview = $('overview'),
     projectOverview = RohrRunnerOverview.create({
-      load: () => store.inventory(),
+      load: loadStock,
+      recover: () =>
+        store.shared
+          ? [
+              {label: 'Erneut verbinden', run: () => reconnectFolder()},
+              {label: 'Projektordner ändern', run: () => folderSetup.open()}
+            ]
+          : [{label: 'Erneut versuchen', run: () => projectOverview.refresh()}],
       helpers: {
         mediumLabel,
         resultState,
@@ -638,7 +691,7 @@
       },
       act: manageProject,
       manage: manageStock,
-      people: () => personProfile.known,
+      people: availablePeople,
       me: currentPerson,
       // Ein noch leeres neues Projekt ist nicht Teil des Bestands.
       currentId: () => (projectHasBeenSaved ? project.id : null)
@@ -822,13 +875,17 @@
       storedResult: true
     });
     revisions.set(id, revision);
+    // Öffnen ist keine Änderung: Ohne diese Zeilen erhielte jeder, der die Anlage gerade bearbeitet, einen Konflikt.
+    clearTimeout(scheduleSave.timer);
+    scheduleSave.timer = 0;
+    setSaveState('saved');
     channel?.postMessage({type: 'opened', id, windowId});
   }
   // Sichert das geöffnete Rohrnetz, bevor ein anderes an seine Stelle tritt.
   async function leaveProject() {
     if (conflictId === project.id)
       throw new Error(
-        'Es wurde in einem anderen Fenster geändert. Zuerst im Rohrnetz entscheiden, welcher Stand gilt.'
+        `Es wurde ${store.shared ? 'an einem anderen Arbeitsplatz' : 'in einem anderen Fenster'} geändert. Zuerst im Rohrnetz entscheiden, welcher Stand gilt.`
       );
     await persistProject();
   }
@@ -5038,13 +5095,16 @@
         channel?.postMessage({type: 'saved', id, windowId});
         return true;
       } else if (action === 'delete') {
-        const accepted = await confirmInApp(
-          snapshotOf ? 'Sicherungsstand löschen' : 'Projekt löschen',
-          snapshotOf
-            ? `„${recordName}“ dauerhaft aus diesem Browser löschen? Dies kann nicht rückgängig gemacht werden.`
-            : `Projekt „${recordName}“ samt automatischen Sicherungsständen dauerhaft aus diesem Browser löschen? Selbst gesicherte Stände bleiben erhalten. Dies kann nicht rückgängig gemacht werden.`,
-          'Dauerhaft löschen'
-        );
+        const what = snapshotOf ? 'Sicherungsstand' : 'Projekt',
+          accepted = await confirmInApp(
+            `${what} löschen`,
+            store.shared
+              ? `${what} „${recordName}“ für alle Bearbeiter löschen? ${snapshotOf ? 'Er' : 'Es'} wird in den Papierkorb des Projektordners verschoben${snapshotOf ? '' : ', samt allen Sicherungsständen'}.`
+              : snapshotOf
+                ? `„${recordName}“ dauerhaft aus diesem Browser löschen? Dies kann nicht rückgängig gemacht werden.`
+                : `Projekt „${recordName}“ samt automatischen Sicherungsständen dauerhaft aus diesem Browser löschen? Selbst gesicherte Stände bleiben erhalten. Dies kann nicht rückgängig gemacht werden.`,
+            store.shared ? 'In den Papierkorb' : 'Dauerhaft löschen'
+          );
         if (!accepted) return false;
         if (id === project.id) {
           resetProject();
@@ -5061,9 +5121,9 @@
     }
   }
   const projectForm = RohrRunnerProjectForm.create({
-    load: () => store.inventory(),
+    load: loadStock,
     me: currentPerson,
-    known: () => personProfile.known,
+    known: () => (store.shared ? folderPeople : personProfile.known),
     readPlan,
     submit: submitProject,
     startEmpty: startWithoutDetails,
@@ -5217,8 +5277,9 @@
     $('personName').focus();
     $('personName').select();
   }
-  function applyPerson(rename) {
+  async function applyPerson(rename) {
     const before = currentPerson();
+    $('personError').textContent = '';
     let next;
     try {
       if (before && !rename && Model.personNamed(personProfile, $('personName').value) === before)
@@ -5229,6 +5290,15 @@
         {name: $('personName').value, kuerzel: kuerzelTyped ? $('personKuerzel').value : ''},
         {rename: rename && Boolean(before)}
       );
+      if (store.shared) {
+        const wanted = Model.currentPerson(next),
+          entry =
+            rename && before
+              ? await store.updatePerson(wanted.id, {name: wanted.name, kuerzel: wanted.kuerzel})
+              : await store.ensurePerson(wanted);
+        next = Model.adoptPerson(next, entry);
+        folderPeople = await store.people();
+      }
     } catch (error) {
       $('personError').textContent = error.message;
       $('personName').focus();
@@ -5245,12 +5315,13 @@
     $('personDialog').close();
     syncPersonButton();
     try {
-      localStorage.setItem(PERSON_STORAGE, JSON.stringify(personProfile));
+      storePersonProfile();
       toast(`Bearbeiter: ${person.name} (${person.kuerzel})`);
     } catch {
       notifyError('Der Name konnte nicht gespeichert werden und gilt nur bis zum Schließen.');
     }
   }
+  const storePersonProfile = () => localStorage.setItem(PERSON_STORAGE, JSON.stringify(personProfile));
   for (const button of document.querySelectorAll('[data-person-button]')) button.onclick = showPersonDialog;
   $('personName').oninput = suggestPersonKuerzel;
   $('personKuerzel').oninput = () => {
@@ -5267,6 +5338,124 @@
     personProfile = readPersonProfile();
     if (nothingToSave()) project.bearbeiter = currentPerson();
     syncPersonButton();
+  });
+  // Gemeinsamer Projektordner, nur in der Desktop-App.
+  const FOLDER_STORAGE = 'rohrrunner.ordner.v1';
+  let folder = {path: '', state: 'local'};
+  function readFolder() {
+    try {
+      return JSON.parse(localStorage.getItem(FOLDER_STORAGE));
+    } catch {
+      return null;
+    }
+  }
+  function setFolder(path, state) {
+    folder = {path, state};
+    const button = $('overviewFolder'),
+      [, label, detail] = [...button.children];
+    button.hidden = !folderFiles;
+    button.classList.toggle('connected', state === 'connected');
+    button.classList.toggle('lost', state === 'lost');
+    // Das Zeichen hält die Schreibrichtung, während die Anzeige den Anfang langer Pfade kürzt.
+    label.textContent = path ? `\u200e${path}` : 'Nur dieser Rechner';
+    detail.textContent = {connected: 'verbunden', lost: 'nicht erreichbar', opening: 'verbindet …'}[state] || '';
+    button.title = path ? `Projektordner ${path}` : 'Gemeinsamen Projektordner einrichten';
+  }
+  const folderStore = () => RohrRunnerFolderStore.create(folderFiles, {summarize, person: currentPerson});
+  async function openFolder(next, path, options) {
+    await next.connect(path, options);
+    if (currentPerson()) {
+      personProfile = Model.adoptPerson(personProfile, await next.ensurePerson(currentPerson()));
+      storePersonProfile();
+    }
+    folderPeople = await next.people();
+  }
+  // Nach einem Wechsel des Bestands gehört das geöffnete Rohrnetz nicht mehr dazu.
+  function useStore(next) {
+    store = next;
+    revisions.clear();
+    resetProject();
+    hideToast();
+    showOverview({canReturn: false});
+    syncPersonButton();
+  }
+  async function connectFolder(path, {create, copy, copied}) {
+    await leaveProject();
+    const next = folderStore(),
+      before = folder;
+    let result = null;
+    try {
+      await openFolder(next, path, {create});
+      if (copy) result = await next.importFrom(localStore, copied);
+    } catch (error) {
+      // Der bisherige Ordner bleibt in Gebrauch.
+      if (before.state === 'connected') await folderFiles.open(before.path, false).catch(() => {});
+      else await folderFiles.close().catch(() => {});
+      throw error;
+    }
+    localStorage.setItem(FOLDER_STORAGE, JSON.stringify({path}));
+    setFolder(path, 'connected');
+    useStore(next);
+    if (result?.copied)
+      toast(`${result.copied} ${result.copied === 1 ? 'Rohrnetz' : 'Rohrnetze'} in den Projektordner kopiert.`);
+  }
+  async function leaveFolder() {
+    if (folder.state === 'connected') await leaveProject();
+    await folderFiles.close();
+    localStorage.setItem(FOLDER_STORAGE, JSON.stringify({path: ''}));
+    folderPeople = [];
+    setFolder('', 'local');
+    useStore(localStore);
+  }
+  // Solange der Ordner fehlt, wird nichts heimlich im lokalen Bestand gespeichert.
+  async function reconnectFolder(path = folder.path) {
+    const next = folderStore();
+    store = next;
+    setFolder(path, 'opening');
+    try {
+      await openFolder(next, path, {create: false});
+      setFolder(path, 'connected');
+    } catch (error) {
+      setFolder(path, 'lost');
+      console.warn('Projektordner ist nicht erreichbar.', error);
+    }
+    syncPersonButton();
+  }
+  const folderSetup = RohrRunnerFolderSetup.create({
+    inspect: path => folderFiles.inspect(path),
+    pick: () => desktopInvoke('folder_pick'),
+    current: () => folder.path,
+    localCount: async () => (await localStore.list()).filter(record => !record.snapshotOf).length,
+    me: currentPerson,
+    use: connectFolder,
+    leave: leaveFolder,
+    people: () => store.people(),
+    async showPerson(id, aktiv) {
+      await store.updatePerson(id, {aktiv});
+      refreshOverview();
+    }
+  });
+  $('overviewFolder').onclick = () => folderSetup.open();
+  // Andere Arbeitsplätze ändern den Bestand, ohne sich zu melden; deshalb wird regelmäßig nachgesehen.
+  setInterval(() => {
+    if (!store.shared || !overviewOpen() || document.hidden || document.querySelector('dialog[open]')) return;
+    if (folder.state === 'connected' && !projectOverview.busy()) projectOverview.refresh(null, true);
+  }, 15000);
+  // Die Desktop-App wartet mit dem Schließen, bis die letzten Änderungen gespeichert sind.
+  window.addEventListener('rohrrunner-close', async () => {
+    commitField();
+    if (scheduleSave.timer) await flushSave();
+    await saveQueue.catch(() => {});
+    if (scheduleSave.timer || conflictId === project.id) {
+      await desktopInvoke('cancel_close');
+      const close = await confirmInApp(
+        'Änderungen nicht gespeichert',
+        'Die letzten Änderungen konnten nicht gespeichert werden. Beim Schließen gehen sie verloren. Über „Exportieren“ lassen sie sich vorher als Datei sichern.',
+        'Trotzdem schließen'
+      );
+      if (!close) return;
+    }
+    await desktopInvoke('finish_close');
   });
   $('resetProject').onclick = () => manageStock('create');
   $('resetSizing').onclick = resetSizing;
@@ -6153,7 +6342,16 @@
   restoreProjects();
   syncPersonButton();
   syncAssignment();
+  setFolder('', 'local');
+  const rememberedFolder = folderFiles && readFolder();
+  if (rememberedFolder?.path) reconnectFolder(rememberedFolder.path);
   if (!currentPerson()) showPersonDialog();
+  // Beim ersten Start der Desktop-App folgt auf den Namen die Frage nach dem gemeinsamen Ordner.
+  if (folderFiles && !rememberedFolder) {
+    localStorage.setItem(FOLDER_STORAGE, JSON.stringify({path: ''}));
+    if ($('personDialog').open) $('personDialog').addEventListener('close', () => folderSetup.open(), {once: true});
+    else folderSetup.open();
+  }
   RohrStoffdaten.load()
     .then(updateFreezeTemperature)
     .catch(() => {});

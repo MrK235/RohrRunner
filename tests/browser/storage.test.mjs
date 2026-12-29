@@ -176,16 +176,21 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(data.bearbeiter.name, 'Test Person-Neu');
       assert.ok(!('changedBy' in data) && !('projectId' in data));
     }),
-    sub('bloßes Öffnen gilt nicht als Änderung', async app => {
+    sub('bloßes Öffnen speichert nicht, erst die nächste Änderung', async app => {
       await app.sample();
       await app.field('#projectName', 'Fremd');
       await saved(app);
       await app.page.evaluate(() => localStorage.setItem('rohrrunner.bearbeiter.v1', JSON.stringify({ current: 'b-2', known: [{ id: 'b-2', name: 'Andere Person', kuerzel: 'AP' }] })));
       const [{ revision }] = await records(app);
       await reopen(app, 'Fremd');
+      assert.equal(await app.text('#saveState'), 'Gespeichert');
+      await new Promise(done => setTimeout(done, 600));
+      const [untouched] = await records(app);
+      assert.deepEqual([untouched.revision, untouched.changedBy.name], [revision, 'Test Person']);
+      await app.field('#projectName', 'Fremd 2'); await saved(app);
       await app.page.waitForFunction(async value => (await RohrRunnerStore.create().list())[0].revision > value, {}, revision);
       const [record] = await records(app);
-      assert.deepEqual([record.changedBy.name, record.bearbeiter.name], ['Test Person', 'Test Person']);
+      assert.deepEqual([record.changedBy.name, record.bearbeiter.name], ['Andere Person', 'Test Person']);
     }),
     sub('zweites Fenster überschreibt nichts', async app => {
       await app.sample();

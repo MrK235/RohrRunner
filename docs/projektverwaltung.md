@@ -1,6 +1,6 @@
 # Plan: Erweiterte Projektverwaltung
 
-Stand: 29. Dezember 2026. Die Schritte 1 bis 4 sind umgesetzt, die Schritte 5 bis 7 stehen aus.
+Stand: 29. Dezember 2026. Die Schritte 1 bis 5 sind umgesetzt, die Schritte 6 und 7 stehen aus. Vor Abschluss von Schritt 7 ist der gemeinsame Ordner nicht für den laufenden Betrieb gedacht.
 
 ## Ziel
 
@@ -39,6 +39,7 @@ P:\RohrRunner\
   rohrrunner-ordner.json                  Kennung und Formatversion
   bearbeiter.json                         alle Bearbeiter, wächst unabhängig von den Projekten
   _Papierkorb\
+  _Ohne Kunde\                            Rohrnetze ohne Zuordnung, gleicher Aufbau wie ein Projekt
   Musterkauf Handels KG\
     kunde.json
     2026-014 Umbau Filiale Nord\
@@ -55,7 +56,9 @@ P:\RohrRunner\
 - Die `.rohrrunner`-Datei ist maßgeblich. `anlage.json` lässt sich daraus jederzeit neu erzeugen und hält die Übersicht schnell, weil dafür keine Netze oder PDF gelesen werden.
 - Das Dateiformat bleibt Version 1 mit einem zusätzlichen, optionalen Block für Kunde, Projekt und Bearbeiter. Der heutige Import ignoriert unbekannte Felder. Exportierte Dateien enthalten den Grundriss weiterhin eingebettet.
 - Ordnernamen werden um unzulässige Zeichen und reservierte Windows-Namen bereinigt und gekürzt, damit Pfade nicht zu lang werden.
-- Löschen verschiebt nach `_Papierkorb`.
+- Löschen verschiebt nach `_Papierkorb`. Endgültig entfernt werden nur Sperren und überzählige automatische Sicherungsstände.
+- Die Lage im Ordner bestimmt die Zuordnung. Wer ein Projekt im Explorer zu einem anderen Kunden schiebt, ordnet es damit um. Eine im Explorer kopierte Anlage trägt dieselbe ID wie das Original; sie wird in der Übersicht als doppelt gemeldet und nicht verwendet.
+- RohrRunner braucht einen eigenen Ordner. Enthält der gewählte Ordner andere Dateien, bietet die Einrichtung einen Unterordner an.
 
 ## Bearbeiter
 
@@ -99,6 +102,8 @@ Jede RohrRunner-Installation kennt ihren Bearbeiter. Alle Bearbeiter zusammen st
 **Ohne Verbindung** gelten der lokale Name und die zuletzt gelesene Liste. Der Eintrag wird beim nächsten Verbinden nachgeholt. Projekte speichern neben der ID auch den Namen, damit er in exportierten Dateien und bei fehlender Liste lesbar bleibt. Die Browserversion kennt nur den lokalen Namen, weil sie den Ordner nicht verwendet.
 
 ## Gemeinsames Arbeiten
+
+Umgesetzt sind die Punkte 3, 4 und 6: Zwei Arbeitsplätze überschreiben sich nicht, und Änderungen anderer erscheinen in der Übersicht nach spätestens 15 Sekunden. Für jeden Schreibvorgang gilt zusätzlich eine kurze Sperre (`….sperre.json`), damit Prüfen und Schreiben nicht auseinanderfallen. Die Punkte 1, 2 und 5 folgen in Schritt 6: Bis dahin sieht man nicht, wer eine Anlage gerade bearbeitet, und nach einem Ausfall des Netzlaufwerks lassen sich ungespeicherte Änderungen nur exportieren.
 
 1. **Sperre je Anlage.** Beim Öffnen legt RohrRunner `sperre.json` an, und zwar nur, wenn sie noch nicht existiert. Andere öffnen die Anlage schreibgeschützt und sehen, wer sie seit wann bearbeitet. Verschiedene Anlagen desselben Projekts sind gleichzeitig bearbeitbar.
 2. **Lebenszeichen.** Die Sperre wird alle 30 Sekunden erneuert. Bleibt sie 5 Minuten aus, darf ein anderer Bearbeiter übernehmen. Verglichen werden Zeitstempel des Servers, nicht die Uhren der Rechner.
@@ -168,7 +173,7 @@ Vorhandene Projekte bleiben unverändert erhalten und erscheinen unter „Ohne K
 | 2 (erledigt) | Übersicht mit Gruppierung und Suche | neues `src/project-overview.js`, `index.html`, `src/style.css`, `src/theme.css` | Suche und Gruppierung sind getestet, auch mit 500 synthetischen Projekten |
 | 3 (erledigt) | Neues Projekt, Angaben bearbeiten, Editor-Kopfzeile, Ausgaben | neues `src/project-form.js`, `src/app.js`, `src/plan-pdf.js`, `src/csv-export.js` | Angaben erscheinen in Editor, PDF und CSV |
 | 4 (erledigt) | Vorschläge aus dem Grundriss | neues `src/pdf-title-block.js` | Synthetische Schriftfelder werden erkannt, Dateien ohne Text führen zu keinem Fehler |
-| 5 | Projektordner in der Desktop-App, Einrichtung und gemeinsame `bearbeiter.json` | `src-tauri/src/lib.rs`, neues `src/folder-store.js` | Zwei Installationen sehen denselben Bestand; gleichzeitiges Eintragen verliert keinen Bearbeiter |
+| 5 (erledigt) | Projektordner in der Desktop-App, Einrichtung und gemeinsame `bearbeiter.json` | `src-tauri/src/lib.rs`, neue `src-tauri/src/folder.rs`, `src/folder-store.js` und `src/folder-setup.js` | Zwei Installationen sehen denselben Bestand; gleichzeitiges Eintragen verliert keinen Bearbeiter |
 | 6 | Sperren, Ausfall des Netzlaufwerks, Konflikte | wie Schritt 5 | Gleichzeitiges Öffnen, Abbruch und Wiederverbinden verlieren in Tests keine Daten |
 | 7 | Test auf dem echten Netzlaufwerk, Dokumentation | `README.md`, `ARCHITECTURE.md`, `BUGS.md` | Zwei Rechner haben die Fälle aus Schritt 6 durchgespielt |
 
@@ -176,6 +181,7 @@ Die Schritte 1 bis 4 funktionieren ohne Netzlaufwerk und sind einzeln nutzbar. N
 
 ## Risiken
 
+- Geprüft wurde bisher unter Linux auf lokaler Platte, auch mit zwei gebauten Installationen gleichzeitig. Windows und ein echtes Netzlaufwerk stehen aus.
 - Exklusives Anlegen und Umbenennen hängen vom Server ab, besonders bei NAS-Geräten. Deshalb prüft die Einrichtung den gewählten Ordner praktisch, und die Revision sichert zusätzlich ab. Schritt 7 ist Pflicht.
 - Synchronisierte Ordner wie OneDrive oder Nextcloud sind kein Netzlaufwerk: Sperren kommen dort verspätet an. Sie werden nicht unterstützt.
 - Kontakte und Bearbeiternamen sind personenbezogene Daten und liegen lesbar im Ordner. Das Feld Kontakt bleibt optional; zu Bearbeitern werden nur Name und Kürzel erfasst, keine Arbeitszeiten.

@@ -44,7 +44,7 @@ export const flow = (session, t, name, body, options) => t.test(name, { timeout:
 });
 
 // Bedient die Oberfläche wie eine Person: Klicks auf Planpunkte, Tasten und Felder.
-export async function openApp(session, { width = 1440, height = 900, person = { id: 'b-test', name: 'Test Person', kuerzel: 'TP' } } = {}) {
+export async function openApp(session, { width = 1440, height = 900, person = { id: 'b-test', name: 'Test Person', kuerzel: 'TP' }, desktop = null } = {}) {
   const page = await session.browser.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -55,6 +55,26 @@ export async function openApp(session, { width = 1440, height = 900, person = { 
   if (person) await page.evaluateOnNewDocument(value => {
     try { if (!localStorage.getItem('rohrrunner.bearbeiter.v1')) localStorage.setItem('rohrrunner.bearbeiter.v1', JSON.stringify({ current: value.id, known: [value] })); } catch {}
   }, person);
+  // Gibt die Seite als Desktop-App aus: desktop beantwortet deren Dateibefehle (siehe helpers/folder-backend.mjs).
+  if (desktop) {
+    await page.exposeFunction('testInvoke', async (command, args, path, bytes) => {
+      const { files, ...own } = desktop, name = command.replace(/^folder_/, '').replace(/_(\w)/g, (_, letter) => letter.toUpperCase());
+      try {
+        if (own[command]) return { value: await own[command](args) };
+        if (command === 'folder_write') return { value: await files.write(path, new Uint8Array(bytes)) };
+        if (command === 'folder_read') return { bytes: [...await files.read(args.path)] };
+        const order = { rename: ['from', 'to'], copy: ['from', 'to'], createNew: ['path', 'text'], open: ['path', 'create'], trash: ['path', 'label'] }[name] || ['path'];
+        return { value: await files[name](...order.map(key => args?.[key])) };
+      } catch (error) { return { error: String(error?.message || error) }; }
+    });
+    await page.evaluateOnNewDocument(() => {
+      window.__TAURI__ = { core: { invoke: async (command, args, options) => {
+        const raw = args instanceof Uint8Array, reply = await window.testInvoke(command, raw ? null : args || null, raw ? decodeURIComponent(options.headers['x-path'] || '') : '', raw ? [...args] : null);
+        if (reply.error !== undefined) throw reply.error;
+        return reply.bytes ? new Uint8Array(reply.bytes).buffer : reply.value ?? null;
+      } } };
+    });
+  }
   await page.setViewport({ width, height });
   await page.goto(session.url, { waitUntil: 'load' });
   const app = {

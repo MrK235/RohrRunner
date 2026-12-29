@@ -30,6 +30,8 @@ const APP_SHELL = [
   './src/pdf-title-block.js',
   './src/project-form.js',
   './src/project-store.js',
+  './src/folder-store.js',
+  './src/folder-setup.js',
   './src/csv-export.js',
   './src/plan-pdf.js',
   './data/pipe-catalog.js',

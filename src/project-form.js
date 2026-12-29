@@ -267,7 +267,6 @@
       record = options.record || null;
       picked = null;
       inventory = await load();
-      people = Model.peopleOf(inventory, known());
       const own = me(),
         // Beim Verschieben gilt zunächst der bisherige Kunde.
         owner = editing || inventory.projects.find(item => item.id === record?.projectId),
@@ -275,6 +274,8 @@
         person = editing ? editing.bearbeiter : record?.bearbeiter || own,
         source = mode === 'edit' ? editing : null,
         planned = mode === 'plant' && plantsOf(editing).find(plant => plant.pdfKey);
+      // Ausgeblendete Bearbeiter stehen nur dort zur Wahl, wo sie schon eingetragen sind.
+      people = Model.peopleOf(inventory, known()).filter(item => item.aktiv !== false || item.id === person?.id);
       fields.customer.value = customer?.name || '';
       fields.name.value = source?.name || (mode === 'assign' && !owner && record.name) || '';
       fields.number.value = source?.number || '';

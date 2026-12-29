@@ -703,7 +703,7 @@ test('Online-Versionscheck meldet neue Releases bei jedem Start und öffnet sie 
   }
   assert.equal((await run('v1.2.10',{}, {offline:true})).notice.hidden,true);
   const desktopSource=read('src-tauri/src/lib.rs');
-  assert.match(desktopSource,/generate_handler!\[save_export_file, open_release_page\]/);
+  assert.match(desktopSource,/generate_handler!\[\s*save_export_file,\s*open_release_page,/);
   assert.match(desktopSource,/Command::new\("cmd"\)/);
   assert.match(desktopSource,/Command::new\("xdg-open"\)/);
 });
@@ -747,7 +747,7 @@ test('browser shell ships local calculation assets and workflow controls', () =>
   assert.ok(app.includes("location.protocol==='file:'")&&app.includes("new Blob([window.RohrRunnerWorkerBundle]"),'file:// starts the bundled Blob worker');
   assert.ok(app.includes('window.__TAURI__?.core?.invoke')&&app.includes("invoke('save_export_file'")&&app.includes("invoke('save_export_file',bytes,{headers:"),'desktop exports use the native save dialog');
   assert.match(tauriConfig, /"withGlobalTauri": true/);
-  assert.ok(tauriLib.includes('tauri_plugin_dialog')&&tauriLib.includes('blocking_save_file')&&tauriLib.includes('generate_handler![save_export_file, open_release_page]'),'Tauri registers the native export command');
+  assert.ok(tauriLib.includes('tauri_plugin_dialog')&&tauriLib.includes('blocking_save_file')&&/generate_handler!\[\s*save_export_file,\s*open_release_page,/.test(tauriLib),'Tauri registers the native export command');
   assert.ok(thermo.includes("new URL('../vendor/coolprop/coolprop-local.js', scriptBase)"));
   assert.ok(launcher.includes('scripts\\start.mjs'),'Windows launcher starts the server and opens the browser');
   assert.ok(linuxLauncher.includes('#!/usr/bin/env bash')&&linuxLauncher.includes('scripts/start.mjs')&&read('scripts/start.mjs').includes('xdg-open'),'Linux launcher starts the server and opens the browser');

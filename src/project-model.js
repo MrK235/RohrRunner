@@ -89,6 +89,21 @@
     };
   }
 
+  // Übernimmt den Eintrag des Projektordners für den aktuellen Bearbeiter, auch mit anderer ID oder anderem Kürzel.
+  function adoptPerson(profile, entry) {
+    const person = cleanPerson(entry);
+    if (!person) return profile;
+    return {
+      current: person.id,
+      known: [
+        ...profile.known.filter(
+          item => item.id !== person.id && item.id !== profile.current && nameKey(item.name) !== nameKey(person.name)
+        ),
+        person
+      ]
+    };
+  }
+
   function cleanCustomer(value) {
     const name = text(value?.name);
     if (!name) throw new Error('Der Kunde braucht einen Namen.');
@@ -275,12 +290,14 @@
     currentPerson,
     personNamed,
     withPerson,
+    adoptPerson,
     cleanCustomer,
     cleanProject,
     FOLDS,
     letters,
     foldBoth,
     matches,
+    nameKey,
     companyKey,
     findEntry,
     similarEntries,

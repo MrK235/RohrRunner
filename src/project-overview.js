@@ -38,9 +38,14 @@
   const count = (value, one, many) => `${value} ${value === 1 ? one : many}`;
   // Kopfdaten einer Anlage aus ihrem Rohrnetz.
   function facts(plant, {mediumLabel, resultState}) {
-    const terminals = (plant.nodes || []).filter(node => node.type === 'endpoint'),
-      coolingKW = terminals.reduce((sum, node) => sum + (Number(node.coolingKW) || 0), 0),
-      medium = mediumLabel(plant.settings || {});
+    // Aus dem gemeinsamen Ordner kommen nur fertige Kopfdaten, lokal das ganze Rohrnetz.
+    const terminals = plant.summary
+        ? {length: plant.summary.terminals || 0}
+        : (plant.nodes || []).filter(node => node.type === 'endpoint'),
+      coolingKW = plant.summary
+        ? Number(plant.summary.coolingKW) || 0
+        : terminals.reduce((sum, node) => sum + (Number(node.coolingKW) || 0), 0),
+      medium = mediumLabel(plant.summary || plant.settings || {});
     return {
       medium,
       summary: [
@@ -191,13 +196,15 @@
 
   /* Verbindet die Übersicht mit der Oberfläche.
      load liefert den Bestand, helpers die Beschriftungen, act führt open, snapshot, export, rename und delete an
-     einem Rohrnetz aus, manage die Dialoge zu Kunden und Projekten. */
-  function create({load, helpers, act, manage, people, me, currentId}) {
+     einem Rohrnetz aus, manage die Dialoge zu Kunden und Projekten, recover nennt Auswege nach einem Ladefehler. */
+  function create({load, helpers, act, manage, recover, people, me, currentId}) {
     const $ = id => root.document.getElementById(id),
       state = {query: '', filter: {type: 'all'}, group: 'customer', done: false, selected: null, renaming: null};
     let entries = [],
       customers = [],
       shown = view([]),
+      problems = [],
+      signature = '',
       loading = 0;
 
     // Neu gezeichnete Bereiche behalten den Tastaturfokus auf derselben Schaltfläche.
@@ -394,6 +401,23 @@
             !entries.length
               ? el('p', {}, 'Ein neues Projekt anlegen, einen Grundriss laden oder eine Projektdatei öffnen.')
               : el('button', {type: 'button', class: 'secondary', onclick: reset}, 'Suche und Filter zurücksetzen')
+          )
+        );
+      if (problems.length)
+        sections.unshift(
+          el(
+            'details',
+            {class: 'overview-problems'},
+            el(
+              'summary',
+              {},
+              `${count(problems.length, 'Datei', 'Dateien')} im Projektordner nicht lesbar oder doppelt`
+            ),
+            el(
+              'ul',
+              {},
+              problems.map(path => el('li', {}, path))
+            )
           )
         );
       redraw($('overviewList'), sections);
@@ -670,21 +694,42 @@
       $('overviewSearch').focus();
     }
     // Liest den Bestand neu; bei schnell aufeinanderfolgenden Aufrufen zählt der letzte.
-    async function refresh(selectKey = null) {
+    // quiet: Unverändertes nicht neu zeichnen, damit regelmäßiges Nachsehen nicht stört.
+    async function refresh(selectKey = null, quiet = false) {
       const run = ++loading;
       try {
         const inventory = await load();
         if (run !== loading) return;
+        const next = inventory.shared ? JSON.stringify(inventory) : '';
+        if (quiet && next && next === signature) return;
+        signature = next;
+        problems = inventory.problems || [];
         customers = [...inventory.customers].sort((a, b) => a.name.localeCompare(b.name, 'de', {numeric: true}));
         entries = index(inventory, helpers);
         if (selectKey) state.selected = selectKey;
         render();
       } catch (error) {
-        console.error(error);
-        if (run === loading)
-          $('overviewList').replaceChildren(
-            el('div', {class: 'overview-empty'}, el('b', {}, 'Projekte konnten nicht geladen werden.'))
-          );
+        if (run !== loading) return;
+        console.warn(error);
+        signature = '';
+        entries = [];
+        $('overviewDetails').hidden = true;
+        $('overviewSummary').textContent = '';
+        $('overviewList').replaceChildren(
+          el(
+            'div',
+            {class: 'overview-empty'},
+            el('b', {}, 'Projekte konnten nicht geladen werden.'),
+            error?.message && el('p', {}, error.message),
+            el(
+              'div',
+              {class: 'overview-recover'},
+              recover().map(({label, run: action}, at) =>
+                el('button', {type: 'button', class: at ? 'secondary' : 'primary', onclick: action}, label)
+              )
+            )
+          )
+        );
       }
     }
 
@@ -724,6 +769,8 @@
     $('overviewCustomer').onclick = () => manage('customer', filteredCustomer());
     return {
       refresh,
+      // Während einer Eingabe wird nicht im Hintergrund neu gezeichnet.
+      busy: () => Boolean(state.renaming),
       // Kunde, auf den die Übersicht gerade eingegrenzt ist; ein neues Projekt gehört vermutlich zu ihm.
       customer: filteredCustomer,
       // Beim Öffnen stehen Suche, Filter und Auswahl wieder auf Anfang; die Gruppierung bleibt.

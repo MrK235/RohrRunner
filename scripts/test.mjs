@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const allTests = ['tests/editor.test.mjs', 'tests/drawing-tools.test.mjs', 'tests/plan-label-export.test.mjs', 'tests/engine.test.mjs', 'tests/engine-fast.test.mjs', 'tests/calculation-rules.test.mjs', 'tests/browser-shell.test.mjs', 'tests/worker-start.test.mjs', 'tests/zip.test.mjs', 'tests/materials.test.mjs', 'tests/riser-figure.test.mjs', 'tests/project-model.test.mjs', 'tests/project-overview.test.mjs', 'tests/pdf-title-block.test.mjs'];
+const allTests = ['tests/editor.test.mjs', 'tests/drawing-tools.test.mjs', 'tests/plan-label-export.test.mjs', 'tests/engine.test.mjs', 'tests/engine-fast.test.mjs', 'tests/calculation-rules.test.mjs', 'tests/browser-shell.test.mjs', 'tests/worker-start.test.mjs', 'tests/zip.test.mjs', 'tests/materials.test.mjs', 'tests/riser-figure.test.mjs', 'tests/project-model.test.mjs', 'tests/project-overview.test.mjs', 'tests/pdf-title-block.test.mjs', 'tests/folder-store.test.mjs'];
 const testByGroup = {
   editor: 'tests/editor.test.mjs',
   drawing: 'tests/drawing-tools.test.mjs',
@@ -19,7 +19,8 @@ const testByGroup = {
   riser: 'tests/riser-figure.test.mjs',
   model: 'tests/project-model.test.mjs',
   overview: 'tests/project-overview.test.mjs',
-  title: 'tests/pdf-title-block.test.mjs'
+  title: 'tests/pdf-title-block.test.mjs',
+  folder: 'tests/folder-store.test.mjs'
 };
 
 function changedFiles() {
@@ -44,10 +45,14 @@ function groupsFor(file) {
   if (file === 'src/riser-figure.js') return ['riser', 'shell'];
   if (file === 'src/engine.js' || file === 'src/stoffdaten.js' || file === 'src/fast-data.js' || file.startsWith('data/')) return ['engine', 'fast', 'rules'];
   if (file === 'src/worker.js' || file === 'src/worker-bundle.js' || file === 'scripts/build-worker-bundle.mjs') return ['engine', 'fast', 'rules', 'worker'];
-  if (file === 'src/project-model.js') return ['model', 'overview', 'title', 'shell'];
+  if (file === 'src/project-model.js') return ['model', 'overview', 'title', 'folder', 'shell'];
   if (file === 'src/project-overview.js') return ['overview', 'editor', 'shell'];
   if (file === 'src/project-form.js') return ['editor', 'shell'];
   if (file === 'src/pdf-title-block.js') return ['title', 'shell'];
+  if (file === 'src/folder-store.js') return ['folder', 'shell'];
+  if (file === 'src/folder-setup.js') return ['editor', 'shell'];
+  // Rust hat eigene Tests: cargo test --lib in src-tauri.
+  if (file.startsWith('src-tauri/')) return ['shell'];
   if (file === 'src/zip.js') return ['zip'];
   if (['src/csv-export.js', 'src/plan-pdf.js', 'src/project-store.js'].includes(file)) return ['plan', 'shell', 'zip'];
   if (file.startsWith('tests/browser/')) return [];

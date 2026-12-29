@@ -1,6 +1,16 @@
-use std::fs;
+mod folder;
+
+use folder::{Folder, Inspection, Scan};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
+};
+use tauri::{Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
-use std::process::Command;
 
 #[tauri::command]
 async fn open_release_page(version: String) -> Result<(), String> {
@@ -96,11 +106,161 @@ async fn save_export_file(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+#[tauri::command]
+async fn folder_pick(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let Some(selected) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = selected
+        .into_path()
+        .map_err(|error| format!("Ordner konnte nicht bestimmt werden: {error}"))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+async fn folder_inspect(path: String) -> Inspection {
+    folder::inspect(Path::new(&path))
+}
+
+#[tauri::command]
+async fn folder_open(folder: State<'_, Folder>, path: String, create: bool) -> Result<(), String> {
+    folder.open(Path::new(&path), create)
+}
+
+#[tauri::command]
+async fn folder_close(folder: State<'_, Folder>) -> Result<(), String> {
+    folder.close();
+    Ok(())
+}
+
+#[tauri::command]
+async fn folder_scan(folder: State<'_, Folder>) -> Result<Scan, String> {
+    folder.scan()
+}
+
+#[tauri::command]
+async fn folder_read(folder: State<'_, Folder>, path: String) -> Result<tauri::ipc::Response, String> {
+    folder.read(&path).map(tauri::ipc::Response::new)
+}
+
+/// Der Inhalt kommt wie bei Exporten als Rohdaten, der Pfad in der Kopfzeile.
+#[tauri::command]
+async fn folder_write(folder: State<'_, Folder>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let path = request
+        .headers()
+        .get("x-path")
+        .and_then(|value| value.to_str().ok())
+        .map(decode_header)
+        .ok_or("Pfad fehlt.")?;
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => folder.write(&path, bytes),
+        tauri::ipc::InvokeBody::Json(value) => {
+            let bytes = serde_json::from_value::<Vec<u8>>(value.clone())
+                .map_err(|error| format!("Daten sind ungültig: {error}"))?;
+            folder.write(&path, &bytes)
+        }
+    }
+}
+
+#[tauri::command]
+async fn folder_create_new(folder: State<'_, Folder>, path: String, text: String) -> Result<bool, String> {
+    folder.create_new(&path, text.as_bytes())
+}
+
+#[tauri::command]
+async fn folder_make_directory(folder: State<'_, Folder>, path: String) -> Result<bool, String> {
+    folder.make_directory(&path)
+}
+
+#[tauri::command]
+async fn folder_rename(folder: State<'_, Folder>, from: String, to: String) -> Result<(), String> {
+    folder.rename(&from, &to)
+}
+
+#[tauri::command]
+async fn folder_copy(folder: State<'_, Folder>, from: String, to: String) -> Result<(), String> {
+    folder.copy(&from, &to)
+}
+
+#[tauri::command]
+async fn folder_discard(folder: State<'_, Folder>, path: String) -> Result<(), String> {
+    folder.discard(&path)
+}
+
+#[tauri::command]
+async fn folder_lock_age(folder: State<'_, Folder>, path: String) -> Result<Option<f64>, String> {
+    folder.lock_age(&path)
+}
+
+#[tauri::command]
+async fn folder_trash(folder: State<'_, Folder>, path: String, label: String) -> Result<String, String> {
+    folder.trash(&path, &label)
+}
+
+/// Schließt das Fenster, nachdem die Oberfläche die letzten Änderungen gespeichert hat.
+#[tauri::command]
+fn finish_close(window: tauri::Window) -> Result<(), String> {
+    window.destroy().map_err(|error| error.to_string())
+}
+
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// Die Oberfläche fragt erst nach, weil sich etwas nicht speichern ließ; das Fenster bleibt vorerst offen.
+#[tauri::command]
+fn cancel_close() {
+    CLOSING.store(false, Ordering::SeqCst);
+}
+
+/// Hält das Schließen an, bis gespeichert ist. Antwortet die Oberfläche nicht, schließt das Fenster trotzdem;
+/// ein zweiter Klick schließt sofort.
+fn close_after_saving(window: &tauri::Window, event: &WindowEvent) {
+    let WindowEvent::CloseRequested { api, .. } = event else {
+        return;
+    };
+    let Some(webview) = window.app_handle().get_webview_window(window.label()) else {
+        return;
+    };
+    if CLOSING.swap(true, Ordering::SeqCst)
+        || webview.eval("window.dispatchEvent(new Event('rohrrunner-close'))").is_err()
+    {
+        return;
+    }
+    api.prevent_close();
+    let window = window.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(10));
+        if CLOSING.load(Ordering::SeqCst) {
+            let _ = window.destroy();
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![save_export_file, open_release_page])
+        .manage(Folder::default())
+        .on_window_event(close_after_saving)
+        .invoke_handler(tauri::generate_handler![
+            save_export_file,
+            open_release_page,
+            folder_pick,
+            folder_inspect,
+            folder_open,
+            folder_close,
+            folder_scan,
+            folder_read,
+            folder_write,
+            folder_create_new,
+            folder_make_directory,
+            folder_rename,
+            folder_copy,
+            folder_discard,
+            folder_lock_age,
+            folder_trash,
+            finish_close,
+            cancel_close
+        ])
         .run(tauri::generate_context!())
         .expect("error while running RohrRunner");
 }
