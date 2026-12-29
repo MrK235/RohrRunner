@@ -1,0 +1,143 @@
+# Plan: Erweiterte Projektverwaltung
+
+Stand: 29. Dezember 2026. Entwurf zur Abstimmung, noch nichts davon ist umgesetzt.
+
+## Ziel
+
+Mehrere Bearbeiter arbeiten mit demselben Projektbestand in einem Ordner auf einem Netzlaufwerk. Projekte sind Kunden zugeordnet, enthalten eine oder mehrere Anlagen und lassen sich über alle Angaben finden. Beim Anlegen fragt RohrRunner die Daten ab und schlägt sie, wenn möglich, aus dem Grundriss vor.
+
+## Heutiger Stand
+
+| Bereich | Heute | Folge |
+| --- | --- | --- |
+| Speicherort | IndexedDB im jeweiligen Browserprofil (`src/project-store.js`) | Kein gemeinsamer Bestand; Austausch nur über exportierte Dateien |
+| Struktur | Ein Projekt ist genau ein Rohrnetz mit einem Namen | Kunde, Bearbeiter, Nummer und mehrere Anlagen fehlen |
+| Übersicht | Flache Liste im Dialog, sortiert nach Änderung | Bei vielen Projekten unübersichtlich |
+| Suche | Projektname und PDF-Dateiname, alle Wörter müssen vorkommen | Umlaute müssen exakt stimmen, Kunde und Kältemittel sind nicht suchbar |
+| Schutz vor Überschreiben | Revision je Projekt, Konfliktmeldung zwischen Fenstern, Sicherungsstände | Als Grundlage für das gemeinsame Arbeiten weiter nutzbar |
+| Desktop-App | Kann nur Exporte speichern (`src-tauri/src/lib.rs`) | Lesen, Schreiben und Sperren im Ordner müssen ergänzt werden |
+
+## Struktur
+
+**Kunde → Projekt → Anlage.** Eine Anlage enthält genau ein Rohrnetz. Das passt zum Solver, der je Netz genau einen Anlagenstart verlangt. Ein heutiges „Projekt“ wird damit zu einer Anlage.
+
+| Ebene | Pflicht | Weitere Angaben |
+| --- | --- | --- |
+| Kunde | Name | Kundennummer, Ort, Kontakt |
+| Projekt | Name, Kunde | Projektnummer, Standort, Bearbeiter, Status, Grundrisse |
+| Anlage | Name | Automatisch aus dem Netz: Medium, Kälteleistung, Zahl der Kühlstellen, Stand der Berechnung |
+| Bearbeiter | Name, Kürzel | – |
+
+- Status: „In Bearbeitung“, „Zur Prüfung“, „Abgeschlossen“. „Abgeschlossen“ ist eine Ablageangabe und keine technische Freigabe.
+- Jeder Eintrag hat eine feste ID. Umbenennen oder Verschieben im Explorer trennt nichts.
+- Grundrisse gehören zum Projekt. NK- und TK-Anlage können denselben Plan verwenden, ohne ihn doppelt abzulegen.
+
+## Ablage im Projektordner
+
+```text
+P:\RohrRunner\
+  rohrrunner-ordner.json                  Kennung und Formatversion
+  _Bearbeiter\LB.json
+  _Papierkorb\
+  Musterkauf Handels KG\
+    kunde.json
+    2026-014 Umbau Filiale Nord\
+      projekt.json
+      Grundrisse\Filiale-Nord_EG.pdf
+      NK-Verbund\
+        NK-Verbund.rohrrunner             Netz, Einstellungen, Ergebnis, Revision
+        anlage.json                       Kopfdaten für Übersicht und Suche
+        sperre.json                       nur während der Bearbeitung
+        Staende\2026-12-29_0815_LB.rohrrunner
+```
+
+- Einzelne Dateien statt einer gemeinsamen Datenbank. SQLite weist selbst darauf hin, dass Dateisperren über Netzwerkfreigaben je nach System unzuverlässig sind ([SQLite Over a Network](https://sqlite.org/useovernet.html)).
+- Die `.rohrrunner`-Datei ist maßgeblich. `anlage.json` lässt sich daraus jederzeit neu erzeugen und hält die Übersicht schnell, weil dafür keine Netze oder PDF gelesen werden.
+- Das Dateiformat bleibt Version 1 mit einem zusätzlichen, optionalen Block für Kunde, Projekt und Bearbeiter. Der heutige Import ignoriert unbekannte Felder. Exportierte Dateien enthalten den Grundriss weiterhin eingebettet.
+- Ordnernamen werden um unzulässige Zeichen und reservierte Windows-Namen bereinigt und gekürzt, damit Pfade nicht zu lang werden.
+- Löschen verschiebt nach `_Papierkorb`.
+
+## Gemeinsames Arbeiten
+
+1. **Sperre je Anlage.** Beim Öffnen legt RohrRunner `sperre.json` an, und zwar nur, wenn sie noch nicht existiert. Andere öffnen die Anlage schreibgeschützt und sehen, wer sie seit wann bearbeitet. Verschiedene Anlagen desselben Projekts sind gleichzeitig bearbeitbar.
+2. **Lebenszeichen.** Die Sperre wird alle 30 Sekunden erneuert. Bleibt sie 5 Minuten aus, darf ein anderer Bearbeiter übernehmen. Verglichen werden Zeitstempel des Servers, nicht die Uhren der Rechner.
+3. **Revision als zweite Sicherung.** Vor jedem Schreiben werden Sperre und Revision geprüft. Liegt ein neuerer Stand im Ordner, wird nichts überschrieben, sondern gefragt.
+4. **Sicher schreiben.** Erst in eine temporäre Datei im selben Ordner, danach umbenennen.
+5. **Zuerst lokal.** Änderungen werden wie bisher sofort lokal gesichert und nach einer kurzen Pause in den Ordner übertragen. Fällt das Netzlaufwerk aus, geht die Arbeit lokal weiter und wird später abgeglichen.
+6. **Übersicht aktuell halten.** Kopfdaten werden beim Öffnen der Übersicht und danach regelmäßig neu eingelesen, geänderte Dateien anhand von Zeitstempel und Größe.
+
+Die Wahl des Bearbeiters ist keine Anmeldung und kein Zugriffsschutz. Rechte regelt die Freigabe des Netzlaufwerks: Wer den Ordner beschreiben darf, kann alle Projekte ändern.
+
+### Desktop-App oder Browser
+
+| | Desktop-App | Browserversion |
+| --- | --- | --- |
+| Ordner dauerhaft verbinden | Ja, über eigene Befehle | Nur Chrome und Edge; Firefox und Safari bieten die Ordnerauswahl nicht an ([Can I use](https://caniuse.com/mdn-api_window_showdirectorypicker)) |
+| Sperre sicher anlegen | Ja, exklusives Anlegen in einem Schritt | Nein, zwischen Prüfen und Anlegen bleibt eine Lücke |
+
+Empfehlung: Der gemeinsame Ordner kommt in die Desktop-App. Die Browserversion erhält dieselbe Struktur, Übersicht und Suche, speichert aber weiterhin lokal.
+
+## Suche
+
+- Durchsucht Kunde, Kundennummer, Kontakt, Projekt, Projektnummer, Standort, Bearbeiter, Status, Anlage, Medium und Grundriss-Dateiname.
+- Mehrere Wörter dürfen auf verschiedenen Ebenen treffen: „musterkauf hafen“ findet das Projekt Hafen des Kunden Musterkauf.
+- „kuhl“, „kuehl“ und „kühl“ sind gleichwertig.
+- Treffer sind markiert. Liegt der Treffer in einer nicht sichtbaren Angabe, nennt die Zeile den Grund, zum Beispiel „Kältemittel R744 in TK-Verbund“.
+- Eine Suche schließt abgeschlossene Projekte ein, auch wenn sie ausgeblendet sind.
+- Strg+K springt aus dem Editor in die Suche.
+
+## Vorschläge aus dem Grundriss
+
+| Quelle | Erkennung |
+| --- | --- |
+| Schriftfeld | Bezeichnungen wie Bauherr, Auftraggeber, Bauvorhaben, Objekt, Projekt-Nr. und Ort; der Wert steht rechts daneben oder darunter |
+| Dateiname | Projektnummer, Bezeichnung, Geschoss |
+| PDF-Eigenschaften | Titel, nur wenn die anderen Quellen nichts liefern |
+
+- Vorschläge stehen farblich markiert mit Quelle im Formular. Gespeichert wird erst mit „Projekt anlegen“.
+- Der erkannte Kundenname wird mit vorhandenen Kunden verglichen, damit keine Dubletten entstehen. Rechtsform und Schreibweise zählen dabei nicht.
+- Der Zeichner im Plan wird nicht als Bearbeiter übernommen; er gehört meist zu einem anderen Büro.
+- Alles läuft lokal mit der vorhandenen PDF.js-Bibliothek. Geprüft an einer synthetischen Seite: Texte, Positionen, Titel und Autor sind auslesbar.
+- Grenze: Eingescannte Pläne und in Linien umgewandelte Schrift enthalten keinen Text. Dort bleibt nur der Dateiname. Eine Texterkennung ist nicht vorgesehen. Die Trefferquote an echten Plänen ist noch nicht gemessen.
+
+## Oberfläche
+
+Das [optische Konzept](https://claude.ai/artifact/Cpv6KbQE4FkgsrmHx6DatW) ist zunächst nur für den Ersteller sichtbar.
+
+1. **Projektübersicht** ersetzt Startdialog und Projektdialog. Links Kunden und Filter, in der Mitte die Projekte gruppiert nach Kunde, Bearbeiter oder Status, rechts Angaben und Anlagen des gewählten Projekts. Anlagen öffnen sich direkt aus der Liste. Unter 1180 px Breite erscheint die rechte Spalte als Einblendung.
+2. **Neues Projekt** fragt Kunde, Projekt, Nummer, Standort, Bearbeiter und erste Anlage ab. Pflicht sind nur Kunde und Projekt.
+3. **Editor-Kopfzeile** zeigt Kunde, Projekt und Anlage sowie Speicherort, Schreibschutz und Verbindungsstatus.
+4. **Einrichtung** wählt Projektordner und Bearbeiter und übernimmt vorhandene Projekte.
+
+PDF Rohrnetz, PDF Berechnung und CSV erhalten Kunde, Projekt, Nummer, Anlage und Bearbeiter in Schriftfeld und Kopfdaten.
+
+## Bestehende Projekte
+
+Vorhandene Projekte bleiben erhalten und erscheinen unter „Ohne Kunde“. Von dort lassen sie sich zuordnen. Beim Einrichten des Ordners werden sie kopiert, nicht verschoben. Ältere `.rohrrunner`-Dateien lassen sich weiterhin öffnen.
+
+## Umsetzung
+
+| Schritt | Inhalt | Betroffene Dateien | Fertig, wenn |
+| --- | --- | --- | --- |
+| 1 | Datenmodell, lokale Datenbank Version 3, Übernahme des Bestands | `src/project-store.js`, neues `src/project-model.js` | Alte Projekte erscheinen vollständig unter „Ohne Kunde“ |
+| 2 | Übersicht mit Gruppierung und Suche | neues `src/project-overview.js`, `index.html`, `src/style.css`, `src/theme.css` | Suche und Gruppierung sind getestet, auch mit 500 synthetischen Projekten |
+| 3 | Neues Projekt, Angaben bearbeiten, Editor-Kopfzeile, Ausgaben | `src/app.js`, `src/plan-pdf.js`, `src/csv-export.js` | Angaben erscheinen in Editor, PDF und CSV |
+| 4 | Vorschläge aus dem Grundriss | neues `src/pdf-title-block.js` | Synthetische Schriftfelder werden erkannt, Dateien ohne Text führen zu keinem Fehler |
+| 5 | Projektordner in der Desktop-App und Einrichtung | `src-tauri/src/lib.rs`, neues `src/folder-store.js` | Zwei Installationen sehen denselben Bestand |
+| 6 | Sperren, Ausfall des Netzlaufwerks, Konflikte | wie Schritt 5 | Gleichzeitiges Öffnen, Abbruch und Wiederverbinden verlieren in Tests keine Daten |
+| 7 | Test auf dem echten Netzlaufwerk, Dokumentation | `README.md`, `ARCHITECTURE.md`, `BUGS.md` | Zwei Rechner haben die Fälle aus Schritt 6 durchgespielt |
+
+Die Schritte 1 bis 4 funktionieren ohne Netzlaufwerk und sind einzeln nutzbar. Neue Dateien müssen in Offline-Cache (`sw.js`) und Zusammenstellung für Web und Desktop aufgenommen werden.
+
+## Risiken
+
+- Exklusives Anlegen und Umbenennen hängen vom Server ab, besonders bei NAS-Geräten. Deshalb prüft die Einrichtung den gewählten Ordner praktisch, und die Revision sichert zusätzlich ab. Schritt 7 ist Pflicht.
+- Synchronisierte Ordner wie OneDrive oder Nextcloud sind kein Netzlaufwerk: Sperren kommen dort verspätet an. Sie werden nicht unterstützt.
+- Kontakte sind personenbezogene Daten und liegen lesbar im Ordner. Das Feld bleibt optional.
+
+## Annahmen zur Bestätigung
+
+1. Gemeinsam gearbeitet wird mit der Desktop-App.
+2. RohrRunner erhält einen eigenen Ordner auf dem Netzlaufwerk und legt nichts in vorhandene Kundenordner ab.
+3. Projekt- und Kundennummern werden von Hand eingetragen und nicht automatisch vergeben.
+4. Die drei Statuswerte reichen aus.
