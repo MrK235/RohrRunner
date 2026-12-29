@@ -1,5 +1,37 @@
 # Änderungsprotokoll
 
+# 1.5.0 — Projektverwaltung mit Kunden, Projekten und Anlagen
+
+**Projektverwaltung**
+
+- Projekte sind Kunden zugeordnet und enthalten eine oder mehrere Anlagen. Zu Kunden gehören Nummer, Ort und Kontakt, zu Projekten Nummer, Standort, Bearbeiter und Status. Kunde, Projekt und Bearbeiter erscheinen in Kopfzeile, PDF und CSV.
+- Eine neue Projektübersicht ersetzt Start- und Projektdialog. Sie gruppiert nach Kunde, Bearbeiter oder Status und zeigt rechts Angaben, Anlagen und Sicherungsstände des gewählten Projekts.
+- Die Suche (Strg+K) durchsucht alle Angaben und markiert die Treffer. Wörter dürfen auf verschiedenen Ebenen treffen, „kuhl“, „kuehl“ und „kühl“ sind gleichwertig.
+- „Neues Projekt“ fragt die Angaben ab und schlägt sie aus dem Schriftfeld des Grundrisses vor. Bereits vorhandene Kunden werden erkannt, auch bei Tippfehlern. Eingescannte Pläne enthalten keinen lesbaren Text.
+- Jede Installation kennt ihren Bearbeiter. Sein Kürzel steht in der Kopfzeile, neue Projekte übernehmen ihn.
+- Vorhandene Projekte bleiben erhalten und stehen unter „Ohne Kunde“, bis sie zugeordnet werden. RohrRunner bis 1.4.1 kann den umgestellten Projektspeicher nicht mehr öffnen.
+
+**Gemeinsamer Projektordner (Vorschau, nur Desktop-App)**
+
+- Mehrere Bearbeiter arbeiten mit demselben Bestand in einem Ordner, etwa auf einem Netzlaufwerk. Kunden, Projekte und Anlagen liegen dort als lesbare Dateien; alle Bearbeiter stehen in einer gemeinsamen Liste.
+- Eine geöffnete Anlage ist für andere schreibgeschützt; sie sehen, wer sie bearbeitet. Passen zwei Stände nicht zusammen, wird nachgefragt statt überschrieben.
+- Bei einem Netzausfall werden Änderungen auf dem eigenen Rechner gesichert und später übertragen.
+- Bisher nur unter Linux auf lokaler Platte geprüft, nicht unter Windows und nicht auf einem echten Netzlaufwerk. Noch nicht für den laufenden Betrieb verwenden.
+
+**Berechnung und Ausgabe**
+
+- Eigene Standardwerte: Die Vorgaben der Berechnung lassen sich als Standard für neue Projekte speichern und wieder auf die Werksvorgaben zurücksetzen.
+- Rohrnetz und Berechnung sind zwei getrennte PDF-Dateien mit eigenen Schaltflächen; das Projektpaket enthält beide.
+- Kältemittel sind alphabetisch sortiert.
+
+**Korrekturen**
+
+- Rückgängig führt nach „Als Kopie weiterführen“ nicht mehr zum ursprünglichen Projekt zurück.
+- Ein Speicherkonflikt beim Wechsel des Projekts wird gemeldet, bevor das andere Projekt geöffnet wird.
+- In der Ergebnisliste ist immer nur eine Steigleitung markiert.
+- Die Desktop-App schließt erst, wenn die letzten Änderungen gespeichert sind.
+
+
 # 1.4.1 — Doppelte Steigleitungen, Teillast und Höchstgeschwindigkeit
 
 **Steigleitungen**
