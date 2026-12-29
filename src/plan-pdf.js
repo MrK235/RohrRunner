@@ -2,7 +2,7 @@
    oder den Bericht zur Berechnung in A4. */
 (function (root) {
   'use strict';
-  // state: part ('plan' oder 'report'), project, renderViewport, pdfPage, hasPlan, currentResult, version
+  // state: part ('plan' oder 'report'), project, renderViewport, pdfPage, hasPlan, currentResult, resultState, version
   // tools: sourceBytes, edgePoints, riserMarkers, layoutLabels, format, calculationRows, materialRows, settingText
   async function create(state, tools) {
     if (!root.PDFLib) throw new Error('PDF-Erstellung ist nicht verfügbar.');
@@ -252,7 +252,9 @@
           result
             ? result.valid
               ? 'Berechnung: Grenzen eingehalten'
-              : 'Berechnung: Hinweise prüfen'
+              : state.resultState === 'reviewed'
+                ? 'Berechnung: geprüft und bestätigt'
+                : 'Berechnung: Hinweise prüfen'
             : 'Ohne aktuelle Berechnung – Rohrgrößen nicht ausgewiesen'
         ),
         {x: margin, y: top - 38 - shift, size: 8, font, color: muted}
@@ -393,7 +395,7 @@
       y -= gap;
     };
     const stateColor = text =>
-      /^(OK|Grenzwerte eingehalten)$/.test(text)
+      /^(OK|Grenzwerte eingehalten|Geprüft|Geprüft und bestätigt)$/.test(text)
         ? pipe
         : /^(Kritisch|Grenzwert)/.test(text)
           ? red
@@ -685,7 +687,10 @@
       pairs(
         'Ergebnisübersicht',
         overview.rows
-          .filter(([name]) => !['Status', 'Gesamtleistung', 'Kühlstellen', 'Hinweise'].includes(name))
+          .filter(
+            ([name]) =>
+              !['Status', 'Gesamtleistung', 'Kühlstellen', 'Hinweise', 'davon geprüft und bestätigt'].includes(name)
+          )
           .map(([name, text, unit]) => [name, `${text || '–'} ${unit === '–' ? '' : unit || ''}`.trim()])
       );
     pairs('Auslegungsvorgaben', [

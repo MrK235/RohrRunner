@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const allTests = ['tests/editor.test.mjs', 'tests/drawing-tools.test.mjs', 'tests/plan-label-export.test.mjs', 'tests/engine.test.mjs', 'tests/engine-fast.test.mjs', 'tests/calculation-rules.test.mjs', 'tests/browser-shell.test.mjs', 'tests/worker-start.test.mjs', 'tests/zip.test.mjs', 'tests/materials.test.mjs', 'tests/riser-figure.test.mjs', 'tests/project-model.test.mjs', 'tests/project-overview.test.mjs', 'tests/pdf-title-block.test.mjs', 'tests/folder-store.test.mjs'];
+const allTests = ['tests/editor.test.mjs', 'tests/drawing-tools.test.mjs', 'tests/plan-label-export.test.mjs', 'tests/engine.test.mjs', 'tests/engine-fast.test.mjs', 'tests/calculation-rules.test.mjs', 'tests/browser-shell.test.mjs', 'tests/worker-start.test.mjs', 'tests/zip.test.mjs', 'tests/materials.test.mjs', 'tests/riser-figure.test.mjs', 'tests/riser-review.test.mjs', 'tests/project-model.test.mjs', 'tests/project-overview.test.mjs', 'tests/pdf-title-block.test.mjs', 'tests/folder-store.test.mjs'];
 const testByGroup = {
   editor: 'tests/editor.test.mjs',
   drawing: 'tests/drawing-tools.test.mjs',
@@ -17,6 +17,7 @@ const testByGroup = {
   zip: 'tests/zip.test.mjs',
   materials: 'tests/materials.test.mjs',
   riser: 'tests/riser-figure.test.mjs',
+  review: 'tests/riser-review.test.mjs',
   model: 'tests/project-model.test.mjs',
   overview: 'tests/project-overview.test.mjs',
   title: 'tests/pdf-title-block.test.mjs',
@@ -43,6 +44,7 @@ function groupsFor(file) {
   if (file === 'src/app.js') return ['editor', 'drawing', 'plan', 'shell', 'worker', 'materials'];
   if (file === 'src/materials.js') return ['materials'];
   if (file === 'src/riser-figure.js') return ['riser', 'shell'];
+  if (file === 'src/riser-review.js') return ['review', 'shell'];
   if (file === 'src/engine.js' || file === 'src/stoffdaten.js' || file === 'src/fast-data.js' || file.startsWith('data/')) return ['engine', 'fast', 'rules'];
   if (file === 'src/worker.js' || file === 'src/worker-bundle.js' || file === 'scripts/build-worker-bundle.mjs') return ['engine', 'fast', 'rules', 'worker'];
   if (file === 'src/project-model.js') return ['model', 'overview', 'title', 'folder', 'shell'];

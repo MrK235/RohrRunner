@@ -281,7 +281,11 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .riser-value.ok i{background:var(--ok)}.riser-value:is(.low,.high) i{width:9px;height:8px;margin:0 -1px;border-radius:0;background:var(--low);clip-path:polygon(0 0,100% 0,50% 100%)}.riser-value.high i{clip-path:polygon(50% 0,100% 100%,0 100%)}
 .riser-value.ok strong{color:var(--ok)}.riser-value:is(.low,.high) strong{color:var(--low)}
 .riser-note{margin:12px 0 0!important;font-size:var(--fs-xs)!important}
+.riser-note[hidden],.riser-dialog .dialog-actions [hidden]{display:none}
 .riser-dialog .dialog-actions{margin-top:20px;flex-wrap:wrap}
+/* Mit der Bestätigung sind es drei Schaltflächen: Sie stehen in einer eigenen Zeile unter dem Laufstatus. */
+.riser-dialog .dialog-actions:has(#riserConfirm:not([hidden]))::before{content:'';order:1;flex-basis:100%}
+.riser-dialog .dialog-actions:has(#riserConfirm:not([hidden]))>button{order:2}
 @media(max-width:640px){
   .riser-dialog{padding:18px}
   .riser-head{flex-wrap:wrap}
@@ -455,6 +459,7 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 .riser-speed{color:var(--text);white-space:nowrap}
 .riser-reason{grid-column:1/-1;color:var(--warn-text);font-weight:600}
 .riser-reason.notice{color:var(--label);font-weight:400}
+.riser-reason.reviewed{color:var(--label-2);font-weight:400}
 .result-group>summary{margin-bottom:6px}
 .result-metric{white-space:nowrap;font:var(--fs-xs) var(--mono);color:#c5d2d4}
 .result-metric.limit{color:var(--red);font-weight:700}

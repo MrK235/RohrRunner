@@ -288,6 +288,57 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
       await app.setting('mode', 'secondary'); await app.calculate();
       assert.equal(await app.count('.riser-results'), 0);
     }),
+    sub('Geprüfte Steigleitungen gelten als OK und oben steht kein Hinweis mehr', async app => {
+      await app.sample();
+      await app.click('#tabTerminals');
+      for (let i = 0; i < 2; i++) {
+        await (await app.page.$$('.edge-card [data-edge-riser="enabled"]'))[i].click();
+        await (await app.page.$$('.edge-card [data-edge-riser="length"]'))[i].click({ clickCount: 3 }); await app.page.keyboard.type('4'); await app.page.keyboard.press('Tab');
+      }
+      // Hoher Mindestwert: Beide Steigleitungen sind zu langsam, sonst ist nichts zu beanstanden.
+      await app.setting('minPartLoadPercent', '100');
+      await app.setting('minVelocityMS', '25');
+      await app.calculate();
+      const checked = () => app.page.waitForFunction(() => !document.getElementById('riserApply').disabled),
+        open = async row => { await (await app.page.$$('.riser-result'))[row].click(); await checked(); },
+        states = () => app.page.$$eval('.riser-result .riser-state', items => items.map(item => item.textContent)),
+        focused = () => app.page.evaluate(() => [...document.querySelectorAll('.riser-result')].indexOf(document.activeElement)),
+        above = () => app.page.$$eval('#issues:not(.hidden) .issue', items => items.map(item => item.textContent)),
+        badge = () => app.page.$eval('#calcBadge', item => [item.classList.contains('valid'), item.textContent.trim()]);
+      assert.deepEqual([await states(), await above(), await badge()], [['prüfen', 'prüfen'], ['2 von 2 Steigleitungen prüfen'], [false, 'PRÜFEN']]);
+      // Übernehmen ohne Bestätigung lässt den Eintrag offen.
+      await open(0);
+      assert.equal(await app.page.$eval('#riserConfirm', button => button.hidden), false);
+      await app.click('#riserApply');
+      assert.deepEqual(await states(), ['prüfen', 'prüfen']);
+      await open(0); await app.click('#riserConfirm');
+      assert.deepEqual([await states(), await above(), await badge()], [['OK', 'prüfen'], ['1 von 2 Steigleitungen prüfen'], [false, 'PRÜFEN']]);
+      assert.equal(await focused(), 1, 'weiter zum nächsten offenen Eintrag');
+      assert.match(await app.text('.riser-result:not(.check,.limit) .riser-reason'), /^Geprüft: Volllast [\d,]+ m\/s, unter 25 m\/s/);
+      await open(1); await app.click('#riserConfirm');
+      assert.deepEqual([await states(), await above(), await badge()], [['OK', 'OK'], [], [true, 'GEPRÜFT']]);
+      assert.equal(await app.text('.riser-count'), 'alle OK');
+      assert.equal(await app.count('#network .riser-marker.success'), 2);
+      assert.equal(await app.count('.riser-result .riser-reason.reviewed'), 2, 'die Hinweise bleiben am Eintrag stehen');
+      // Eine Neuberechnung mit gleichen Werten behält die Bestätigung.
+      await app.calculate();
+      assert.deepEqual([await states(), await badge()], [['OK', 'OK'], [true, 'GEPRÜFT']]);
+      // Strengere Vorgabe: Die Entscheidung deckt den neuen Stand nicht mehr.
+      await app.setting('minVelocityMS', '27'); await app.calculate();
+      assert.deepEqual([await states(), await badge()], [['prüfen', 'prüfen'], [false, 'PRÜFEN']]);
+      assert.match(await app.text('.riser-result .riser-reason.notice'), /Frühere Bestätigung gilt nicht mehr/);
+      await app.setting('minVelocityMS', '25'); await app.calculate();
+      assert.deepEqual(await states(), ['OK', 'OK']);
+      // Aufheben und rückgängig machen
+      await open(0);
+      assert.equal(await app.text('#riserApply'), 'Bestätigung aufheben');
+      assert.match(await app.text('#riserStatus'), /^✓ Geprüft und bestätigt/);
+      assert.deepEqual([await app.count('#riserPreview.ok .riser-card.ok'), await app.count('#riserPreview .riser-value.low')], [1, 1], 'grün, der abweichende Wert bleibt markiert');
+      await app.click('#riserApply');
+      assert.deepEqual(await states(), ['prüfen', 'OK']);
+      await app.click('#undo'); await app.calculate();
+      assert.deepEqual(await states(), ['OK', 'OK']);
+    }),
     sub('Doppelte Steigleitung wird im Reiter ausgelegt und erscheint in allen Listen', async app => {
       await app.sample();
       await app.click('#tabTerminals');

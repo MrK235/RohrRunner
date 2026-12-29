@@ -61,14 +61,18 @@
           ? 'Prüfen'
           : 'OK';
     };
-    const csvIssues = (issues, notices = []) => [
+    const csvIssues = (issues, notices = [], confirmed = []) => [
       ['Hinweise'],
-      ...(issues.length || notices.length
+      ...(issues.length || notices.length || confirmed.length
         ? [
             ['Bewertung', 'Meldung'],
             ...issues.map(issue => [
               issue.severity === 'critical' ? 'Kritisch' : 'Prüfen',
               csvSafeLabel(issue.message || '')
+            ]),
+            ...confirmed.map(issue => [
+              'Geprüft',
+              csvSafeLabel(root.RohrRunnerRiserReview.statement(issue.message || ''))
             ]),
             ...notices.map(notice => ['Hinweis', csvSafeLabel(notice.message || '')])
           ]
@@ -88,7 +92,8 @@
       if (project.lastResult.mode === 'secondary') return secondaryCalculationCsv(project.lastResult, raw);
       const result = project.lastResult,
         settings = result.settings || {},
-        issues = result.issues || [],
+        // Vom Projektanten bestätigte Steigleitungen gelten als OK und bleiben als geprüfte Hinweise aufgeführt.
+        {open: issues, confirmed, state} = root.RohrRunnerRiserReview.assess(project.edges, result),
         nodesById = new Map(project.nodes.map(node => [node.id, node])),
         rowsByEdge = new Map();
       for (const row of result.rows) {
@@ -195,7 +200,11 @@
         [],
         ['Ergebnisübersicht'],
         ['Kennwert', 'Wert', 'Einheit'],
-        ['Status', result.valid === false || issues.length ? 'Hinweise prüfen' : 'Grenzwerte eingehalten', ''],
+        [
+          'Status',
+          {valid: 'Grenzwerte eingehalten', reviewed: 'Geprüft und bestätigt', open: 'Hinweise prüfen'}[state],
+          ''
+        ],
         ['Kühlstellen', String(endpoints.length), 'Stk.'],
         ['Rohrstrecken', String(number), 'Stk.'],
         ['Trassenlänge gesamt', csvNumber(trasse, 1), 'm'],
@@ -205,7 +214,8 @@
               ['Größter Druckverlust Flüssigkeitsleitung bis Kühlstelle', csvNumber(maxOf('liquidK')), 'K']
             ]
           : []),
-        ['Hinweise', String(issues.length), 'Stk.'],
+        ['Hinweise', String(issues.length + confirmed.length), 'Stk.'],
+        ...(confirmed.length ? [['davon geprüft und bestätigt', String(confirmed.length), 'Stk.']] : []),
         [],
         ['Kühlstellen'],
         [
@@ -268,7 +278,7 @@
         ],
         ...pipeLines,
         [],
-        ...csvIssues(issues, result.notices),
+        ...csvIssues(issues, result.notices, confirmed),
         ...(result.model?.assumptions?.length
           ? [[], ['Annahmen'], ...result.model.assumptions.map(text => [csvSafeLabel(text)])]
           : [])

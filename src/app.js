@@ -323,8 +323,8 @@
   }
   // Rohrgrößen der einfachen und der doppelten Steigleitung einer Strecke
   const RISER_SIZE_KEYS = ['riserSizeId', 'riserSmallSizeId', 'riserLargeSizeId'];
-  // Zu langsam (Ölrückführung) oder zu schnell: Beides betrifft die Steigleitung, nicht das Rohr der Strecke.
-  const RISER_ISSUES = ['oil-return', 'riser-velocity'];
+  const RiserReview = RohrRunnerRiserReview,
+    RISER_ISSUES = RiserReview.ISSUES;
   function hasManualPipeSizes() {
     return project.edges.some(
       edge =>
@@ -929,7 +929,7 @@
         ? 'none'
         : !storedResultUsable(record)
           ? 'stale'
-          : record.lastResult.valid === false
+          : RiserReview.assess(record.edges, record.lastResult).state === 'open'
             ? 'notice'
             : 'current';
     return {state, label: RESULT_LABELS[state] || RESULT_LABELS.none};
@@ -3171,6 +3171,7 @@
     edge.pipeRiser = false;
     edge.pipeRiserLengthM = 0;
     delete edge.pipeRiserDouble;
+    delete edge.riserReview;
     for (const key of RISER_SIZE_KEYS) delete edge[key];
   }
   function riserLengthFor(edge) {
@@ -3181,7 +3182,8 @@
       riserLengthFor(edge) > 0 && Boolean(result?.rows?.some(row => row.type === 'suction' && row.edgeId === edge.id))
     );
   }
-  // Jede Berechnung bewertet die Steigleitungen mit; grün heißt: aktuelles Ergebnis innerhalb beider Grenzen.
+  // Jede Berechnung bewertet die Steigleitungen mit; grün heißt: aktuelles Ergebnis innerhalb beider Grenzen oder
+  // vom Projektanten geprüft und bestätigt.
   function riserSuccess(edge, result) {
     const row = result?.rows?.find(item => item.edgeId === edge.id && item.type === 'suction');
     return Boolean(
@@ -3194,7 +3196,8 @@
           (!edge.riserLargeSizeId || row.riserLargeSizeId === edge.riserLargeSizeId)
         : !edge.riserSizeId || row.riserSizeId === edge.riserSizeId) &&
       Math.abs(row.riserLengthM - riserLengthFor(edge)) < 1e-9 &&
-      !result.issues.some(issue => RISER_ISSUES.includes(issue.type) && issue.edgeId === edge.id)
+      (!result.issues.some(issue => RISER_ISSUES.includes(issue.type) && issue.edgeId === edge.id) ||
+        RiserReview.covers(edge.riserReview, edge.id, result))
     );
   }
   const riserLabel = ok => (ok ? 'Steigleitung OK' : 'Steigleitung prüfen');
@@ -3271,7 +3274,13 @@
         part('', `${label.split(' ')[0]} `, speeds)
       );
     if (stale) return entry;
-    for (const issue of issues) part('riser-reason', issue.detail || issue.message);
+    for (const issue of issues) {
+      const text = issue.detail || issue.message;
+      if (ok) part('riser-reason reviewed', `Geprüft: ${RiserReview.statement(text)}`);
+      else part('riser-reason', text);
+    }
+    if (!ok && issues.length && edge.riserReview)
+      part('riser-reason notice', 'Frühere Bestätigung gilt nicht mehr: Ausführung oder Werte haben sich geändert.');
     // Hinweise außerhalb der eingestellten Lastfälle zählen nicht zur Bewertung.
     for (const notice of result.notices || [])
       if (notice.type === 'part-load' && notice.edgeId === edge.id)
@@ -3518,6 +3527,8 @@
     }
     for (const edge of project.edges.filter(item => copies.has(item.from) && copies.has(item.to))) {
       const copy = clone(edge);
+      // Die Kopie ist eine eigene Steigleitung und wird für sich geprüft.
+      delete copy.riserReview;
       copy.id = uid('edge');
       copy.from = copies.get(edge.from);
       copy.to = copies.get(edge.to);
@@ -3916,7 +3927,12 @@
       states = Object.fromEntries(
         kinds.map(kind => [
           kind,
-          row ? (readings[kind].some(([, , rating]) => ['low', 'high'].includes(rating)) ? 'low' : 'ok') : 'idle'
+          // Eine bestätigte Steigleitung ist grün; der abweichende Wert bleibt auf der Tafel markiert.
+          !row
+            ? 'idle'
+            : state !== 'ok' && readings[kind].some(([, , rating]) => ['low', 'high'].includes(rating))
+              ? 'low'
+              : 'ok'
         ])
       );
     // Die Bewertung der Berechnung gilt auch, wenn kein einzelner Tafelwert sie erklärt.
@@ -3992,24 +4008,28 @@
   function riserSummary(row) {
     return `SL ${displaySizeLabel(row)} · ${format(row.lengthM - row.riserLengthM, 1)} m + ↑ ${row.riserDouble ? '2 × ' : ''}${format(row.riserLengthM, 1)} m`;
   }
-  function renderRiserPreview(result, edgeId) {
+  function renderRiserPreview(result, edgeId, reviewed = false) {
     const row = result.rows.find(item => item.edgeId === edgeId && item.type === 'suction');
     if (!row) return drawRiserFigure('limit', '! Kein Ergebnis für diese Rohrstrecke.');
     $('riserCurrent').textContent = riserSummary(row);
     const issues = result.issues.filter(issue => issue.edgeId === edgeId && RISER_ISSUES.includes(issue.type)),
       slow = issues.filter(issue => issue.type === 'oil-return'),
-      fast = issues.length > slow.length;
+      fast = issues.length > slow.length,
+      finding =
+        fast && slow.length
+          ? 'Zu langsam und zu schnell, je nach Last'
+          : fast
+            ? 'Höchstgeschwindigkeit überschritten'
+            : slow.some(issue => issue.severity === 'critical')
+              ? 'Ölrückführung: Geschwindigkeit kritisch'
+              : 'Ölrückführung: Mindestgeschwindigkeit unterschritten';
     drawRiserFigure(
-      issues.some(issue => issue.severity === 'critical') ? 'limit' : issues.length ? 'check' : 'ok',
+      !issues.length || reviewed ? 'ok' : issues.some(issue => issue.severity === 'critical') ? 'limit' : 'check',
       !issues.length
         ? '✓ Geschwindigkeit innerhalb der Grenzen'
-        : fast && slow.length
-          ? '! Zu langsam und zu schnell, je nach Last'
-          : fast
-            ? '! Höchstgeschwindigkeit überschritten'
-            : slow.some(issue => issue.severity === 'critical')
-              ? '! Ölrückführung: Geschwindigkeit kritisch'
-              : '! Ölrückführung: Mindestgeschwindigkeit unterschritten',
+        : reviewed
+          ? `✓ Geprüft und bestätigt · ${finding}`
+          : `! ${finding}`,
       row,
       result.settings
     );
@@ -4055,11 +4075,23 @@
     }
     dialog._reset = false;
     dialog._fromList = fromList;
+    syncRiserActions(false, false);
     setRiserTab(Boolean(edge.pipeRiserDouble));
     // Geteilte Strecken haben krumme Längen; das Feld zeigt sie auf Millimeter.
     $('riserLength').value = riserLengthText(edge);
     dialog.showModal();
     checkRiserDialog();
+  }
+  // Bei einem Hinweis entscheidet der Projektant: als geprüft bestätigen oder offen lassen.
+  function syncRiserActions(flawed, reviewed) {
+    const apply = $('riserApply');
+    $('riserConfirm').hidden = $('riserReviewNote').hidden = !flawed;
+    apply.className = flawed ? 'secondary' : 'primary';
+    apply.textContent = !flawed
+      ? 'Übernehmen und schließen'
+      : reviewed
+        ? 'Bestätigung aufheben'
+        : 'Übernehmen, offen lassen';
   }
   const riserLengthText = edge => String(Number(riserLengthFor(edge).toFixed(3))).replace('.', ',');
   // Stellt den Dialog auf den Anfangszustand; ins Projekt gelangt er wie jede Eingabe erst mit „Übernehmen“.
@@ -4125,7 +4157,7 @@
       badge = $('riserCalcBadge');
     dialog._runId = token;
     dialog._checked = null;
-    $('riserApply').disabled = true;
+    $('riserApply').disabled = $('riserConfirm').disabled = true;
     $('riserLength').setAttribute('aria-invalid', String(!validLength));
     if (!edge || !validLength || (!double && !sizeId)) {
       drawRiserFigure(
@@ -4199,11 +4231,13 @@
         dialog._checked.smallSizeId = $('riserSmallSize').value = row.riserSizeId;
         dialog._checked.largeSizeId = $('riserLargeSize').value = row.riserLargeSizeId;
       }
-      renderRiserPreview(result, edge.id);
-      $('riserApply').disabled = false;
       // Bewertet wird diese Steigleitung; den Stand des ganzen Netzes zeigt das Hauptfenster.
-      const flawed = result.issues.some(issue => RISER_ISSUES.includes(issue.type) && issue.edgeId === edge.id);
-      badge.className = `badge riser-calc-badge ${flawed ? 'warning' : 'valid'}`;
+      const flawed = result.issues.some(issue => RISER_ISSUES.includes(issue.type) && issue.edgeId === edge.id),
+        reviewed = flawed && RiserReview.covers(edge.riserReview, edge.id, result);
+      renderRiserPreview(result, edge.id, reviewed);
+      syncRiserActions(flawed, reviewed);
+      $('riserApply').disabled = $('riserConfirm').disabled = false;
+      badge.className = `badge riser-calc-badge ${flawed && !reviewed ? 'warning' : 'valid'}`;
       badge.innerHTML = '<i></i><span>PRÜFUNG ABGESCHLOSSEN</span>';
       return result;
     } catch (error) {
@@ -4220,13 +4254,13 @@
       }
     }
   }
-  function applyRiserDialog() {
+  function applyRiserDialog(confirmed = false) {
     const dialog = $('riserDialog'),
       checked = dialog._checked,
       edge = project.edges.find(item => item.id === checked?.edgeId);
     if (!checked || !edge || !dialog.open || $('riserApply').disabled) return;
     dialog._checked = null;
-    $('riserApply').disabled = true;
+    $('riserApply').disabled = $('riserConfirm').disabled = true;
     remember();
     if (dialog._reset) for (const key of RISER_SIZE_KEYS) delete edge[key];
     if (checked.double) {
@@ -4239,6 +4273,9 @@
       else edge.riserSizeId = checked.sizeId;
     }
     edge.pipeRiserLengthM = checked.length;
+    const review = confirmed ? RiserReview.record(edge.id, checked.result) : null;
+    if (review) edge.riserReview = review;
+    else delete edge.riserReview;
     project.settings = checked.settings;
     dialog.close();
     riserFocus = dialog._fromList ? edge.id : null;
@@ -4633,9 +4670,10 @@
     dirty = false;
     project.resultStale = false;
     $('issues').replaceChildren();
-    $('issues').classList.toggle('hidden', !result.issues.length);
-    const riserIssues = result.issues.filter(issue => RISER_ISSUES.includes(issue.type)),
-      pipeIssues = result.issues.filter(issue => !riserIssues.includes(issue)),
+    // Bestätigte Steigleitungen stehen nur noch in ihrer Liste.
+    const {open, state: rating} = RiserReview.assess(project.edges, result),
+      riserIssues = open.filter(issue => RISER_ISSUES.includes(issue.type)),
+      pipeIssues = open.filter(issue => !riserIssues.includes(issue)),
       addIssue = (severity, message) => {
         const div = document.createElement('div');
         div.className = `issue ${severity || ''}`;
@@ -4643,6 +4681,7 @@
         $('issues').append(div);
         return div;
       };
+    $('issues').classList.toggle('hidden', !open.length);
     for (const issue of pipeIssues) linkToPlan(addIssue(issue.severity, issue.message), issue);
     if (riserIssues.length) {
       // Eine Zeile für alle Steigleitungen; die Gründe stehen in ihrer Liste.
@@ -4656,9 +4695,10 @@
       );
     }
     renderNotices(result);
-    $('calcBadge').className = `badge ${result.valid ? 'valid' : 'warning'}`;
+    $('calcBadge').className = `badge ${rating === 'open' ? 'warning' : 'valid'}`;
     $('calcBadge').title = elapsed > 0 ? `Rechenzeit ${format(elapsed / 1000, 1)} s` : '';
-    $('calcBadge').innerHTML = `<i></i><span>${result.valid ? 'GRENZEN EINGEHALTEN' : 'PRÜFEN'}</span>`;
+    $('calcBadge').innerHTML =
+      `<i></i><span>${{valid: 'GRENZEN EINGEHALTEN', reviewed: 'GEPRÜFT', open: 'PRÜFEN'}[rating]}</span>`;
     $('results').dataset.hasResult = '1';
     $('results').dataset.stale = '';
     const box = $('results');
@@ -6016,7 +6056,7 @@
     clearInterval(dialog._statusTimer);
     clearTimeout(dialog._checkTimer);
     dialog._checked = null;
-    $('riserApply').disabled = true;
+    $('riserApply').disabled = $('riserConfirm').disabled = true;
   }
   for (const id of ['riserSize', 'riserSmallSize', 'riserLargeSize'])
     $(id).addEventListener('change', () => {
@@ -6049,7 +6089,8 @@
     drawRiserFigure('pending', 'Steigleitung wird geprüft …');
     $('riserDialog')._checkTimer = setTimeout(checkRiserDialog, 350);
   });
-  $('riserApply').addEventListener('click', applyRiserDialog);
+  $('riserApply').addEventListener('click', () => applyRiserDialog());
+  $('riserConfirm').addEventListener('click', () => applyRiserDialog(true));
   $('riserReset').addEventListener('click', resetRiserDialog);
   $('riserRemove').addEventListener('click', removeRiser);
   $('riserDialog').addEventListener('close', resetRiserCheck);
@@ -6661,6 +6702,7 @@
         pdfPage,
         hasPlan: Boolean(pdfBytes),
         currentResult: !project.resultStale && !dirty ? project.lastResult : null,
+        resultState: RiserReview.assess(project.edges, project.lastResult).state,
         version: appVersion()
       },
       {

@@ -112,7 +112,7 @@ test('Veraltete Ergebnisse werden nicht exportiert und CSV-Namen sind keine Form
   const app=compactSource('src/app.js');
   const nodes=[{id:'plant',name:'Verbund'},{id:'cold',name:' =EVIL()'}],edges=[{id:'edge',from:'plant',to:'cold'}];
   const project={name:'=FORMEL()',nodes,edges,resultStale:false,lastResult:{fluid:'R513A',settings:{},totalCoolingKW:1,rows:[{edgeId:'edge',type:'suction',lengthM:2,sizeId:'22x1',velocityMS:1}],issues:[]}};
-  const root={};runInNewContext(read('src/csv-export.js'),{window:root});
+  const root={};runInNewContext(read('src/riser-review.js')+read('src/csv-export.js'),{window:root});
   let materials={querySelectorAll:()=>[]};
   const api=root.RohrRunnerCsv.create({getProject:()=>project,catalog:{series:[]},version:()=>'0.0.0',displaySizeLabel:()=>'22 × 1 mm',terminalRouteLength:()=>2,materialsElement:()=>materials,
     resultEdgeOrder:()=>({orderedEdges:edges,edgeNodes:new Map([['edge',{parent:'plant',child:'cold'}]])})});
@@ -135,7 +135,7 @@ test('Veraltete Ergebnisse werden nicht exportiert und CSV-Namen sind keine Form
 });
 
 test('Berechnungs-CSV nennt beide Rohre einer doppelten Steigleitung nur bei Bedarf', () => {
-  const root={};runInNewContext(read('src/csv-export.js'),{window:root});
+  const root={};runInNewContext(read('src/riser-review.js')+read('src/csv-export.js'),{window:root});
   const nodes=[{id:'s',name:'Start'},{id:'t',name:'T-1'},{id:'k',name:'K1'}],edges=[{id:'m',from:'s',to:'t'},{id:'a',from:'t',to:'k'}];
   const table=(rows,settings={})=>{
     const lines=root.RohrRunnerCsv.create({getProject:()=>({name:'Netz',nodes,edges,lastResult:{settings,rows,issues:[],endpoints:[]}}),catalog:{series:[]},version:()=>'',displaySizeLabel:row=>row.sizeId,terminalRouteLength:()=>1,
@@ -159,7 +159,7 @@ test('Berechnungs-CSV nennt beide Rohre einer doppelten Steigleitung nur bei Bed
 });
 
 test('Kälteträger-CSV folgt der Ergebnisansicht und nennt Strecken in Fließrichtung', () => {
-  const root={};runInNewContext(read('src/csv-export.js'),{window:root});
+  const root={};runInNewContext(read('src/riser-review.js')+read('src/csv-export.js'),{window:root});
   const nodes=[{id:'s',name:'Start'},{id:'t',name:'T-1'},{id:'k1',name:'K1'},{id:'k2',name:'K2'}];
   // Der zweite Abzweig ist von der Kühlstelle aus gezeichnet.
   const edges=[{id:'main',from:'s',to:'t'},{id:'a',from:'t',to:'k1'},{id:'b',from:'k2',to:'t'}];
@@ -171,7 +171,7 @@ test('Kälteträger-CSV folgt der Ergebnisansicht und nennt Strecken in Fließri
 });
 
 test('CSV stuft Grenzverstöße in beiden Betriebsarten gleich ein', () => {
-  const root={};runInNewContext(read('src/csv-export.js'),{window:root});
+  const root={};runInNewContext(read('src/riser-review.js')+read('src/csv-export.js'),{window:root});
   const nodes=[{id:'s',name:'Start'},{id:'k',name:'Truhe'}],edges=[{id:'e',from:'s',to:'k'}],row={edgeId:'e',type:'suction',sizeId:'22x1'};
   const csv=lastResult=>root.RohrRunnerCsv.create({getProject:()=>({name:'Netz',nodes,edges,lastResult}),catalog:{series:[]},version:()=>'',displaySizeLabel:()=>'',terminalRouteLength:()=>1,
     materialsElement:()=>null,resultEdgeOrder:()=>({orderedEdges:edges,edgeNodes:new Map()})}).calculationCsv();
@@ -180,6 +180,20 @@ test('CSV stuft Grenzverstöße in beiden Betriebsarten gleich ein', () => {
     brine=csv({mode:'secondary',secondary:{},settings:{},rows:[row],endpoints:[],issues:[issue]});
   for(const text of [cooling,brine]){assert.match(text,/"Grenzwert überschritten"/);assert.match(text,/"Kritisch";"zu schnell"/)}
   assert.match(cooling,/"Hinweis";"Teillast prüfen"/);assert.match(cooling,/"Annahmen"\r\n"Stationär"/);
+});
+
+test('CSV führt bestätigte Steigleitungen als OK und nennt den geprüften Hinweis', () => {
+  const root={};runInNewContext(read('src/riser-review.js')+read('src/csv-export.js'),{window:root});
+  const nodes=[{id:'s',name:'Start'},{id:'k',name:'Truhe'}],edges=[{id:'e',from:'s',to:'k'}],row={edgeId:'e',type:'suction',sizeId:'22x1',lengthM:6,riserLengthM:4,riserSizeId:'22x1'};
+  const lastResult={valid:false,settings:{},rows:[row],endpoints:[],issues:[{type:'oil-return',severity:'check',edgeId:'e',value:5.9,limit:7,message:'Steigleitung Truhe: 5,9 m/s – Ölrückführung prüfen (unter 7 m/s).'}]};
+  const lines=()=>root.RohrRunnerCsv.create({getProject:()=>({name:'Netz',nodes,edges,lastResult}),catalog:{series:[]},version:()=>'',displaySizeLabel:()=>'',terminalRouteLength:()=>1,
+    materialsElement:()=>null,resultEdgeOrder:()=>({orderedEdges:edges,edgeNodes:new Map()})}).calculationCsv(true),
+    find=name=>[...lines().find(row=>row[0]===name)||[]],state=()=>lines().find(row=>row[0]==='1').at(-1);
+  assert.deepEqual([find('Status')[1],state(),find('Prüfen').length,find('davon geprüft und bestätigt').length],['Hinweise prüfen','Prüfen',2,0]);
+  edges[0].riserReview=root.RohrRunnerRiserReview.record('e',lastResult);
+  assert.deepEqual([find('Status')[1],state(),find('Hinweise')[1],find('davon geprüft und bestätigt')[1]],['Geprüft und bestätigt','OK','1','1']);
+  assert.deepEqual(find('Geprüft'),['Geprüft','Steigleitung Truhe: 5,9 m/s (unter 7 m/s).']);
+  assert.ok(!lines().some(row=>/Keine Hinweise/.test(row[0])));
 });
 
 test('Projekt- und PDF-Import haben Größen- und Komplexitätsgrenzen', async () => {
@@ -320,6 +334,8 @@ test('Update-Prüfung lässt sich dauerhaft abschalten', () => {
   toggle.checked=true;toggle.onchange();assert.equal(calls.length,1);assert.equal(stored['rohrrunner.updateCheck.v1'],'1');
 });
 
+const riserReview=()=>{const window={};runInNewContext(read('src/riser-review.js'),{window});return window.RohrRunnerRiserReview};
+
 test('Steigleitungsliste enthält jede berechnete Saugleitung mit Steigleitung, auch ohne Warnung', () => {
   const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function riserInResult('),app.indexOf('  function riserSuccess(')).trim();
   const visible=runInNewContext(`(${source})`,{riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
@@ -333,12 +349,16 @@ test('Steigleitungsliste enthält jede berechnete Saugleitung mit Steigleitung, 
 
 test('Steigleitung ist ohne gesonderte Prüfung grün, wenn das aktuelle Ergebnis die Mindestgeschwindigkeit einhält', () => {
   const app=compactSource('src/app.js'),source=app.slice(app.indexOf('function riserSuccess('),app.indexOf('  const riserLabel=')).trim();
-  const project={resultStale:false},success=runInNewContext(`(${source})`,{project,RISER_ISSUES:['oil-return','riser-velocity'],riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
+  const project={resultStale:false},RiserReview=riserReview(),success=runInNewContext(`(${source})`,{project,RiserReview,RISER_ISSUES:RiserReview.ISSUES,riserLengthFor:edge=>edge.pipeRiser?edge.pipeRiserLengthM:0});
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2,riserSizeId:'18x1'};
   const result={rows:[{edgeId:'e',type:'suction',riserSizeId:'18x1',riserLengthM:2}],issues:[]};
   assert.equal(success(edge,result),true);
   for(const type of ['oil-return','riser-velocity']){result.issues=[{type,edgeId:'e'}];assert.equal(success(edge,result),false,type)}
   result.issues=[{type:'velocity',edgeId:'e'}];assert.equal(success(edge,result),true,'das Rohr der Strecke wird getrennt bewertet');
+  // Geprüft und bestätigt gilt als OK, bei veraltetem Ergebnis aber nicht.
+  result.issues=[{type:'oil-return',edgeId:'e',severity:'check',value:5.9,limit:7}];edge.riserReview=RiserReview.record('e',result);
+  assert.equal(success(edge,result),true,'bestätigt');project.resultStale=true;assert.equal(success(edge,result),false);project.resultStale=false;
+  result.issues[0].value=5;assert.equal(success(edge,result),false,'schlechter als bestätigt');delete edge.riserReview;
   result.issues=[];project.resultStale=true;assert.equal(success(edge,result),false);
   project.resultStale=false;edge.pipeRiserLengthM=3;assert.equal(success(edge,result),false);
   edge.pipeRiserLengthM=2;edge.riserSizeId='15x1';assert.equal(success(edge,result),false,'andere Größe als berechnet');
@@ -556,6 +576,7 @@ test('Steigleitungsdialog zeigt je Leitung die passenden Geschwindigkeiten und d
   result.issues=[{type:'oil-return',edgeId:'e',severity:'critical'}];render(result,'e');assert.equal(drawn.at(-1)[0],'limit');assert.match(drawn.at(-1)[1],/kritisch/);
   result.issues=[{type:'riser-velocity',edgeId:'e',severity:'critical'}];render(result,'e');assert.equal(drawn.at(-1)[0],'limit');assert.match(drawn.at(-1)[1],/^! Höchstgeschwindigkeit überschritten$/);
   result.issues=[{type:'riser-velocity',edgeId:'e',severity:'check'},{type:'oil-return',edgeId:'e',severity:'check'}];render(result,'e');assert.equal(drawn.at(-1)[0],'check');assert.match(drawn.at(-1)[1],/zu langsam und zu schnell/i);
+  result.issues=[{type:'oil-return',edgeId:'e',severity:'critical'}];render(result,'e',true);assert.equal(drawn.at(-1)[0],'ok');assert.match(drawn.at(-1)[1],/^✓ Geprüft und bestätigt · .*kritisch$/,'der Hinweis bleibt sichtbar');
   result.issues=[{type:'velocity',edgeId:'e',severity:'critical'}];render(result,'e');assert.equal(drawn.at(-1)[0],'ok','das Saugrohr wird nicht hier bewertet');
   render(result,'fehlt');assert.deepEqual(plain(drawn.at(-1)),['limit','! Kein Ergebnis für diese Rohrstrecke.']);
   assert.doesNotMatch(html,/riserCheck|riser-fields/);
@@ -565,19 +586,21 @@ test('Steigleitungsdialog zeigt je Leitung die passenden Geschwindigkeiten und d
   assert.match(html,/id="riserApply"[^>]*disabled/);
   assert.match(html,/id="riserCalcBadge"/);
   assert.ok(html.indexOf('src/riser-figure.js')<html.indexOf('src/app.js'));
+  assert.ok(html.indexOf('src/riser-review.js')<html.indexOf('src/csv-export.js'));
+  assert.match(html,/id="riserConfirm"[^>]*disabled hidden/);
 });
 
 test('Steigleitung prüft mit Laufstatus und übernimmt erst nach gesondertem Klick', async () => {
-  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('async function checkRiserDialog('),app.indexOf('  function resultEdgeOrder(')).trim();
+  const app=compactSource('src/app.js'),source=app.slice(app.indexOf('async function checkRiserDialog('),app.indexOf('  function resultEdgeOrder(')).trim(),actions=app.slice(app.indexOf('function syncRiserActions('),app.indexOf('  const riserLengthText=')).trim();
   const edge={id:'e',pipeRiser:true,pipeRiserLengthM:2},project={edges:[edge],lastResult:{rows:[]},resultStale:false,calibration:1};
-  let closed=0;const dialog={_runId:0,dataset:{edgeId:'e'},open:true,close(){closed++;this.open=false}},size={value:'18x1'},length={value:'3,5',setAttribute(name,value){this[name]=value}},applyButton={disabled:true},drawn=[],badge={},pending=[],candidates=[];
+  let closed=0;const dialog={_runId:0,dataset:{edgeId:'e'},open:true,close(){closed++;this.open=false}},size={value:'18x1'},length={value:'3,5',setAttribute(name,value){this[name]=value}},applyButton={disabled:true},confirmButton={disabled:true,hidden:true},note={},RiserReview=riserReview(),drawn=[],badge={},pending=[],candidates=[];
   const result={valid:true,rows:[{edgeId:'e',type:'suction'}],issues:[]},jobs=new Map();let saved=0,shown=0,now=100,tick;
-  const ctx={project,RISER_ISSUES:['oil-return','riser-velocity'],RISER_SIZE_KEYS:['riserSizeId','riserSmallSizeId','riserLargeSizeId'],$:id=>({riserDialog:dialog,riserSize:size,riserLength:length,riserApply:applyButton,riserCalcBadge:badge})[id],Editor:{parseDecimal:v=>Number(v.replace(',','.'))},
+  const ctx={project,RiserReview,RISER_ISSUES:RiserReview.ISSUES,RISER_SIZE_KEYS:['riserSizeId','riserSmallSizeId','riserLargeSizeId'],$:id=>({riserDialog:dialog,riserSize:size,riserLength:length,riserApply:applyButton,riserConfirm:confirmButton,riserReviewNote:note,riserCalcBadge:badge})[id],Editor:{parseDecimal:v=>Number(v.replace(',','.'))},
     projectForCalculation:()=>({edges:[{id:'e'}]}),settingsFromUI:()=>({}),RohrStoffdaten:{load:()=>{throw Error('Worker erwartet')}},
     RohrRunnerEngine:{},RohrKatalog:{},remember:()=>saved++,showResult:()=>shown++,updateLengthDisplays:()=>{},renderRiserPreview:()=>{},drawRiserFigure:(...args)=>drawn.push(args),
     ensureWorker:async()=>({postMessage:payload=>candidates.push(payload)}),pending:jobs,
     performance:{now:()=>now},setInterval:callback=>{tick=callback;return 1},clearInterval:()=>{}};
-  const {checkRiserDialog:check,applyRiserDialog:apply}=runInNewContext(`(()=>{let runId=0;${source};return {checkRiserDialog,applyRiserDialog}})()`,ctx);
+  const {checkRiserDialog:check,applyRiserDialog:apply}=runInNewContext(`(()=>{let runId=0;${actions};${source};return {checkRiserDialog,applyRiserDialog}})()`,ctx);
   const first=check();assert.match(badge.innerHTML,/BERECHNUNG LÄUFT/);assert.equal(drawn.at(-1)[0],'pending');assert.equal(edge.pipeRiserLengthM,2);assert.equal(applyButton.disabled,true);
   await new Promise(resolve=>setImmediate(resolve));now=1350;tick();assert.match(badge.innerHTML,/1\.3 s/);
   dialog._runId++;size.value='15x1';length.value='4';const second=check();
@@ -602,6 +625,15 @@ test('Steigleitung prüft mit Laufstatus und übernimmt erst nach gesondertem Kl
   assert.equal('riserSizeId' in candidates[4].project.edges[0],false);
   jobs.get(candidates[4].id).callback(result);await automatic;apply();
   assert.deepEqual(JSON.parse(JSON.stringify(edge)),{id:'e',pipeRiser:true,pipeRiserLengthM:4});
+  // Bei einem Hinweis: bestätigen oder offen lassen; eine geltende Bestätigung lässt sich aufheben.
+  const flawed={valid:false,rows:[{edgeId:'e',type:'suction',riserSizeId:'22x1',riserLengthM:4}],issues:[{type:'oil-return',edgeId:'e',severity:'check',value:5.9,limit:7}]};
+  const run=async()=>{dialog.open=true;dialog._reset=false;const done=check();await new Promise(resolve=>setImmediate(resolve));jobs.get(candidates.at(-1).id).callback(flawed);await done};
+  assert.equal(confirmButton.hidden,true,'ohne Hinweis nichts zu bestätigen');
+  await run();assert.deepEqual([confirmButton.hidden,confirmButton.disabled,note.hidden,applyButton.textContent],[false,false,false,'Übernehmen, offen lassen']);
+  apply();assert.equal(edge.riserReview,undefined);
+  await run();apply(true);assert.equal(edge.riserReview.issues[0].value,5.9);assert.equal(edge.riserReview.sizeId,'22x1');
+  await run();assert.match(badge.className,/valid/);assert.equal(applyButton.textContent,'Bestätigung aufheben');
+  apply();assert.equal(edge.riserReview,undefined);
 });
 
 test('PWA cached ausschließlich App-Dateien und keine Fehlerseiten', async () => {

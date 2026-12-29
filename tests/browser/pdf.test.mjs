@@ -96,6 +96,18 @@ test('PDF und Direktstart', { concurrency: parallel(3) }, async t => {
       assert.match(report, /Materialliste/);
       assert.match(report, /Saugleitung \(SL\)/);
       assert.match(report, new RegExp(`Seite ${pages.length} von ${pages.length}`));
+      // Eine bestätigte Steigleitung steht als geprüfter Hinweis im Bericht, nicht als offene Warnung.
+      await app.setting('minPartLoadPercent', '100');
+      await app.setting('minVelocityMS', '25');
+      await app.calculate();
+      assert.match((await exportedPages('exportPlanPdf'))[0], /Berechnung: Hinweise prüfen/);
+      await app.click('.riser-result');
+      await app.page.waitForFunction(() => !document.getElementById('riserConfirm').disabled);
+      await app.click('#riserConfirm');
+      assert.match((await exportedPages('exportPlanPdf'))[0], /Berechnung: geprüft und bestätigt/);
+      const reviewed = (await exportedPages('exportReportPdf')).join(' ');
+      assert.match(reviewed, /Geprüft\s+Steigleitung [^.]*unter 25 m\/s/);
+      assert.doesNotMatch(reviewed, /Hinweise prüfen|Ölrückführung prüfen/);
       await app.setting('mode', 'secondary');
       await app.calculate();
       assert.doesNotMatch((await exportedPages('exportPlanPdf')).join(' '), /S = Steigleitung auf Strecke/);
