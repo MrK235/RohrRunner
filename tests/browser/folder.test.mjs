@@ -19,7 +19,8 @@ test('Gemeinsamer Projektordner', { concurrency: parallel(4) }, async t => {
       await app.click('.overview-top .brand');
       await app.newProject();
       await app.click('.topbar .brand');
-      await app.page.waitForFunction(() => true);
+      // Der Aufruf erreicht die nachgebildete Desktop-App erst kurz nach dem Klick.
+      for (let i = 0; i < 100 && opened.length < 2; i++) await new Promise(done => setTimeout(done, 20));
       assert.equal(opened.length, 2);
       assert.deepEqual([(await app.browser.pages()).length, app.page.url()], [tabs, session.url], 'die App selbst bleibt stehen');
       browserMissing = true;
@@ -52,6 +53,29 @@ test('Gemeinsamer Projektordner', { concurrency: parallel(4) }, async t => {
       assert.deepEqual(names(join(path, 'Musterkauf', 'Umbau Nord')), ['NK', 'projekt.json']);
       await b.page.reload({ waitUntil: 'load' }); await b.page.waitForSelector('.overview-project');
       assert.equal(await chip(b), `${path}verbunden`, 'nach dem Neustart wieder verbunden');
+    }),
+    team('Die Datei im Projektordner enthält den Grundriss und öffnet sich ohne den Ordner vollständig', async (a, station, path) => {
+      await use(a, path); await create(a, { Customer: 'Musterkauf', Name: 'Umbau', Plant: 'NK' });
+      await a.page.evaluate(async () => {
+        const doc = await PDFLib.PDFDocument.create(); doc.addPage([700, 500]).drawText('Synthetischer Grundriss', { x: 40, y: 400, size: 24 });
+        const transfer = new DataTransfer(), input = document.getElementById('pdfFile');
+        transfer.items.add(new File([await doc.save()], 'Erdgeschoss.pdf', { type: 'application/pdf' })); input.files = transfer.files; input.dispatchEvent(new Event('change'));
+      });
+      const root = join(path, 'Musterkauf', 'Umbau'), file = join(root, 'NK', 'NK.rohrrunner'), stored = () => JSON.parse(readFileSync(file, 'utf8'));
+      await a.page.waitForFunction(() => document.getElementById('pdfCanvas').width > 100);
+      for (let i = 0; i < 100 && !stored().pdfBase64; i++) await new Promise(done => setTimeout(done, 100));
+      await saved(a);
+      assert.deepEqual(names(join(root, 'Grundrisse')), ['Erdgeschoss.pdf']);
+      assert.ok(Buffer.from(stored().pdfBase64, 'base64').equals(readFileSync(join(root, 'Grundrisse', 'Erdgeschoss.pdf'))), 'eingebettet und abgelegt ist derselbe Plan');
+      // Weiterarbeiten: Der Plan bleibt in der Datei, das Rohrnetz selbst trägt ihn nicht mit sich herum.
+      await a.tool('start'); await a.plan(200, 200); await saved(a);
+      assert.deepEqual([stored().nodes.length, stored().pdfBase64.length > 100], [1, true]);
+      // An einem Rechner ohne Projektordner geöffnet
+      const b = await station(jonas); await b.page.waitForSelector('#folderDialog[open]'); await b.page.keyboard.press('Escape'); await closed(b);
+      await b.click('#overviewNew'); await b.page.waitForSelector('#projectForm[open]');
+      const [chooser] = await Promise.all([b.page.waitForFileChooser(), b.click('#formOpen')]); await chooser.accept([file]);
+      await b.page.waitForFunction(() => document.getElementById('overview').hidden && document.getElementById('pdfCanvas').width > 100);
+      assert.equal(await b.network(), '1 Knoten · 0 Leitungen');
     }),
     team('Name ändern gilt für alle, Ausgeschiedene lassen sich ausblenden, vergebene Kürzel nicht verwenden', async (a, station, path) => {
       await use(a, path); await create(a, { Customer: 'Musterkauf', Name: 'Umbau', Plant: 'NK' });

@@ -30,7 +30,7 @@ Mehrere Bearbeiter arbeiten mit demselben Projektbestand in einem Ordner auf ein
 
 - Status: „In Bearbeitung“, „Zur Prüfung“, „Abgeschlossen“. „Abgeschlossen“ ist eine Ablageangabe und keine technische Freigabe.
 - Jeder Eintrag hat eine feste ID. Umbenennen oder Verschieben im Explorer trennt nichts.
-- Grundrisse gehören zum Projekt. NK- und TK-Anlage können denselben Plan verwenden, ohne ihn doppelt abzulegen.
+- Grundrisse gehören zum Projekt. NK- und TK-Anlage können denselben Plan verwenden; als PDF liegt er dann nur einmal unter `Grundrisse`. Zusätzlich steckt er in jeder `.rohrrunner`-Datei.
 
 ## Ablage im Projektordner
 
@@ -46,7 +46,7 @@ P:\RohrRunner\
       projekt.json
       Grundrisse\Filiale-Nord_EG.pdf
       NK-Verbund\
-        NK-Verbund.rohrrunner             Netz, Einstellungen, Ergebnis, Revision
+        NK-Verbund.rohrrunner             Netz, Einstellungen, Ergebnis, Revision, eingebetteter Grundriss
         anlage.json                       Kopfdaten für Übersicht und Suche
         sperre.json                       nur während der Bearbeitung
         Staende\2026-12-29_0815_LB.rohrrunner
@@ -55,6 +55,10 @@ P:\RohrRunner\
 - Einzelne Dateien statt einer gemeinsamen Datenbank. SQLite weist selbst darauf hin, dass Dateisperren über Netzwerkfreigaben je nach System unzuverlässig sind ([SQLite Over a Network](https://sqlite.org/useovernet.html)).
 - Die `.rohrrunner`-Datei ist maßgeblich. `anlage.json` lässt sich daraus jederzeit neu erzeugen und hält die Übersicht schnell, weil dafür keine Netze oder PDF gelesen werden.
 - Das Dateiformat bleibt Version 1 mit einem zusätzlichen, optionalen Block für Kunde, Projekt und Bearbeiter. Der heutige Import ignoriert unbekannte Felder. Exportierte Dateien enthalten den Grundriss weiterhin eingebettet.
+- Auch jede `.rohrrunner`-Datei im Projektordner enthält den Grundriss (`pdfBase64`), ebenso die Sicherungsstände. Sie lässt sich damit einzeln kopieren und vollständig öffnen. Die PDF liegt trotzdem unter `Grundrisse`, zum Ansehen und Weitergeben; wird sie dort gelöscht, legt RohrRunner sie beim nächsten Speichern wieder ab. Gelesen wird der eingebettete Plan, eine unter `Grundrisse` von Hand ausgetauschte PDF ändert ein Rohrnetz deshalb nicht.
+- `pdfEingebettet` nennt den Plan, zu dem der eingebettete Inhalt gehört. Passt er nicht zum Rohrnetz, etwa weil eine ältere Version den Plan gewechselt hat, gilt die PDF unter `Grundrisse`.
+- Dateien älterer Versionen erhalten den Grundriss beim nächsten Speichern, Öffnen allein ändert sie nicht. Alle Arbeitsplätze sollten dieselbe Version verwenden: RohrRunner 1.5.0 kann die Dateien öffnen, hält den eingebetteten Plan dort aber in jedem Rückgängig-Schritt und braucht bei großen Plänen viel Arbeitsspeicher.
+- Der eingebettete Plan braucht rund ein Drittel mehr Platz als die PDF, bei 10 MB also etwa 13 MB; das gilt auch für jeden Sicherungsstand. Jedes Speichern überträgt sie ganz. Mit Grundriss wartet RohrRunner deshalb vier statt gut einer Sekunde auf weitere Änderungen; auf dem eigenen Rechner gesichert ist die Änderung sofort.
 - Ordnernamen werden um unzulässige Zeichen und reservierte Windows-Namen bereinigt und gekürzt, damit Pfade nicht zu lang werden.
 - Löschen verschiebt nach `_Papierkorb`. Endgültig entfernt werden nur Sperren und überzählige automatische Sicherungsstände.
 - Die Lage im Ordner bestimmt die Zuordnung. Wer ein Projekt im Explorer zu einem anderen Kunden schiebt, ordnet es damit um. Eine im Explorer kopierte Anlage trägt dieselbe ID wie das Original; sie wird in der Übersicht als doppelt gemeldet und nicht verwendet.
@@ -103,7 +107,7 @@ Jede RohrRunner-Installation kennt ihren Bearbeiter. Alle Bearbeiter zusammen st
 
 ## Gemeinsames Arbeiten
 
-Für jeden Schreibvorgang gilt zusätzlich zur Bearbeitungssperre eine kurze Sperre (`….sperre.json`), damit Prüfen und Schreiben nicht auseinanderfallen.
+Für jeden Schreibvorgang gilt zusätzlich zur Bearbeitungssperre eine kurze Sperre (`….sperre.json`), damit Prüfen und Schreiben nicht auseinanderfallen. Dauert er länger, etwa mit großem Grundriss über eine langsame Verbindung, erneuert ihr Inhaber sie alle 8 Sekunden; nach 30 Sekunden ohne Erneuerung gilt sie als verlassen. Andere warten bis zu einer Minute.
 
 1. **Sperre je Anlage.** Beim Öffnen legt RohrRunner `sperre.json` an, und zwar nur, wenn sie noch nicht existiert. Andere öffnen die Anlage schreibgeschützt und sehen, wer sie seit wann bearbeitet. Neue Stände lassen sich nachladen, eine Kopie ist jederzeit möglich, und nach der Freigabe genügt ein Klick zum Bearbeiten. Umbenennen, Verschieben und Löschen sind für andere ebenfalls gesperrt. Verschiedene Anlagen desselben Projekts sind gleichzeitig bearbeitbar.
 2. **Lebenszeichen.** Die Sperre wird alle 30 Sekunden erneuert. Bleibt sie 5 Minuten aus, darf ein anderer Bearbeiter übernehmen, auf Wunsch und nicht von selbst. Dieselbe Person darf es sofort, etwa nach einem Absturz oder an einem zweiten Rechner. Verglichen werden Zeitstempel des Servers, nicht die Uhren der Rechner.

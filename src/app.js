@@ -727,7 +727,10 @@
     if (conflictId === project.id) return;
     const lost = store.shared && folder.state === 'lost';
     setSaveState('saving');
-    scheduleSave.timer = setTimeout(flushSave, lost ? 10000 : store.saveDelay || 180);
+    scheduleSave.timer = setTimeout(
+      flushSave,
+      lost ? 10000 : (pdfBytes && store.planSaveDelay) || store.saveDelay || 180
+    );
   }
   function stopSaveTimers() {
     clearTimeout(scheduleSave.timer);
@@ -5381,6 +5384,11 @@
           changedBy,
           bearbeiter,
           assignment: origins,
+          // Angaben aus dem gemeinsamen Projektordner gelten nur dort.
+          pdfKey: planKey,
+          pdfFile,
+          pdfEingebettet,
+          vorgang,
           ...next
         } = structuredClone(data),
         origin = data.sourceId || data.id,

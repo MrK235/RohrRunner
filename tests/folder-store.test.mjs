@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 import { folderBackend, removeFolder, temporaryFolder } from './helpers/folder-backend.mjs';
 
-const context = { console, crypto: webcrypto, setTimeout, clearTimeout, TextEncoder, TextDecoder, Error };
+const context = { console, crypto: webcrypto, setTimeout, clearTimeout, setInterval, clearInterval, btoa, atob, TextEncoder, TextDecoder, Error };
 context.globalThis = context;
 createContext(context);
 for (const file of ['project-model', 'project-store', 'folder-store', 'folder-buffer']) runInContext(readFileSync(new URL(`../src/${file}.js`, import.meta.url), 'utf8'), context);
@@ -153,6 +153,89 @@ within('Zuordnen verschiebt ein loses Rohrnetz samt Plan, zwei Anlagen teilen si
   assert.deepEqual(names(join(dir, 'Grundrisse')), ['Alt.pdf', 'Erdgeschoss (2).pdf', 'Erdgeschoss.pdf'], 'gleicher Name, anderer Plan: nichts wird überschrieben');
   assert.deepEqual(names(dir), ['Dritte', 'Grundrisse', 'NK-Verbund', 'NK-Verbund (2)', 'TK', 'projekt.json']);
   assert.deepEqual([(await store.get('dritte')).pdfBytes.byteLength, (await store.get('vierte')).pdfBytes.byteLength], [3, 2]);
+});
+
+// Inhalt des eingebetteten Grundrisses einer Datei im Ordner; null, wenn keiner darin steckt.
+const embedded = (...parts) => { const { pdfBase64 } = JSON.parse(readFileSync(join(...parts), 'utf8')); return pdfBase64 ? [...globalThis.Buffer.from(pdfBase64, 'base64')] : null; };
+
+within('Der Grundriss steckt in jeder Projektdatei und liegt zusätzlich als PDF daneben', async path => {
+  const { store } = await station(path), { project } = await sample(store), other = await station(path, { name: 'Jonas Sommer', kuerzel: 'JS' });
+  const root = join(path, 'Musterkauf Handels KG', '2026-014 Umbau Filiale Nord'), dir = join(root, 'NK-Verbund'), pdf = join(root, 'Grundrisse', 'Erdgeschoss.pdf');
+  assert.deepEqual([embedded(dir, 'NK-Verbund.rohrrunner'), [...readFileSync(pdf)]], [[1, 2, 3], [1, 2, 3]]);
+  assert.ok(statSync(join(dir, 'anlage.json')).size < 2000, 'die Kopfdaten bleiben klein');
+  // Die Anwendung erhält den Plan wie bisher als Datei, nicht als Text im Rohrnetz.
+  const record = await other.store.get('nk');
+  assert.deepEqual(['pdfBase64' in record, 'pdfEingebettet' in record, [...new Uint8Array(record.pdfBytes)]], [false, false, [1, 2, 3]]);
+  // Speichern ohne erneute Übergabe, Umbenennen, Zuordnen und beide Arten von Sicherungsständen behalten ihn.
+  const change = calibration => net('nk', 'NK-Verbund', { projectId: project.id, pdfName: 'Erdgeschoss.pdf', pdfKey: 'pdf-1', calibration });
+  await other.store.save(change(7), { revision: 1 });
+  await store.snapshot('nk'); await store.rename('nk', 'NK');
+  assert.deepEqual(embedded(root, 'NK', 'NK-Verbund.rohrrunner'), [1, 2, 3]);
+  for (const name of names(join(root, 'NK', 'Staende'))) assert.deepEqual(embedded(root, 'NK', 'Staende', name), [1, 2, 3], name);
+  // Fehlt die PDF, öffnet die Anlage trotzdem; der nächste Speichervorgang legt sie wieder ab.
+  unlinkSync(pdf);
+  const third = await station(path);
+  assert.equal(await third.store.hasPdf('pdf-1'), false);
+  const alone = await third.store.get('nk');
+  assert.equal(alone.pdfBytes.byteLength, 3);
+  await third.store.save(change(8), { revision: alone.revision, pdfBytes: alone.pdfBytes });
+  assert.deepEqual([[...readFileSync(pdf)], embedded(root, 'NK', 'NK-Verbund.rohrrunner')], [[1, 2, 3], [1, 2, 3]]);
+  // Ein anderer Plan ersetzt auch den eingebetteten.
+  await third.store.save({ ...change(9), pdfName: 'OG.pdf', pdfKey: 'pdf-2' }, { revision: alone.revision + 1, pdfBytes: new Uint8Array([8, 8]).buffer });
+  assert.deepEqual(embedded(root, 'NK', 'NK-Verbund.rohrrunner'), [8, 8]);
+  await third.store.save({ ...change(9), pdfName: '', pdfKey: null }, { revision: alone.revision + 2 });
+  assert.equal(embedded(root, 'NK', 'NK-Verbund.rohrrunner'), null, 'ohne Plan auch nichts eingebettet');
+});
+
+within('Dateien älterer Versionen: Der Grundriss wird beim nächsten Speichern eingebettet, ein fremder nie gezeigt', async path => {
+  let time = Date.now();
+  const first = await station(path, { now: () => time }), { project } = await sample(first.store);
+  const root = join(path, 'Musterkauf Handels KG', '2026-014 Umbau Filiale Nord'), dir = join(root, 'NK-Verbund'), file = join(dir, 'NK-Verbund.rohrrunner');
+  const rewrite = (name, change) => { const value = JSON.parse(readFileSync(name, 'utf8')); change(value); writeFileSync(name, JSON.stringify(value)); };
+  const outdated = () => { rewrite(file, value => { delete value.pdfBase64; delete value.pdfEingebettet; }); rewrite(join(dir, 'anlage.json'), value => { delete value.pdfEingebettet; }); };
+  const change = calibration => net('nk', 'NK-Verbund', { projectId: project.id, pdfName: 'Erdgeschoss.pdf', pdfKey: 'pdf-1', calibration });
+  outdated();
+  const { store } = await station(path, { now: () => time });
+  assert.equal((await store.get('nk')).pdfBytes.byteLength, 3, 'gelesen wird dann die abgelegte PDF');
+  assert.equal(embedded(file), null, 'Öffnen ändert nichts');
+  await store.snapshot('nk');
+  time += 16 * 60 * 1000;
+  await store.save(change(2), { revision: 1 });
+  assert.deepEqual(embedded(file), [1, 2, 3]);
+  const stands = names(join(dir, 'Staende'));
+  assert.deepEqual([stands.length, ...stands.map(name => embedded(dir, 'Staende', name).length)], [2, 3, 3], 'auch der Stand vor der Änderung');
+  // Eine ältere Version hat den Plan gewechselt und den alten Text stehen lassen.
+  await store.save({ ...change(3), pdfName: 'OG.pdf', pdfKey: 'pdf-2' }, { revision: 2, pdfBytes: new Uint8Array([8, 8]).buffer });
+  rewrite(file, value => { value.pdfBase64 = 'AQID'; value.pdfEingebettet = 'pdf-1'; });
+  assert.deepEqual([...new Uint8Array((await (await station(path)).store.get('nk')).pdfBytes)], [8, 8]);
+  // Ist der Plan nirgends lesbar, geht das Speichern vor.
+  outdated();
+  const blind = await station(path, { wrap: backend => ({ ...backend, read: async name => { if (name.endsWith('.pdf')) throw 'nicht verfügbar'; return backend.read(name); } }) });
+  assert.equal(await blind.store.save({ ...change(4), pdfName: 'OG.pdf', pdfKey: 'pdf-2' }, { revision: 3 }), 4);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).calibration, 4);
+  // Von Hand abgelegte Projektdatei ohne Planschlüssel
+  mkdirSync(join(root, 'Abgelegt')); writeFileSync(join(root, 'Abgelegt', 'Abgelegt.rohrrunner'), JSON.stringify({ ...net('hand', 'Abgelegt'), pdfBase64: 'BQU=' }));
+  const last = await station(path); await last.store.rename('hand', 'Umbenannt');
+  assert.deepEqual([...new Uint8Array((await last.store.get('hand')).pdfBytes)], [5, 5]);
+});
+
+within('Eine kurze Sperre bleibt frisch, solange der Speichervorgang dauert', async path => {
+  const slow = await station(path, { wrap: backend => ({ ...backend, write: async (name, data) => { if (name.endsWith('.rohrrunner')) await new Promise(done => setTimeout(done, 700)); return backend.write(name, data); } }) });
+  await slow.store.save(net('n', 'Netz'));
+  const lock = join(path, '_Ohne Kunde', 'Netz', 'anlage.sperre.json'), regular = context.setInterval;
+  context.setInterval = (run, ms) => regular(run, ms / 100);
+  try {
+    const saving = slow.store.save(net('n', 'Netz', { calibration: 2 }), { revision: 1 });
+    while (!existsSync(lock)) await new Promise(done => setTimeout(done, 5));
+    const before = readFileSync(lock, 'utf8');
+    utimesSync(lock, new Date(Date.now() - 120000), new Date(Date.now() - 120000));
+    await new Promise(done => setTimeout(done, 300));
+    assert.ok(Date.now() - statSync(lock).mtimeMs < 5000, 'erneuert');
+    assert.equal(readFileSync(lock, 'utf8'), before);
+    assert.equal(await saving, 2);
+    await new Promise(done => setTimeout(done, 200));
+    assert.deepEqual(names(join(path, '_Ohne Kunde', 'Netz')), ['Netz.rohrrunner', 'anlage.json'], 'nach dem Speichern ist sie weg');
+  } finally { context.setInterval = regular; }
 });
 
 within('Sicherungsstände: von Hand, automatisch alle 15 Minuten, höchstens fünf, wieder zu öffnen', async path => {

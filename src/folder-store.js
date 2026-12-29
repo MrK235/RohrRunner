@@ -4,10 +4,13 @@
      Kunde/kunde.json
      Kunde/Projekt/projekt.json
      Kunde/Projekt/Grundrisse/Plan.pdf
-     Kunde/Projekt/Anlage/Anlage.rohrrunner   maßgeblich: Netz, Vorgaben, Ergebnis, Revision
+     Kunde/Projekt/Anlage/Anlage.rohrrunner   maßgeblich: Netz, Vorgaben, Ergebnis, Revision, eingebetteter Grundriss
      Kunde/Projekt/Anlage/anlage.json         Kopfdaten für die Übersicht, daraus jederzeit neu erzeugbar
      Kunde/Projekt/Anlage/sperre.json         nur solange jemand die Anlage geöffnet hat
      Kunde/Projekt/Anlage/Staende/…           Sicherungsstände
+
+   Der Grundriss steckt in jeder .rohrrunner-Datei, auch in den Sicherungsständen, damit sie für sich allein
+   vollständig ist. Die PDF unter „Grundrisse“ liegt zusätzlich da; gelesen wird sie nur, wo die Einbettung fehlt.
 
    Rohrnetze ohne Projekt liegen unter „_Ohne Kunde“. Zugeordnet wird über IDs und die Lage im Ordner; umbenannte
    oder verschobene Verzeichnisse werden deshalb wiedergefunden. Jeder Schreibvorgang hält eine kurze Sperre und
@@ -24,9 +27,10 @@
     PEOPLE = 'bearbeiter.json',
     FORMAT = 1,
     EXTENSION = '.rohrrunner',
-    LOCK_WAIT_MS = 15000,
-    // Eine kurze Sperre dauert Bruchteile einer Sekunde; bleibt sie so lange, ist ihr Besitzer abgestürzt.
+    LOCK_WAIT_MS = 60000,
+    // Wer eine kurze Sperre hält, erneuert sie regelmäßig; bleibt das so lange aus, ist er abgestürzt.
     LOCK_STALE_S = 30,
+    LOCK_RENEW_MS = 8000,
     EDIT_LOCK = 'sperre.json',
     // Meldet sich ein Arbeitsplatz so lange nicht, dürfen andere seine Anlage übernehmen.
     EDIT_STALE_S = 5 * 60,
@@ -96,6 +100,25 @@
   const AUTOMATIC = 'auto',
     SNAPSHOT_FILE = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})_([^_]*)(?:_(.+))?\.rohrrunner$/i;
   const stamp = time => new Date(time).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'});
+  // Grundrisse stehen als Base64-Text in den Dateien, wie in exportierten Projektdateien.
+  const planText = data => {
+      const bytes = new Uint8Array(data);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return root.btoa(binary);
+    },
+    planBytes = text => Uint8Array.from(root.atob(text), char => char.charCodeAt(0)).buffer;
+  /* Eingebetteter Grundriss einer gelesenen Datei. pdfEingebettet nennt den Plan, zu dem er gehört: Ältere Versionen
+     übernehmen beide Felder unverändert, auch wenn dort inzwischen ein anderer Plan geladen wurde. */
+  const embeddedIn = record =>
+    typeof record?.pdfBase64 === 'string' &&
+    record.pdfBase64 &&
+    (!record.pdfEingebettet || record.pdfEingebettet === record.pdfKey)
+      ? record.pdfBase64
+      : null;
+  function withPlan({pdfBase64, pdfEingebettet, ...record}, text) {
+    return text ? {...record, pdfEingebettet: record.pdfKey, pdfBase64: text} : record;
+  }
   const content = record =>
     JSON.stringify([record.nodes, record.edges, record.settings, record.calibration, record.name]);
 
@@ -147,6 +170,32 @@
     const started = new Map();
     // Zuletzt gelesener oder geschriebener Inhalt je Rohrnetz; erspart beim Speichern das erneute Lesen.
     const contents = new Map();
+    // Zuletzt verwendete Grundrisse als Text; mehr als zwei zu halten, würde nur Speicher kosten.
+    const planTexts = new Map();
+    function keepPlanText(key, text) {
+      if (!key || !text) return;
+      planTexts.delete(key);
+      planTexts.set(key, text);
+      if (planTexts.size > 2) planTexts.delete(planTexts.keys().next().value);
+    }
+    /* Text des Grundrisses zum Einbetten. stored ist eine schon gelesene Datei, file die bisherige Datei der Anlage.
+       Ist er nirgends lesbar, wird ohne ihn gespeichert: Das Rohrnetz geht vor, der nächste Speichervorgang holt es nach. */
+    async function planFor(key, {pdfBytes = null, stored = null, file = ''} = {}) {
+      if (!key) return null;
+      let text = pdfBytes ? planText(pdfBytes) : planTexts.get(key) || (stored?.pdfKey === key && embeddedIn(stored));
+      if (!text && index.plans.has(key))
+        text = await backend.read(index.plans.get(key)).then(
+          data => (data.length ? planText(data) : null),
+          () => null
+        );
+      if (!text && file) {
+        const previous = await readJson(file).catch(() => null);
+        text = previous?.pdfKey === key ? embeddedIn(previous) : null;
+      }
+      if (!text) console.warn('Der Grundriss ließ sich nicht einbetten.', key);
+      keepPlanText(key, text);
+      return text || null;
+    }
     const encode = value => new TextEncoder().encode(JSON.stringify(value, null, 2)),
       readText = async path => new TextDecoder().decode(await backend.read(path)),
       readJson = async path => {
@@ -194,9 +243,23 @@
         await wait(40 + Math.random() * 120);
       }
       const lock = {path};
+      // Mit eingebettetem Grundriss kann das Schreiben über eine langsame Verbindung länger dauern, als eine
+      // verlassene Sperre gilt. Erneuert wird nur die eigene.
+      let renewal = null;
+      const timer = root.setInterval(() => {
+        renewal ??= readText(lock.path)
+          .then(found => found === text && backend.write(lock.path, new TextEncoder().encode(text)))
+          .catch(() => {})
+          .finally(() => {
+            renewal = null;
+          });
+      }, LOCK_RENEW_MS);
       try {
         return await action(lock);
       } finally {
+        root.clearInterval(timer);
+        // Eine noch laufende Erneuerung würde die Sperre nach dem Entfernen wieder anlegen.
+        await renewal;
         try {
           await backend.discard(lock.path);
         } catch {}
@@ -401,6 +464,7 @@
         pdfName: pdfName || '',
         pdfKey: pdfKey || null,
         pdfFile: pdfFile || null,
+        pdfEingebettet: Boolean(embeddedIn(record)),
         revision: revision || 1,
         updatedAt: updatedAt || 0,
         // Kennzeichnet den Speichervorgang, aus dem dieser Stand stammt.
@@ -498,14 +562,19 @@
           .sort((a, b) => a.time - b.time),
         time = now();
       if (time - (automatic.at(-1)?.time || header.updatedAt || 0) < SNAPSHOT_INTERVAL_MS) return;
-      const item = await writeSnapshot(plant, header, time, AUTOMATIC, path =>
-        backend.copy(`${plant.dir}/${header.datei}`, path)
-      );
+      const item = await writeSnapshot(plant, header, time, AUTOMATIC, path => copyState(plant, header, path));
       automatic.push(item);
       for (const stale of automatic.slice(0, Math.max(0, automatic.length - SNAPSHOT_LIMIT))) {
         index.snapshots.delete(stale.id);
         await backend.discard(stale.path);
       }
+    }
+    // Kopiert den gespeicherten Stand; fehlt darin der Grundriss noch, wird er dabei eingebettet.
+    async function copyState(plant, header, path) {
+      const file = `${plant.dir}/${header.datei}`,
+        text = header.pdfKey && !header.pdfEingebettet ? await planFor(header.pdfKey) : null;
+      if (text) await writeJson(path, withPlan(await readJson(file), text));
+      else await backend.copy(file, path);
     }
     async function writeSnapshot(plant, header, time, label, write) {
       const directory = `${plant.dir}/${SNAPSHOTS}`;
@@ -526,9 +595,10 @@
       contents.set(header.id, entry);
       return entry;
     }
-    async function writePlant(plant, record, header) {
-      const {pdfBytes, projectId, ...saved} = record;
-      await writeJson(`${plant.dir}/${header.datei}`, {...saved, version: 1});
+    async function writePlant(plant, record, datei) {
+      const {pdfBytes, projectId, ...saved} = record,
+        header = headerOf(record, datei);
+      await writeJson(`${plant.dir}/${datei}`, {...saved, version: 1});
       await writeJson(`${plant.dir}/anlage.json`, header);
       plant.value = header;
       contents.set(header.id, {revision: header.revision, text: content(saved)});
@@ -538,7 +608,7 @@
        Änderung auf diesen Stand zu speichern: Bricht die Verbindung nach dem Schreiben ab, erkennt der nächste
        Versuch den eigenen Stand wieder. hold setzt die Bearbeitungssperre, falls sie fehlt. */
     async function save(record, {pdfBytes = null, revision, changedBy = null, attempt = null, hold = false} = {}) {
-      if (record.id.startsWith('stand/')) return saveSnapshot(record, revision);
+      if (record.id.startsWith('stand/')) return saveSnapshot(record, revision, pdfBytes);
       let plant = await findPlant(record.id);
       const fresh = !plant;
       if (fresh && revision !== undefined) throw Object.assign(new ConflictError(), {removed: true});
@@ -563,8 +633,10 @@
           started.set(record.id, plant);
         }
       }
-      // Große Pläne außerhalb der Sperre schreiben, damit sie kurz bleibt.
-      const pdfFile = await placePlan(record, parentOf(plant.dir), pdfBytes);
+      // Große Pläne außerhalb der Sperre schreiben und umwandeln, damit sie kurz bleibt.
+      const pdfFile = await placePlan(record, parentOf(plant.dir), pdfBytes),
+        text =
+          pdfFile && (await planFor(record.pdfKey, {pdfBytes, file: fresh ? '' : `${plant.dir}/${plant.value.datei}`}));
       return withLock(lockOf(plant), async () => {
         const header = fresh ? plant.value : await readJson(`${plant.dir}/anlage.json`),
           holder = await assertFree(plant),
@@ -574,17 +646,20 @@
           sameContent = previous?.text === content(record),
           same = sameContent && (header.pdfKey || null) === (record.pdfKey || null);
         if (previous && !sameContent) await keepPrevious(plant, header);
-        const next = {
-          ...record,
-          pdfFile,
-          pdfKey: pdfFile ? record.pdfKey : null,
-          changedBy: same ? header.changedBy || null : changedBy,
-          vorgang: attempt,
-          revision: header.revision + 1,
-          updatedAt: now()
-        };
+        const next = withPlan(
+          {
+            ...record,
+            pdfFile,
+            pdfKey: pdfFile ? record.pdfKey : null,
+            changedBy: same ? header.changedBy || null : changedBy,
+            vorgang: attempt,
+            revision: header.revision + 1,
+            updatedAt: now()
+          },
+          text
+        );
         if (hold && !holder?.own) await writeHolder(plant);
-        await writePlant(plant, next, headerOf(next, header.datei));
+        await writePlant(plant, next, header.datei);
         index.plants.set(record.id, plant);
         started.delete(record.id);
         // Die eigene Sperre aus einem abgestürzten Fenster hat ausgedient, sobald dessen Änderungen übertragen sind.
@@ -592,7 +667,7 @@
         return next.revision;
       });
     }
-    async function saveSnapshot(record, revision) {
+    async function saveSnapshot(record, revision, pdfBytes) {
       const item = (await known()).snapshots.get(record.id),
         plant = item && (await findPlant(item.plantId));
       if (!plant) throw new Error('Der Sicherungsstand wurde nicht gefunden.');
@@ -601,14 +676,14 @@
           previous = await readJson(path);
         if (revision !== undefined && (previous.revision || 1) !== revision) throw new ConflictError();
         const next = (previous.revision || 1) + 1,
-          {pdfBytes, projectId, snapshotOf: original, automaticSnapshotAt, ...saved} = record;
-        await writeJson(path, {
-          ...saved,
-          id: item.plantId,
-          pdfFile: previous.pdfFile,
-          revision: next,
-          updatedAt: now()
-        });
+          {pdfBytes: skipped, projectId, snapshotOf: original, automaticSnapshotAt, ...saved} = record;
+        await writeJson(
+          path,
+          withPlan(
+            {...saved, id: item.plantId, pdfFile: previous.pdfFile, revision: next, updatedAt: now()},
+            await planFor(record.pdfKey, {pdfBytes, stored: previous})
+          )
+        );
         return next;
       });
     }
@@ -629,17 +704,26 @@
         }
         contents.set(id, {revision: record.revision, text: content(record)});
       }
+      const {vorgang, pdfBase64, pdfEingebettet, ...saved} = record;
+      let pdfBytes = null;
+      const embedded = embeddedIn(record);
+      if (embedded)
+        try {
+          pdfBytes = planBytes(embedded);
+          keepPlanText(record.pdfKey, embedded);
+        } catch (error) {
+          console.warn('Der eingebettete Grundriss ist beschädigt.', error);
+        }
       const plan =
+        !pdfBytes &&
         record.pdfKey &&
         (index.plans.get(record.pdfKey) || (record.pdfFile && `${parentOf(plant.dir)}/${PLANS}/${record.pdfFile}`));
-      let pdfBytes = null;
       if (plan)
         try {
           pdfBytes = (await backend.read(plan)).slice().buffer;
         } catch {
           throw new Error(`Der Grundriss „${lastOf(plan)}“ fehlt im Projektordner.`);
         }
-      const {vorgang, ...saved} = record;
       return {
         ...saved,
         ...(snapshot && {...snapshotOf(snapshot), revision: record.revision || 1}),
@@ -656,13 +740,18 @@
         await assertFree(plant);
         const header = await readJson(`${plant.dir}/anlage.json`),
           record = await readJson(`${plant.dir}/${header.datei}`),
-          next = {
-            ...(await change(record, plant, lock)),
-            vorgang: null,
-            revision: header.revision + 1,
-            updatedAt: now()
-          };
-        await writePlant(plant, next, headerOf(next, header.datei));
+          // Eine von Hand abgelegte Projektdatei nennt keinen Planschlüssel und behält ihren Grundriss trotzdem.
+          text = record.pdfKey ? await planFor(record.pdfKey, {stored: record}) : embeddedIn(record),
+          next = withPlan(
+            {
+              ...(await change(record, plant, lock)),
+              vorgang: null,
+              revision: header.revision + 1,
+              updatedAt: now()
+            },
+            text
+          );
+        await writePlant(plant, next, header.datei);
         return next.revision;
       });
     }
@@ -671,6 +760,8 @@
       shared: true,
       // Über das Netz lohnt es sich, schnelle Folgen von Änderungen zusammenzufassen.
       saveDelay: 1200,
+      // Mit Grundriss geht bei jedem Speichern auch der Plan über das Netz. Lokal gesichert ist die Änderung sofort.
+      planSaveDelay: 4000,
       async connect(path, {create: fresh = false} = {}) {
         await backend.open(path, fresh);
         index = null;
@@ -838,7 +929,9 @@
         const target = await plantDirectory(projectId),
           revision = await modify(id, async (record, plant, lock) => {
             const next = {...record, name: name || record.name},
-              pdfFile = await placePlan(record, target, null);
+              // Wurde die abgelegte PDF gelöscht, entsteht sie aus dem eingebetteten Plan neu.
+              text = index.plans.has(record.pdfKey) ? null : embeddedIn(record),
+              pdfFile = await placePlan(record, target, text && planBytes(text));
             plant.dir = await moveDirectory(plant.dir, target, safeName(next.name, 'Rohrnetz'));
             plant.projectId = projectId;
             lock.path = lockOf(plant);
@@ -851,7 +944,7 @@
         const plant = await findPlant(id);
         if (!plant) throw new Error('Projekt wurde nicht gefunden.');
         await withLock(lockOf(plant), () =>
-          writeSnapshot(plant, plant.value, now(), '', path => backend.copy(`${plant.dir}/${plant.value.datei}`, path))
+          writeSnapshot(plant, plant.value, now(), '', path => copyState(plant, plant.value, path))
         );
         outdated();
       },
@@ -952,14 +1045,20 @@
           const placed = await findPlant(plant.id);
           for (const item of source.plants.filter(entry => entry.snapshotOf === plant.id)) {
             const {
-              pdfBytes: skipped,
+              pdfBytes: ownPlan,
               snapshotOf: from,
               automaticSnapshotAt: at,
               projectId,
               ...stand
             } = await local.get(item.id);
             await writeSnapshot(placed, placed.value, item.updatedAt || now(), at ? AUTOMATIC : '', path =>
-              writeJson(path, {...stand, id: plant.id, pdfFile: placed.value.pdfFile, revision: 1})
+              writeJson(
+                path,
+                withPlan(
+                  {...stand, id: plant.id, pdfFile: placed.value.pdfFile, revision: 1},
+                  ownPlan && planText(ownPlan)
+                )
+              )
             );
           }
           result.copied++;
