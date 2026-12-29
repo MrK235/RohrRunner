@@ -3,6 +3,7 @@
   'use strict';
   function create({
     getProject,
+    getDetails = () => ({title: getProject().name || 'Neues Rohrnetz'}),
     catalog,
     version,
     resultEdgeOrder,
@@ -26,9 +27,24 @@
         pad = n => String(n).padStart(2, '0');
       return `${pad(now.getDate())}.${pad(now.getMonth() + 1)}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
     };
+    // Angaben zu Kunde und Projekt erscheinen nur, soweit sie erfasst sind.
+    const csvDetails = () => {
+      const details = getDetails();
+      return [
+        ['Kunde', details.customer],
+        ['Kundennummer', details.customerNumber],
+        ['Projekt', details.name || details.title],
+        ['Projektnummer', details.number],
+        ['Standort', details.city],
+        ['Anlage', details.plant],
+        ['Bearbeiter', details.person]
+      ]
+        .filter(([, value]) => value)
+        .map(([name, value]) => [name, csvSafeLabel(value)]);
+    };
     const csvHead = title => [
       [title],
-      ['Projekt', csvSafeLabel(getProject().name || 'Neues Rohrnetz')],
+      ...csvDetails(),
       ['Stand', csvStamp()],
       ['Programm', `RohrRunner ${version()}`.trim()],
       [

@@ -91,6 +91,8 @@ export async function openApp(session, { width = 1440, height = 900, person = { 
     // Der Fokus wechselt kurz verzögert auf die Zeichenfläche; vorher getippter Text ginge dorthin.
     async newProject() {
       await app.click('#overviewNew');
+      await page.waitForSelector('#projectForm[open]');
+      await app.click('#formEmpty');
       await page.waitForFunction(() => document.querySelector('#overview[hidden]') && document.activeElement.id === 'stage');
     },
     async field(selector, value) {

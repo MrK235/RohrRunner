@@ -6,7 +6,7 @@
   // tools: sourceBytes, edgePoints, riserMarkers, layoutLabels, format, calculationRows, materialRows, settingText
   async function create(state, tools) {
     if (!root.PDFLib) throw new Error('PDF-Erstellung ist nicht verfügbar.');
-    const {project, renderViewport, pdfPage, version} = state,
+    const {project, renderViewport, pdfPage, version, details = {title: state.project.name}} = state,
       {sourceBytes, edgePoints, layoutLabels, format} = tools;
     const {PDFDocument, rgb, StandardFonts} = root.PDFLib,
       vw = renderViewport?.width || 1200,
@@ -16,7 +16,12 @@
     const doc = await PDFDocument.create(),
       font = await doc.embedFont(StandardFonts.Helvetica),
       bold = await doc.embedFont(StandardFonts.HelveticaBold);
-    doc.setTitle(`${project.name || 'Rohrnetz'} · ${isReport ? 'Berechnung' : 'Rohrnetz'}`);
+    const title = details.title || 'Rohrnetz',
+      // Zweite Zeile des Schriftfelds; ohne Kundenzuordnung entfällt sie.
+      belongs = [details.customer, details.city, details.plant && `Anlage ${details.plant}`]
+        .filter(Boolean)
+        .join(' · ');
+    doc.setTitle(`${[title, details.plant].filter(Boolean).join(' · ')} · ${isReport ? 'Berechnung' : 'Rohrnetz'}`);
     doc.setCreator('RohrRunner');
     doc.setProducer('RohrRunner');
     // Helvetica kennt nur WinAnsi. Andere lateinische Buchstaben verlieren ihr Zusatzzeichen (ź wird z),
@@ -106,7 +111,7 @@
         pageW = landscape ? 1190.55 : 841.89,
         pageH = landscape ? 841.89 : 1190.55;
       const margin = 28,
-        footer = 62,
+        footer = belongs || details.person ? 74 : 62,
         area = {x: margin, y: margin + footer, w: pageW - 2 * margin, h: pageH - 2 * margin - footer},
         s = Math.min(area.w / bw, area.h / bh);
       const ox = area.x + (area.w - bw * s) / 2,
@@ -222,11 +227,22 @@
         thickness: 0.6,
         color: rgb(0.78, 0.83, 0.85)
       });
-      page.drawText(safe(project.name || 'Rohrnetz'), {x: margin, y: top - 12, size: 12, font: bold, color: ink});
+      const legendX = pageW / 2 - 90,
+        // Lange Angaben enden vor der Legende.
+        fitted = (text, size, face) => {
+          let shown = safe(text);
+          if (face.widthOfTextAtSize(shown, size) <= legendX - margin - 14) return shown;
+          while (shown.length > 1 && face.widthOfTextAtSize(`${shown}...`, size) > legendX - margin - 14)
+            shown = shown.slice(0, -1);
+          return `${shown.trimEnd()}...`;
+        },
+        shift = belongs ? 12 : 0;
+      page.drawText(fitted(title, 12, bold), {x: margin, y: top - 12, size: 12, font: bold, color: ink});
+      if (belongs) page.drawText(fitted(belongs, 8.5, font), {x: margin, y: top - 25, size: 8.5, font, color: ink});
       const load = result ? ` · Gesamtleistung ${format(result.totalCoolingKW, 1)} kW` : '';
       page.drawText(safe(`Rohrnetz${hasBackground ? ' mit Grundriss' : ''} · ${medium}${load}`), {
         x: margin,
-        y: top - 26,
+        y: top - 26 - shift,
         size: 8.5,
         font,
         color: ink
@@ -239,9 +255,8 @@
               : 'Berechnung: Hinweise prüfen'
             : 'Ohne aktuelle Berechnung – Rohrgrößen nicht ausgewiesen'
         ),
-        {x: margin, y: top - 38, size: 8, font, color: muted}
+        {x: margin, y: top - 38 - shift, size: 8, font, color: muted}
       );
-      const legendX = pageW / 2 - 90;
       [
         ['Start', pipe, 5],
         ['Kühlstelle', rgb(0.13, 0.58, 0.72), 3.8],
@@ -286,6 +301,7 @@
           ? `Maßstab ca. 1:${ratio >= 1000 ? Math.round(ratio / 10) * 10 : Math.round(ratio)} (A3)`
           : 'Maßstab: nicht kalibriert';
       [
+        ...(details.person ? [[`Bearbeiter ${details.person}`, font, ink]] : []),
         [`Stand ${stamp}`, font, ink],
         [ratioText, font, ink],
         [`RohrRunner ${version}`.trim(), font, muted],
@@ -352,7 +368,7 @@
     const newSheet = () => {
       sheet = doc.addPage([A4.w, A4.h]);
       reportPages.push(sheet);
-      const name = wrap(project.name || 'Rohrnetz', contentW - 110, 10, bold);
+      const name = wrap([title, details.plant].filter(Boolean).join(' · '), contentW - 110, 10, bold);
       write(name.length > 1 ? `${name[0]} ...` : name[0], A4.x, A4.h - 44, 10, {face: bold});
       write('Berechnungsbericht', A4.x, A4.h - 44, 8.5, {color: muted, align: 'right', w: contentW});
       line(A4.x, A4.w - A4.x, A4.h - 52, rule, 0.6);
@@ -613,6 +629,23 @@
     y -= 34;
     write(`Rohrnetz · ${medium} · Stand ${stamp}`, A4.x, y - 6, 9, {color: muted});
     y -= 24;
+    if (details.customer)
+      pairs(
+        'Projekt',
+        [
+          ['Kunde', details.customer],
+          ['Kundennummer', details.customerNumber],
+          ['Projekt', details.name],
+          ['Projektnummer', details.number],
+          ['Standort', details.city],
+          ['Anlage', details.plant],
+          ['Bearbeiter', details.person]
+        ].filter(([, text]) => text)
+      );
+    else if (details.person) {
+      write(`Bearbeiter ${details.person}`, A4.x, y + 5, 9, {color: muted});
+      y -= 8;
+    }
     const connected = endpoints.reduce((sum, node) => sum + (Number(node.coolingKW) || 0), 0),
       overview = section(calculation, 'Ergebnisübersicht'),
       statusText = !result

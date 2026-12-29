@@ -136,3 +136,28 @@ test('Plan-PDF benennt gedrehte Grundrisse, Kälteträger und fremde Buchstaben 
   assert.ok((await texts({ part: 'report', mode: 'secondary' })).flat().some(text => text.includes('Kälteträgerkreis · Wasser')));
   assert.ok((await texts({ name: 'Łódź Çeşme ≥ 5 北' })).at(-1).includes('Lódz Çesme >= 5 ?'));
 });
+
+test('Schriftfeld und Bericht nennen Kunde, Projekt, Anlage und Bearbeiter; lange Angaben enden vor der Legende', async () => {
+  const texts = async (part, details) => {
+    const pages = [], font = { widthOfTextAtSize: (text, size) => text.length * size * .5 };
+    const doc = { addPage(size) { const page = { size, text: [], drawText(text, options) { this.text.push({ text, ...options }); }, drawLine() {}, drawRectangle() {}, drawCircle() {}, drawPage() {} }; pages.push(page); return page; }, embedFont: async () => font, setTitle(title) { doc.title = title; }, setCreator() {}, setProducer() {}, save: async () => new Uint8Array([1]) };
+    const context = createContext({ window: { PDFLib: { PDFDocument: { create: async () => doc }, StandardFonts: {}, rgb: () => 0 } } });
+    runInContext(pdfSource, context);
+    await context.window.RohrRunnerPlanPdf.create({ part, details, project: { name: 'NK-Verbund', nodes: [{ id: 'a', name: 'Start', type: 'start', x: 1, y: 1 }], edges: [], settings: {} } }, { edgePoints: item => item.points, riserMarkers: () => [], format: String, layoutLabels: () => ({ annotations: [], nodeLabels: new Map(), dimensionEntries: [] }) });
+    return { title: doc.title, page: pages[0], list: pages.flatMap(page => page.text.map(item => item.text)) };
+  };
+  const details = { title: '2026-014 Umbau Filiale Nord', name: 'Umbau Filiale Nord', number: '2026-014', plant: 'NK-Verbund', customer: 'Musterkauf Handels KG', customerNumber: '', city: 'Musterstadt', person: 'Lena Brandt' };
+  const plan = await texts('plan', details);
+  assert.equal(plan.title, '2026-014 Umbau Filiale Nord · NK-Verbund · Rohrnetz');
+  for (const text of ['2026-014 Umbau Filiale Nord', 'Musterkauf Handels KG · Musterstadt · Anlage NK-Verbund', 'Bearbeiter Lena Brandt']) assert.ok(plan.list.includes(text), text);
+  assert.ok(plan.page.text.every(item => item.y > 28), 'alles bleibt über dem Seitenrand');
+  const footer = plan.page.text.filter(item => item.x === 28).map(item => item.y);
+  assert.equal(new Set(footer).size, footer.length, 'keine Zeile überdeckt eine andere');
+  const long = await texts('plan', { ...details, customer: 'Kunde '.repeat(60) }), legend = long.page.size[0] / 2 - 90;
+  assert.ok(long.page.text.filter(item => item.x === 28).every(item => item.x + item.text.length * item.size * .5 <= legend), 'Kunde ragt nicht in die Legende');
+  const report = await texts('report', details);
+  for (const text of ['Kunde', 'Musterkauf Handels KG', 'Projektnummer', '2026-014', 'Bearbeiter', 'Lena Brandt']) assert.ok(report.list.includes(text), text);
+  assert.ok(!report.list.includes('Kundennummer'), 'fehlende Angaben entfallen');
+  const plain = await texts('plan', { title: 'NK-Verbund', person: '' });
+  assert.ok(plain.list.includes('NK-Verbund') && !plain.list.some(text => /Anlage|Bearbeiter/.test(text)), 'ohne Zuordnung bleibt das Schriftfeld wie bisher');
+});

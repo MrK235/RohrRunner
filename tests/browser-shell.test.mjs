@@ -190,7 +190,7 @@ test('Projekt- und PDF-Import haben Größen- und Komplexitätsgrenzen', async (
   assert.throws(()=>validate({version:1,nodes:Array(3001),edges:[]}),/zu viele Knoten/);
   assert.throws(()=>validate({version:1,nodes:[],edges:Array(5001)}),/zu viele/);
   assert.throws(()=>validate({version:1,nodes:[],edges:[],pdfBase64:'a'.repeat(Math.ceil(25*1024*1024/3)*4+1)}),/Eingebettetes PDF/);
-  const pdf=app.slice(app.indexOf('async function importPdfFile('),app.indexOf('  async function openPdfFile(')).trim();
+  const pdf=app.slice(app.indexOf('async function importPdfFile('),app.indexOf('  const openPdfFile=')).trim();
   const importPdf=runInNewContext(`(${pdf})`,{MAX_PDF_BYTES:25*1024*1024});
   await assert.rejects(importPdf({size:25*1024*1024+1,arrayBuffer:()=>{throw new Error('PDF wurde geladen')}}),/PDF ist zu groß/);
   assert.match(app,/if\(file\.size>\(packed\?MAX_PACKAGE_BYTES:MAX_PROJECT_BYTES\)\)throw Error/);
@@ -210,7 +210,7 @@ const switchHarness=(app,overrides={})=>{
   const nodes={calculate:{disabled:true,innerHTML:''},projectName:{value:'Alt'},pageLabel:{textContent:''},emptyState:block(),
     results:block(),materials:block(),issues:block(),resultNotices:block(),calculationError:block(),exportCsv:block(),exportMaterialsCsv:block()};
   const ctx={clearInterval:()=>{},clearTimeout:()=>{},cancelAnimationFrame:()=>{},scheduleSave:{timer:0},pending:new Map([[3,{}]]),$:id=>nodes[id],
-    store:{get:async id=>id==='new'?{id:'new',settings:{},nodes:[],edges:[],revision:4}:null},revisions:new Map(),channel:null,windowId:'w',hideOverview(){},focusStage(){},clearConflict(){},uid:()=>'pdf-1',currentPdfState:()=>({}),persistProject:async()=>{},
+    store:{get:async id=>id==='new'?{id:'new',settings:{},nodes:[],edges:[],revision:4}:null},revisions:new Map(),channel:null,windowId:'w',hideOverview(){},focusStage(){},assignment:null,syncAssignment(){},conflictId:null,clearConflict(){},uid:()=>'pdf-1',currentPdfState:()=>({}),persistProject:async()=>{},
     canvas:{},zoomFrame:0,migrateTerminalRisers:()=>{},defaults:{},document:{querySelector:()=>null},renderAll:()=>{},updateScale:()=>{},fitSurface:()=>{},
     settingsFromUI:()=>({}),showResult:()=>{},clearResultsView:()=>{nodes.results.dataset.hasResult='';nodes.results.innerHTML='Berechnung starten'},
     invalidate:()=>{},syncCsvButtons:()=>{},localStorage:{setItem:()=>{}},notifyError:message=>{ctx.error=message},updateHistoryButtons:()=>{},setProjectName:name=>{nodes.projectName.value=name},applySettingsToUI:()=>{},releasePdfStates:()=>{},...overrides};
@@ -226,7 +226,7 @@ test('Projektwechsel verwirft laufende Berechnungen und Undo aus anderen Projekt
   assert.equal(ctx.pending.size,0);assert.equal(nodes.calculate.disabled,false);
   assert.equal(nodes.results.dataset.hasResult,'');assert.match(nodes.results.innerHTML,/Berechnung starten/);
   assert.match(app,/data=await readProjectFile\(file\)\}catch\(err\)\{notifyError\('Projekt konnte nicht geöffnet werden: /);
-  assert.match(app,/await switchProject\(next,\{saved:replace,bytes:data\.pdfBase64/);
+  assert.match(app,/await switchProject\(next,\{assigned:[^{}]*,saved:replace,bytes:data\.pdfBase64/);
 });
 
 test('Später Fehler beim Projektwechsel stellt das vorherige Projekt vollständig wieder her', async () => {

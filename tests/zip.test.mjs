@@ -72,6 +72,8 @@ test('Projektpaket enthält die vollständige Projektdatei und beide PDF', async
       project: { name: 'Testnetz' },
       $: () => ({ value: 'Testnetz' }),
       safeName: name => name,
+      fileBase: name => name,
+      assignment: null,
       projectFile: async () => JSON.stringify(savedProject),
       calculationCsv: () => 'Berechnung',
       materialCsv: () => 'Material',

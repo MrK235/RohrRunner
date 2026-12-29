@@ -121,12 +121,13 @@ test('Oberfläche im Browser', { concurrency: parallel(4) }, async t => {
       await app.click('#toastClose');
       assert.equal(await app.count('#toast:popover-open'), 0);
     }),
-    sub('Rückfrage zu „Neues Projekt“ zeigt nur beschriftete Knöpfe', async app => {
+    sub('Rückfragen zeigen nur beschriftete Knöpfe', async app => {
       await app.sample();
-      await app.click('#resetProject');
+      await app.projectList();
+      await app.click('#overviewDetails [data-project-action="delete"]');
       await app.page.waitForSelector('#confirmDialog[open]');
       const labels = await app.page.$$eval('#confirmDialog .dialog-actions button', buttons => buttons.filter(button => button.offsetWidth).map(button => button.textContent));
-      assert.deepEqual(labels, ['Abbrechen', 'Neues Projekt starten']);
+      assert.deepEqual(labels, ['Abbrechen', 'Dauerhaft löschen']);
     }),
     sub('lange Listen folgen der Auswahl im Plan', async app => {
       await app.newProject();

@@ -6,18 +6,8 @@
   const LOOSE_STATUS = 'Nicht zugeordnet',
     STATUS_ORDER = [...Model.STATUS, LOOSE_STATUS],
     DONE = 'Abgeschlossen';
-  const UMLAUTS = {ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss'};
-  const plainChar = char => char.normalize('NFD').replace(/\p{M}/gu, '');
-  // „kühl“, „kuehl“ und „kuhl“ sollen dasselbe finden; deshalb gibt es jede Angabe in zwei Schreibweisen.
-  const FOLDS = [char => UMLAUTS[char] ?? plainChar(char), plainChar];
-  const letters = text => [...String(text || '').normalize('NFC')];
-  const fold = (text, how) =>
-    letters(text)
-      .map(char => how(char.toLowerCase()))
-      .join('');
-  const foldBoth = text => FOLDS.map(how => fold(text, how));
+  const {FOLDS, letters, foldBoth, matches} = Model;
   const queryWords = query => query.trim().split(/\s+/).filter(Boolean).map(foldBoth);
-  const matches = (folded, word) => folded.some((text, i) => text.includes(word[i]));
 
   // Zerlegt einen Text in Abschnitte mit und ohne Treffer.
   function mark(text, words) {
@@ -116,6 +106,7 @@
           name,
           number: project?.number || '',
           city: project?.city || '',
+          project: customer ? project : null,
           customer: customer && project ? customer : null,
           person,
           status,
@@ -199,8 +190,9 @@
   const marked = (text, words) => mark(text, words).map(part => (part.hit ? el('mark', {}, part.text) : part.text));
 
   /* Verbindet die Übersicht mit der Oberfläche.
-     load liefert den Bestand, helpers die Beschriftungen, act führt open, snapshot, export, rename und delete aus. */
-  function create({load, helpers, act, people, me, currentId}) {
+     load liefert den Bestand, helpers die Beschriftungen, act führt open, snapshot, export, rename und delete an
+     einem Rohrnetz aus, manage die Dialoge zu Kunden und Projekten. */
+  function create({load, helpers, act, manage, people, me, currentId}) {
     const $ = id => root.document.getElementById(id),
       state = {query: '', filter: {type: 'all'}, group: 'customer', done: false, selected: null, renaming: null};
     let entries = [],
@@ -213,7 +205,7 @@
       const focused = container.contains(root.document.activeElement)
         ? root.document.activeElement.dataset.focusKey
         : undefined;
-      container.replaceChildren(...children);
+      container.replaceChildren(...children.filter(Boolean));
       if (focused)
         [...container.querySelectorAll('[data-focus-key]')].find(item => item.dataset.focusKey === focused)?.focus();
     }
@@ -342,6 +334,8 @@
         el('td', {class: 'overview-changed'}, changedText(entry.changed))
       );
     }
+    const link = (label, key, onclick) =>
+      el('button', {type: 'button', class: 'overview-link', 'data-focus-key': key, onclick}, label);
     const HEADERS = ['Nummer', 'Projekt', 'Anlagen', 'Bearbeiter', 'Status', 'Geändert'];
     function drawList() {
       const sections = shown.groups.map(group =>
@@ -358,7 +352,14 @@
               [group.customer?.number, group.customer?.city, count(group.rows.length, 'Projekt', 'Projekte')]
                 .filter(Boolean)
                 .join(' · ')
-            )
+            ),
+            group.customer &&
+              el(
+                'div',
+                {class: 'overview-links'},
+                link('Kunde bearbeiten', `customer:${group.customer.id}`, () => manage('customer', group.customer)),
+                link('Projekt anlegen', `new:${group.customer.id}`, () => manage('create', {customer: group.customer}))
+              )
           ),
           el(
             'table',
@@ -402,6 +403,7 @@
       ['snapshot', 'Stand sichern'],
       ['export', 'Exportieren'],
       ['rename', 'Umbenennen'],
+      ['move', 'Verschieben'],
       ['delete', 'Löschen']
     ];
     // Zeile mit Aktionen eines Rohrnetzes oder Sicherungsstands; beim Umbenennen steht dort das Eingabefeld.
@@ -447,7 +449,10 @@
       return el(
         'div',
         {class: 'overview-actions'},
-        ACTIONS.filter(([action]) => !(isSnapshot && action === 'snapshot')).map(([action, label]) =>
+        ACTIONS.filter(
+          ([action]) =>
+            !(isSnapshot && ['snapshot', 'move'].includes(action)) && !(action === 'move' && !selectedEntry()?.project)
+        ).map(([action, label]) =>
           el(
             'button',
             {
@@ -457,6 +462,7 @@
               'data-focus-key': `${action}:${record.id}`,
               title: action === 'export' ? 'Nur die .rohrrunner-Projektdatei exportieren' : null,
               onclick: () => {
+                if (action === 'move') return manage('assign', {record});
                 if (action !== 'rename') return act(action, record);
                 state.renaming = record.id;
                 drawDetails();
@@ -568,8 +574,44 @@
           {},
           data.map(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])
         ),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary',
+            'data-focus-key': 'edit',
+            onclick: () =>
+              entry.project
+                ? manage('edit', {project: entry.project})
+                : manage('assign', {record: entry.plants[0].record})
+          },
+          entry.project ? 'Angaben bearbeiten' : 'Kunde zuordnen'
+        ),
         el('h3', {class: 'eyebrow'}, entry.plants.length === 1 ? 'Anlage' : 'Anlagen'),
-        ...entry.plants.map(plantCard)
+        ...entry.plants.map(plantCard),
+        entry.project &&
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'overview-add',
+              'data-focus-key': 'add',
+              onclick: () => manage('plant', {project: entry.project})
+            },
+            'Anlage hinzufügen'
+          ),
+        entry.project &&
+          !entry.plants.length &&
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'secondary',
+              'data-focus-key': 'remove',
+              onclick: () => manage('remove', {project: entry.project})
+            },
+            'Leeres Projekt löschen'
+          )
       ]);
     }
     const focusKey = key =>
@@ -591,6 +633,7 @@
           ? customers.find(customer => customer.id === filter.id)?.name
           : [...people(), ...entries.map(entry => entry.person)].find(person => person?.id === filter.id)?.name) ||
         'Projekte';
+      $('overviewCustomer').hidden = filter.type !== 'customer';
       $('overviewSummary').textContent =
         count(shown.projects, 'Projekt', 'Projekte') +
         (shown.customers ? ` bei ${count(shown.customers, 'Kunden', 'Kunden')}` : '');
@@ -627,13 +670,14 @@
       $('overviewSearch').focus();
     }
     // Liest den Bestand neu; bei schnell aufeinanderfolgenden Aufrufen zählt der letzte.
-    async function refresh() {
+    async function refresh(selectKey = null) {
       const run = ++loading;
       try {
         const inventory = await load();
         if (run !== loading) return;
         customers = [...inventory.customers].sort((a, b) => a.name.localeCompare(b.name, 'de', {numeric: true}));
         entries = index(inventory, helpers);
+        if (selectKey) state.selected = selectKey;
         render();
       } catch (error) {
         console.error(error);
@@ -675,8 +719,13 @@
         state.group = button.dataset.group;
         render();
       };
+    const filteredCustomer = () =>
+      state.filter.type === 'customer' ? customers.find(customer => customer.id === state.filter.id) || null : null;
+    $('overviewCustomer').onclick = () => manage('customer', filteredCustomer());
     return {
       refresh,
+      // Kunde, auf den die Übersicht gerade eingegrenzt ist; ein neues Projekt gehört vermutlich zu ihm.
+      customer: filteredCustomer,
       // Beim Öffnen stehen Suche, Filter und Auswahl wieder auf Anfang; die Gruppierung bleibt.
       open() {
         Object.assign(state, {query: '', filter: {type: 'all'}, renaming: null, selected: null});

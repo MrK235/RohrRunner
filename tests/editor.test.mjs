@@ -210,7 +210,7 @@ test('eine von PDF.js abgelöste PDF wird vor dem Projektexport wiederhergestell
   const original = Uint8Array.from(fixture).buffer;
   const detached = original.slice(0);
   structuredClone(detached, { transfer: [detached] });
-  const sandbox = { pdfBytes: detached, pdf: { getData: async () => new Uint8Array(original) }, pdfName: 'fixture.pdf', project: { nodes: [], edges: [] }, $: () => ({ value: 'Testnetz' }), settingsFromUI: () => ({}), btoa };
+  const sandbox = { pdfBytes: detached, pdf: { getData: async () => new Uint8Array(original) }, pdfName: 'fixture.pdf', project: { nodes: [], edges: [] }, $: () => ({ value: 'Testnetz' }), settingsFromUI: () => ({}), btoa, assignment: null, knownPerson: person => person || null };
   runInContext(`${base64}\n${helper}\n${serializer}\nglobalThis.recoverPdf=projectPdfBytes;globalThis.serialize=projectFile`, createContext(sandbox));
   const recovered = await sandbox.recoverPdf();
   assert.equal(Buffer.compare(Buffer.from(recovered), fixture), 0);
@@ -372,7 +372,7 @@ test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente
   for(const [label,key] of [['Druckverlust SL max.','suctionLimitK'],['Druckverlust FL max.','liquidLimitK'],['Sauggasgeschwindigkeit max.','maxVelocityMS']])
     assert.ok(html.includes(`<label>${label}<span class="field-unit"><input data-setting="${key}"`),`${label}: Beschriftung`);
   assert.doesNotMatch(app, /window\.(?:confirm|prompt)\(/);
-  assert.match(app, /\$\('resetProject'\)\.onclick=\(\)=>resetProject\(\)/);
+  assert.match(app, /\$\('resetProject'\)\.onclick=\(\)=>manageStock\('create'\)/);
   assert.match(read('src/project-overview.js'), /project-rename/);
   assert.doesNotMatch(html, /id="downloadProject"/);
   assert.match(html, /src="src\/zip\.js"/);
@@ -388,7 +388,7 @@ test('UI-Verträge decken Dialoge, Kalibrierung und alle referenzierten Elemente
   assert.deepEqual(missing, [], `Fehlende UI-Elemente: ${missing.join(', ')}`);
 
   const dialogs = [...html.matchAll(/<dialog\b[\s\S]*?<\/dialog>/g)].map(match => match[0]);
-  assert.equal(dialogs.length, 5);
+  assert.equal(dialogs.length, 7);
   for (const dialog of dialogs) {
     for (const button of dialog.matchAll(/<button\b([^>]*)>/g)) {
       assert.match(button[1], /\btype="(?:button|submit)"/, `Dialogbutton ohne expliziten Typ: ${button[0]}`);

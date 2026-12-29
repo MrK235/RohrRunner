@@ -1,6 +1,6 @@
 # Plan: Erweiterte Projektverwaltung
 
-Stand: 29. Dezember 2026. Die Schritte 1 und 2 sind umgesetzt, die Schritte 3 bis 7 stehen aus.
+Stand: 29. Dezember 2026. Die Schritte 1 bis 3 sind umgesetzt, die Schritte 4 bis 7 stehen aus.
 
 ## Ziel
 
@@ -146,7 +146,7 @@ Empfehlung: Der gemeinsame Ordner kommt in die Desktop-App. Die Browserversion e
 Das [optische Konzept](https://claude.ai/artifact/Cpv6KbQE4FkgsrmHx6DatW) ist zunächst nur für den Ersteller sichtbar.
 
 1. **Projektübersicht** ersetzt Startdialog und Projektdialog. Links Kunden, Bearbeiter und Filter, in der Mitte die Projekte gruppiert nach Kunde, Bearbeiter oder Status, rechts Angaben und Anlagen des gewählten Projekts. Anlagen öffnen sich direkt aus der Liste. Innerhalb einer Gruppe steht das zuletzt geänderte Projekt oben. Sicherungsstände stehen bei ihrer Anlage. Unter 1180 px Breite erscheint die rechte Spalte als Einblendung.
-2. **Neues Projekt** fragt Kunde, Projekt, Nummer, Standort, Bearbeiter und erste Anlage ab. Pflicht sind nur Kunde und Projekt; der eigene Name ist als Bearbeiter voreingestellt.
+2. **Neues Projekt** fragt Kunde, Projekt, Nummer, Standort, Bearbeiter und erste Anlage ab. Pflicht sind nur Kunde und Projekt; der eigene Name ist als Bearbeiter voreingestellt. Trifft die Eingabe ein vorhandenes Projekt, kommt das Rohrnetz dort als weitere Anlage hinzu. „Ohne Angaben starten“ bleibt für schnelle Rechnungen möglich.
 3. **Editor-Kopfzeile** zeigt Kunde, Projekt und Anlage, den eigenen Namen mit Kürzel sowie Speicherort, Schreibschutz und Verbindungsstatus.
 4. **Einrichtung** erfasst zuerst den eigenen Namen, dann den Projektordner. Sie zeigt die dort erfassten Bearbeiter und übernimmt vorhandene Projekte.
 
@@ -154,7 +154,7 @@ PDF Rohrnetz, PDF Berechnung und CSV erhalten Kunde, Projekt, Nummer, Anlage und
 
 ## Bestehende Projekte
 
-Vorhandene Projekte bleiben unverändert erhalten und erscheinen unter „Ohne Kunde“. Technisch sind sie Anlagen ohne Projekt; das Projekt entsteht erst mit der Zuordnung. Ein Bearbeiter wird für sie nicht erfunden. Von dort lassen sie sich zuordnen. Beim Einrichten des Ordners werden sie kopiert, nicht verschoben. Ältere `.rohrrunner`-Dateien lassen sich weiterhin öffnen.
+Vorhandene Projekte bleiben unverändert erhalten und erscheinen unter „Ohne Kunde“. Technisch sind sie Anlagen ohne Projekt; das Projekt entsteht erst mit der Zuordnung. Ein Bearbeiter wird für sie nicht erfunden. Von dort oder aus der Kopfzeile lassen sie sich einem neuen oder vorhandenen Projekt zuordnen; Anlagen lassen sich später in ein anderes Projekt verschieben. Beim Einrichten des Ordners werden sie kopiert, nicht verschoben. Ältere `.rohrrunner`-Dateien lassen sich weiterhin öffnen.
 
 ## Umsetzung
 
@@ -162,7 +162,7 @@ Vorhandene Projekte bleiben unverändert erhalten und erscheinen unter „Ohne K
 | --- | --- | --- | --- |
 | 1 (erledigt) | Datenmodell, lokale Datenbank Version 3, Übernahme des Bestands, Name des Bearbeiters in der Installation | `src/project-store.js`, neues `src/project-model.js` | Alte Projekte erscheinen vollständig unter „Ohne Kunde“; der Name bleibt nach einem Neustart erhalten |
 | 2 (erledigt) | Übersicht mit Gruppierung und Suche | neues `src/project-overview.js`, `index.html`, `src/style.css`, `src/theme.css` | Suche und Gruppierung sind getestet, auch mit 500 synthetischen Projekten |
-| 3 | Neues Projekt, Angaben bearbeiten, Editor-Kopfzeile, Ausgaben | `src/app.js`, `src/plan-pdf.js`, `src/csv-export.js` | Angaben erscheinen in Editor, PDF und CSV |
+| 3 (erledigt) | Neues Projekt, Angaben bearbeiten, Editor-Kopfzeile, Ausgaben | neues `src/project-form.js`, `src/app.js`, `src/plan-pdf.js`, `src/csv-export.js` | Angaben erscheinen in Editor, PDF und CSV |
 | 4 | Vorschläge aus dem Grundriss | neues `src/pdf-title-block.js` | Synthetische Schriftfelder werden erkannt, Dateien ohne Text führen zu keinem Fehler |
 | 5 | Projektordner in der Desktop-App, Einrichtung und gemeinsame `bearbeiter.json` | `src-tauri/src/lib.rs`, neues `src/folder-store.js` | Zwei Installationen sehen denselben Bestand; gleichzeitiges Eintragen verliert keinen Bearbeiter |
 | 6 | Sperren, Ausfall des Netzlaufwerks, Konflikte | wie Schritt 5 | Gleichzeitiges Öffnen, Abbruch und Wiederverbinden verlieren in Tests keine Daten |

@@ -9,6 +9,18 @@
   const text = value => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, MAX_TEXT) : '');
   const kuerzelText = value => text(value).replace(/\s/g, '').toLocaleUpperCase('de-DE').slice(0, MAX_KUERZEL);
   const nameKey = value => text(value).normalize('NFC').toLocaleLowerCase('de-DE');
+  // „kühl“, „kuehl“ und „kuhl“ sollen dasselbe finden; deshalb gibt es jede Angabe in zwei Schreibweisen.
+  const UMLAUTS = {ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss'},
+    plainChar = char => char.normalize('NFD').replace(/\p{M}/gu, ''),
+    FOLDS = [char => UMLAUTS[char] ?? plainChar(char), plainChar],
+    letters = value => [...String(value || '').normalize('NFC')],
+    foldBoth = value =>
+      FOLDS.map(how =>
+        letters(value)
+          .map(char => how(char.toLowerCase()))
+          .join('')
+      ),
+    matches = (folded, word) => folded.some((value, i) => value.includes(word[i]));
   const byName = (a, b) => a.name.localeCompare(b.name, 'de', {numeric: true});
 
   // Schlägt aus dem Namen ein freies Kürzel vor: LB, bei Belegung LBR, LBRA, zuletzt mit Ziffer.
@@ -104,6 +116,81 @@
     };
   }
 
+  // Firmenname ohne Rechtsform, Satzzeichen und Schreibweise: „Müller GmbH & Co. KG“ und „Mueller“ sind gleich.
+  const LEGAL_FORMS = new Set([
+    'gmbh',
+    'mbh',
+    'ag',
+    'kg',
+    'kgaa',
+    'ohg',
+    'gbr',
+    'ug',
+    'se',
+    'eg',
+    'ek',
+    'ev',
+    'co',
+    'und'
+  ]);
+  function companyKey(name) {
+    const words = foldBoth(name)[0]
+      .replace(/\./g, '')
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(Boolean);
+    return words.filter(word => !LEGAL_FORMS.has(word)).join(' ') || words.join(' ');
+  }
+  // Findet einen Eintrag über seinen Namen oder seine Nummer.
+  const findEntry = (entries, value) =>
+    text(value)
+      ? entries.find(entry => nameKey(entry.name) === nameKey(value)) ||
+        entries.find(entry => entry.number && nameKey(entry.number) === nameKey(value)) ||
+        null
+      : null;
+  // Ähnliche Einträge für Vorschläge: gleicher Firmenname zuerst, sonst alle eingegebenen Wörter im Namen.
+  function similarEntries(entries, value, limit = 4) {
+    const key = companyKey(value),
+      words = text(value).split(' ').filter(Boolean).map(foldBoth);
+    if (text(value).length < 2) return [];
+    const rank = entry => {
+      if (companyKey(entry.name) === key) return 0;
+      const folded = foldBoth(`${entry.name}\n${entry.number || ''}`);
+      return words.every(word => matches(folded, word)) ? 1 : 2;
+    };
+    return entries
+      .map(entry => ({entry, rank: rank(entry)}))
+      .filter(item => item.rank < 2)
+      .sort((a, b) => a.rank - b.rank || byName(a.entry, b.entry))
+      .slice(0, limit)
+      .map(item => item.entry);
+  }
+  const projectTitle = project => [project.number, project.name].filter(Boolean).join(' ');
+  // Name für eine Anlage ohne eigene Bezeichnung.
+  function nextPlantName(names) {
+    const used = new Set(names.map(nameKey));
+    let number = 1;
+    while (used.has(nameKey(`Anlage ${number}`))) number++;
+    return `Anlage ${number}`;
+  }
+  // Bearbeiter dieser Installation und alle, die im Bestand vorkommen.
+  function peopleOf({projects = [], plants = []}, known = []) {
+    const people = new Map(known.map(person => [person.id, person]));
+    for (const {bearbeiter} of [...projects, ...plants])
+      if (bearbeiter && !people.has(bearbeiter.id)) people.set(bearbeiter.id, bearbeiter);
+    return [...people.values()].sort(byName);
+  }
+  // Kunde und Projekt für Projektdateien. IDs gelten nur im eigenen Bestand, der Kontakt bleibt im Haus.
+  const exportAssignment = ({customer, project}) => ({
+    customer: {name: customer.name, number: customer.number, city: customer.city},
+    project: {name: project.name, number: project.number, city: project.city, status: project.status}
+  });
+  function readAssignment(value) {
+    if (!text(value?.customer?.name) || !text(value?.project?.name)) return null;
+    const {id: customerId, contact, ...customer} = cleanCustomer({...value.customer, id: ''}),
+      {id, customerId: own, bearbeiter, ...project} = cleanProject({...value.project, id: '', customerId: 'x'});
+    return {customer, project};
+  }
+
   /* Ordnet den Bestand nach Kunde und Projekt. Anlagen ohne Projekt stehen je für sich unter „Ohne Kunde“, so
      auch alle Projekte aus früheren Versionen. Fehlt ein Verweisziel, geht nichts verloren: Der Eintrag erscheint
      ebenfalls dort. */
@@ -151,6 +238,18 @@
     withPerson,
     cleanCustomer,
     cleanProject,
+    FOLDS,
+    letters,
+    foldBoth,
+    matches,
+    companyKey,
+    findEntry,
+    similarEntries,
+    projectTitle,
+    nextPlantName,
+    peopleOf,
+    exportAssignment,
+    readAssignment,
     tree
   };
 })(typeof window !== 'undefined' ? window : globalThis);

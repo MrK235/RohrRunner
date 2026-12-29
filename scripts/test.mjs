@@ -45,6 +45,7 @@ function groupsFor(file) {
   if (file === 'src/worker.js' || file === 'src/worker-bundle.js' || file === 'scripts/build-worker-bundle.mjs') return ['engine', 'fast', 'rules', 'worker'];
   if (file === 'src/project-model.js') return ['model', 'overview', 'shell'];
   if (file === 'src/project-overview.js') return ['overview', 'editor', 'shell'];
+  if (file === 'src/project-form.js') return ['editor', 'shell'];
   if (file === 'src/zip.js') return ['zip'];
   if (['src/csv-export.js', 'src/plan-pdf.js', 'src/project-store.js'].includes(file)) return ['plan', 'shell', 'zip'];
   if (file.startsWith('tests/browser/')) return [];

@@ -151,6 +151,54 @@
           ['customerProjects', 'customers']
         );
       },
+      // Projekt und Kunde zu einer projectId; null, wenn eines davon fehlt.
+      async assignment(projectId) {
+        const tx = (await open()).transaction(['customerProjects', 'customers']),
+          project = await result(tx.objectStore('customerProjects').get(projectId)),
+          customer = project && (await result(tx.objectStore('customers').get(project.customerId)));
+        return customer ? {project, customer} : null;
+      },
+      // Ordnet ein Rohrnetz samt seinen Sicherungsständen einem Projekt zu und benennt es dabei auf Wunsch um.
+      assign: (id, projectId, {name = '', changedBy = null} = {}) =>
+        write(
+          async (records, projects) => {
+            const record = await result(records.get(id));
+            if (!record) throw new Error('Rohrnetz wurde nicht gefunden.');
+            if (!(await result(projects.count(projectId)))) throw new Error('Projekt wurde nicht gefunden.');
+            const revision = (record.revision || 0) + 1,
+              renamed = Boolean(name) && name !== record.name;
+            records.put({
+              ...record,
+              projectId,
+              name: name || record.name,
+              changedBy: renamed ? changedBy : record.changedBy || null,
+              revision,
+              updatedAt: now()
+            });
+            for (const snapshot of await result(records.index('snapshotOf').getAll(id)))
+              records.put({...snapshot, projectId});
+            return revision;
+          },
+          ['projects', 'customerProjects']
+        ),
+      removeProject: id =>
+        write(
+          async (projects, records) => {
+            if ((await result(records.getAll())).some(record => record.projectId === id))
+              throw new Error('Das Projekt enthält noch Anlagen.');
+            projects.delete(id);
+          },
+          ['customerProjects', 'projects']
+        ),
+      removeCustomer: id =>
+        write(
+          async (customers, projects) => {
+            if ((await result(projects.getAll())).some(project => project.customerId === id))
+              throw new Error('Der Kunde hat noch Projekte.');
+            customers.delete(id);
+          },
+          ['customers', 'customerProjects']
+        ),
       async get(id) {
         const tx = (await open()).transaction(['projects', 'pdfs']),
           record = await result(tx.objectStore('projects').get(id));

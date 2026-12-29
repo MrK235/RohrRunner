@@ -232,10 +232,11 @@
   }
   function restore(value, changed = true) {
     const state = JSON.parse(value),
-      {bearbeiter} = project;
+      {bearbeiter, projectId} = project;
     project = state.project;
-    // Der Bearbeiter ist keine Zeichenaktion und bleibt beim Rückgängigmachen stehen.
+    // Bearbeiter und Zuordnung sind keine Zeichenaktionen und bleiben beim Rückgängigmachen stehen.
     if (bearbeiter !== undefined) project.bearbeiter = bearbeiter;
+    project.projectId = projectId || null;
     selection = state.selection;
     multiSelection.clear();
     if (state.settings) applySettingsToUI(state.settings);
@@ -401,8 +402,45 @@
     box.replaceChildren(dot, ` ${text}`);
     box.title = text;
   }
-  // Ein geladener Plan zählt bereits als Inhalt, auch wenn noch kein Netz gezeichnet ist.
-  const nothingToSave = () => !projectHasBeenSaved && !project.nodes.length && !pdfBytes;
+  // Ein geladener Plan oder die Zuordnung zu einem Projekt zählt bereits als Inhalt, auch wenn noch kein Netz
+  // gezeichnet ist.
+  const nothingToSave = () => !projectHasBeenSaved && !project.nodes.length && !pdfBytes && !project.projectId;
+  // Projekt und Kunde des geöffneten Rohrnetzes; null, solange es keinem Kunden zugeordnet ist.
+  let assignment = null;
+  const knownPerson = person => personProfile.known.find(known => known.id === person?.id) || person || null;
+  function syncAssignment() {
+    const crumb = $('projectCrumb'),
+      label = assignment ? `${assignment.customer.name} / ${Model.projectTitle(assignment.project)}` : 'Kunde zuordnen';
+    crumb.textContent = label;
+    crumb.classList.toggle('assigned', Boolean(assignment));
+    crumb.closest('.project-title').classList.toggle('assigned', Boolean(assignment));
+    crumb.title = assignment ? `${label} · Angaben bearbeiten` : 'Dieses Rohrnetz einem Kunden und Projekt zuordnen';
+    $('projectName').setAttribute('aria-label', assignment ? 'Name der Anlage' : 'Projektname');
+  }
+  async function reloadAssignment() {
+    const {id, projectId} = project,
+      next = projectId ? await store.assignment(projectId) : null;
+    if (project.id !== id || project.projectId !== projectId) return;
+    assignment = next;
+    syncAssignment();
+  }
+  // Angaben für PDF, CSV und Dateinamen.
+  function projectDetails() {
+    const person = knownPerson(assignment?.project.bearbeiter || project.bearbeiter)?.name || '';
+    if (!assignment) return {title: project.name || 'Neues Rohrnetz', person};
+    const {customer, project: entry} = assignment;
+    return {
+      title: Model.projectTitle(entry),
+      plant: project.name,
+      customer: customer.name,
+      customerNumber: customer.number,
+      name: entry.name,
+      number: entry.number,
+      city: entry.city,
+      person
+    };
+  }
+  const fileBase = (name, assigned) => (assigned ? `${Model.projectTitle(assigned.project)} - ${name}` : name);
   function persistProject() {
     if (nothingToSave()) {
       setSaveState('idle');
@@ -511,6 +549,10 @@
   if (channel)
     channel.onmessage = ({data}) => {
       if (data?.windowId === windowId) return;
+      if (data?.type === 'stock') {
+        refreshOverview();
+        reloadAssignment();
+      }
       if (data?.type === 'saved') {
         refreshOverview();
         if (data.id === project.id && projectHasBeenSaved) showConflict();
@@ -592,9 +634,10 @@
       helpers: {
         mediumLabel,
         resultState,
-        person: person => personProfile.known.find(known => known.id === person.id) || person
+        person: knownPerson
       },
       act: manageProject,
+      manage: manageStock,
       people: () => personProfile.known,
       me: currentPerson,
       // Ein noch leeres neues Projekt ist nicht Teil des Bestands.
@@ -664,11 +707,20 @@
   }
   async function switchProject(
     next,
-    {saved = false, bytes = null, pdfLabel = '', storedPdfKey = null, name = '', storedResult = false} = {}
+    {
+      saved = false,
+      bytes = null,
+      pdfLabel = '',
+      storedPdfKey = null,
+      name = '',
+      storedResult = false,
+      assigned = null
+    } = {}
   ) {
     const prepared = bytes ? await preparePdfDocument(bytes) : null;
     const previous = {
       project,
+      assigned: assignment,
       saved: projectHasBeenSaved,
       history,
       future,
@@ -692,6 +744,8 @@
       cancelAnimationFrame(zoomFrame);
       zoomFrame = 0;
       project = state.project;
+      assignment = state.assigned;
+      syncAssignment();
       clearConflict();
       projectHasBeenSaved = state.saved;
       history = state.history;
@@ -725,6 +779,7 @@
     try {
       applyState({
         project: next,
+        assigned,
         saved,
         history: [],
         future: [],
@@ -758,6 +813,7 @@
     if (!record) throw new Error('Projekt wurde nicht gefunden.');
     const {pdfBytes: bytes, pdfName: label, pdfKey: key, revision, updatedAt, version, changedBy, ...next} = record;
     await switchProject(next, {
+      assigned: next.projectId ? await store.assignment(next.projectId) : null,
       saved: true,
       bytes: bytes ? new Uint8Array(bytes).buffer : null,
       pdfLabel: label || '',
@@ -768,13 +824,21 @@
     revisions.set(id, revision);
     channel?.postMessage({type: 'opened', id, windowId});
   }
+  // Sichert das geöffnete Rohrnetz, bevor ein anderes an seine Stelle tritt.
+  async function leaveProject() {
+    if (conflictId === project.id)
+      throw new Error(
+        'Es wurde in einem anderen Fenster geändert. Zuerst im Rohrnetz entscheiden, welcher Stand gilt.'
+      );
+    await persistProject();
+  }
   async function activateProject(id) {
     if (id === project.id) {
       hideOverview();
       return;
     }
     try {
-      if (projectHasBeenSaved) await persistProject();
+      await leaveProject();
     } catch (error) {
       notifyError('Aktuelles Projekt konnte nicht gespeichert werden; Wechsel abgebrochen. ' + (error?.message || ''));
       return;
@@ -4517,6 +4581,7 @@
       .trim() || '';
   const {calculationCsv, materialCsv} = RohrRunnerCsv.create({
     getProject: () => project,
+    getDetails: projectDetails,
     catalog: RohrKatalog,
     version: appVersion,
     resultEdgeOrder,
@@ -4533,7 +4598,7 @@
     try {
       const content = await build();
       if (!content) throw new Error('Zuerst das Netz berechnen.');
-      const name = safeName(baseName ?? project.name) + suffix,
+      const name = safeName(baseName ?? fileBase(project.name, assignment)) + suffix,
         outcome = await download(content, name, type);
       if (outcome) toast(`${label} ${outcome}: ${name}`);
       return Boolean(outcome);
@@ -4678,14 +4743,20 @@
     const bytes = await projectPdfBytes(),
       // Die Zuordnung zu einem Projekt gilt nur im eigenen Bestand.
       {projectId, ...saved} = project;
+    saved.bearbeiter = knownPerson(assignment?.project.bearbeiter || project.bearbeiter);
+    if (assignment) saved.assignment = Model.exportAssignment(assignment);
     return JSON.stringify(
       {version: 1, ...saved, pdfName, pdfBase64: bytes ? toBase64(new Uint8Array(bytes)) : null},
       null,
       2
     );
   }
-  function storedProjectFile(record) {
+  function storedProjectFile(record, assigned = null) {
     const {pdfBytes, pdfKey: key, revision, updatedAt, projectId, changedBy, ...saved} = record;
+    if (assigned) {
+      saved.bearbeiter = knownPerson(assigned.project.bearbeiter || record.bearbeiter);
+      saved.assignment = Model.exportAssignment(assigned);
+    }
     return JSON.stringify(
       {
         version: 1,
@@ -4699,7 +4770,7 @@
   }
   async function projectPackage() {
     project.name = $('projectName').value.trim() || 'Neues Rohrnetz';
-    const base = safeName(project.name),
+    const base = safeName(fileBase(project.name, assignment)),
       files = [{name: `${base}.rohrrunner`, data: await projectFile()}],
       calculation = calculationCsv(),
       materials = materialCsv();
@@ -4709,31 +4780,17 @@
     files.push({name: `${base}-berechnung.pdf`, data: await pdfDocument('report')});
     return RohrRunnerZip.create(files);
   }
-  async function resetProject(skipConfirm = false) {
-    const standard = standardSettings();
-    if (
-      !skipConfirm &&
-      (project.nodes.length ||
-        project.edges.length ||
-        pdfBytes ||
-        project.name !== 'Neues Rohrnetz' ||
-        project.calibration ||
-        Object.entries(settingsFromUI()).some(([key, value]) => value !== standard[key]))
-    ) {
-      if (
-        !(await confirmInApp(
-          'Neues Projekt',
-          'Das aktuelle Rohrnetz und der geladene Grundriss werden aus der Ansicht entfernt. Ein gespeichertes Projekt bleibt erhalten.',
-          'Neues Projekt starten'
-        ))
-      )
-        return;
+  async function startWithoutDetails() {
+    try {
+      await leaveProject();
+      resetProject();
+    } catch (error) {
+      notifyError('Aktuelles Projekt konnte nicht gespeichert werden. ' + (error?.message || ''));
     }
+  }
+  // Verwirft die Ansicht und beginnt ein leeres Rohrnetz ohne Kunde; Speichern ist Sache des Aufrufers.
+  function resetProject() {
     hideOverview();
-    if (!skipConfirm)
-      try {
-        await persistProject();
-      } catch {}
     clearTimeout(scheduleSave.timer);
     pdfRenderTask?.cancel();
     pdfRenderVersion++;
@@ -4751,6 +4808,8 @@
     pan = panTarget = {x: 0, y: 0};
     baseScale = 1;
     project = fresh();
+    assignment = null;
+    syncAssignment();
     clearConflict();
     projectHasBeenSaved = false;
     selection = null;
@@ -4823,6 +4882,22 @@
     validateProjectImport(data);
     return data;
   }
+  // Übernimmt Kunde und Projekt aus einer Projektdatei; vorhandene Einträge werden wiederverwendet.
+  async function adoptAssignment(origins) {
+    if (!origins) return;
+    const {customers, projects} = await store.inventory(),
+      customer =
+        Model.findEntry(customers, origins.customer.name) || Model.findEntry(customers, origins.customer.number),
+      own = projects.filter(entry => entry.customerId === customer?.id),
+      entry = Model.findEntry(own, origins.project.number) || Model.findEntry(own, origins.project.name);
+    assignment = await saveAssignment(
+      customer || origins.customer,
+      entry || {...origins.project, bearbeiter: Model.cleanPerson(project.bearbeiter)}
+    );
+    project.projectId = assignment.project.id;
+    syncAssignment();
+    scheduleSave();
+  }
   // Liefert true, wenn das Projekt geöffnet wurde.
   async function openProjectFile(file) {
     let data;
@@ -4833,7 +4908,7 @@
       return false;
     }
     try {
-      await persistProject();
+      await leaveProject();
     } catch (err) {
       notifyError('Aktuelles Projekt konnte nicht gespeichert werden; Import abgebrochen. ' + (err?.message || ''));
       return false;
@@ -4849,6 +4924,7 @@
           projectId,
           changedBy,
           bearbeiter,
+          assignment: origins,
           ...next
         } = structuredClone(data),
         origin = data.sourceId || data.id,
@@ -4871,12 +4947,14 @@
       const person = Model.cleanPerson(bearbeiter) || (replace && existing.bearbeiter);
       if (person) next.bearbeiter = person;
       await switchProject(next, {
+        assigned: next.projectId ? await store.assignment(next.projectId) : null,
         saved: replace,
         bytes: data.pdfBase64 ? fromBase64(data.pdfBase64).buffer : null,
         pdfLabel: data.pdfName || '',
         name: data.name || 'Importiertes Netz'
       });
       if (replace) revisions.set(next.id, existing.revision);
+      if (!project.projectId) await adoptAssignment(Model.readAssignment(origins));
       hideOverview();
       toast(
         project.nodes.some(node => node.type === 'endpoint')
@@ -4938,12 +5016,13 @@
       } else if (action === 'export') {
         const record = await store.get(id);
         if (!record) throw new Error('Projekt wurde nicht gefunden.');
+        const assigned = record.projectId ? await store.assignment(record.projectId) : null;
         await exportFile(
           'Projektdatei',
           '.rohrrunner',
           'application/json',
-          () => storedProjectFile(record),
-          record.name
+          () => storedProjectFile(record, assigned),
+          fileBase(record.name, assigned)
         );
         return true;
       } else if (action === 'rename') {
@@ -4968,7 +5047,7 @@
         );
         if (!accepted) return false;
         if (id === project.id) {
-          await resetProject(true);
+          resetProject();
           showOverview({canReturn: false});
         }
         await saveQueue.catch(() => {});
@@ -4981,6 +5060,110 @@
       return false;
     }
   }
+  const projectForm = RohrRunnerProjectForm.create({
+    load: () => store.inventory(),
+    me: currentPerson,
+    known: () => personProfile.known,
+    readPlan,
+    submit: submitProject,
+    startEmpty: startWithoutDetails,
+    async submitCustomer(customer) {
+      await store.saveCustomer(customer, {revision: customer.revision});
+      stockChanged();
+      await reloadAssignment();
+      await projectOverview.refresh();
+    },
+    async removeCustomer(customer) {
+      if (!(await confirmInApp('Kunde löschen', `Kunden „${customer.name}“ löschen?`, 'Löschen'))) return false;
+      await store.removeCustomer(customer.id);
+      stockChanged();
+      await projectOverview.refresh();
+    }
+  });
+  const stockChanged = () => channel?.postMessage({type: 'stock', windowId});
+  // Öffnet die Dialoge der Projektverwaltung aus Übersicht und Editor.
+  async function manageStock(kind, payload = {}) {
+    try {
+      if (kind === 'customer') await projectForm.openCustomer(payload);
+      else if (kind === 'remove') {
+        const {name, id} = payload.project;
+        if (!(await confirmInApp('Projekt löschen', `Leeres Projekt „${name}“ löschen?`, 'Löschen'))) return;
+        await store.removeProject(id);
+        stockChanged();
+        await projectOverview.refresh();
+      } else await projectForm.open({mode: kind, ...payload});
+    } catch (error) {
+      notifyError(error.message || 'Projekt konnte nicht verwaltet werden.');
+    }
+  }
+  // Legt Kunde und Projekt an oder aktualisiert sie; vorhandene Einträge bleiben, wie sie sind.
+  async function saveAssignment(customer, entry, update = false) {
+    const owner = customer.id ? customer : await store.saveCustomer(customer);
+    const saved =
+      entry.id && !update
+        ? entry
+        : await store.saveProject({...entry, customerId: owner.id}, {revision: entry.revision});
+    stockChanged();
+    return {customer: owner, project: saved};
+  }
+  async function submitProject({mode, customer, project: entry, plantName, plan, planFrom, record}) {
+    if (mode === 'edit') {
+      const next = await saveAssignment(customer, entry, true);
+      if (project.projectId === entry.id) {
+        assignment = next;
+        syncAssignment();
+      }
+      if (overviewOpen()) await projectOverview.refresh(`p:${entry.id}`);
+      toast('Angaben gespeichert.');
+      return;
+    }
+    if (mode === 'assign') {
+      const next = await saveAssignment(customer, entry),
+        isOpen = record.id === project.id;
+      if (isOpen) {
+        project.projectId = next.project.id;
+        project.bearbeiter = next.project.bearbeiter || project.bearbeiter;
+        assignment = next;
+        setProjectName(plantName);
+        syncAssignment();
+        await leaveProject();
+      }
+      const revision = await store.assign(record.id, next.project.id, {name: plantName, changedBy: currentPerson()});
+      if (isOpen) revisions.set(record.id, revision);
+      channel?.postMessage({type: 'saved', id: record.id, windowId});
+      if (overviewOpen()) await projectOverview.refresh(`p:${next.project.id}`);
+      toast(`Zugeordnet: ${next.customer.name}, ${Model.projectTitle(next.project)}.`);
+      return;
+    }
+    await leaveProject();
+    const next = await saveAssignment(customer, entry),
+      source = planFrom ? await store.get(planFrom) : null;
+    await switchProject(
+      {
+        ...fresh(),
+        projectId: next.project.id,
+        bearbeiter: next.project.bearbeiter || currentPerson(),
+        calibration: source?.calibration || 0
+      },
+      {
+        assigned: next,
+        bytes: plan?.bytes || (source?.pdfBytes ? new Uint8Array(source.pdfBytes).buffer : null),
+        pdfLabel: plan?.name || source?.pdfName || '',
+        storedPdfKey: source?.pdfKey || null,
+        name: plantName
+      }
+    );
+    hideOverview();
+    setTool('start');
+    setInspectorTab('panelTerminals');
+    await persistProject();
+    toast(`${mode === 'plant' ? 'Anlage' : 'Projekt'} „${mode === 'plant' ? plantName : next.project.name}“ angelegt.`);
+    return focusStage;
+  }
+  $('projectCrumb').onclick = () =>
+    assignment
+      ? manageStock('edit', {project: assignment.project})
+      : manageStock('assign', {record: {...project, name: $('projectName').value.trim()}});
   function syncPersonButton() {
     const person = currentPerson();
     // Der Name steht im Editor und in der Projektübersicht.
@@ -5074,7 +5257,7 @@
     if (nothingToSave()) project.bearbeiter = currentPerson();
     syncPersonButton();
   });
-  $('resetProject').onclick = () => resetProject();
+  $('resetProject').onclick = () => manageStock('create');
   $('resetSizing').onclick = resetSizing;
   $('exportProject').onclick = exportProject;
   $('exportCsv').onclick = exportCsv;
@@ -5084,7 +5267,7 @@
   $('duplicateSelection').onclick = duplicateSelection;
   $('undo').onclick = undo;
   $('redo').onclick = redo;
-  $('overviewNew').onclick = () => resetProject(true);
+  $('overviewNew').onclick = () => manageStock('create', {customer: projectOverview.customer()});
   // Die versteckten Dateifelder liegen im gesperrten Bereich hinter der Übersicht und brauchen kurz Zugriff.
   function chooseFile(input) {
     input.closest('[inert]').inert = false;
@@ -5611,18 +5794,22 @@
       );
   }
   // In der Übersicht beginnt ein Grundriss ein neues Projekt, im Editor gehört er zum geöffneten.
-  async function openPdfFile(file) {
-    if (!overviewOpen()) return importPdfFile(file);
+  const openPdfFile = file => (overviewOpen() ? manageStock('create', {file}) : importPdfFile(file));
+  // Prüft eine PDF für das Projektformular und zeichnet dort ihre erste Seite.
+  async function readPlan(file) {
     if (file.size > MAX_PDF_BYTES) throw new Error('PDF ist zu groß (maximal 25 MiB).');
-    const bytes = await file.arrayBuffer();
-    await persistProject();
-    await switchProject(fresh(), {
+    const {bytes, pdf: plan, page, viewport} = await preparePdfDocument(await file.arrayBuffer());
+    return {
+      name: file.name,
       bytes,
-      pdfLabel: file.name,
-      name: file.name.replace(/\.pdf$/i, '').trim() || 'Neues Rohrnetz'
-    });
-    hideOverview();
-    focusStage();
+      close: () => plan.destroy(),
+      async draw(target) {
+        const scaled = page.getViewport({scale: Math.min(960 / viewport.width, 880 / viewport.height)});
+        target.width = Math.ceil(scaled.width);
+        target.height = Math.ceil(scaled.height);
+        await page.render({canvasContext: target.getContext('2d', {alpha: false}), viewport: scaled}).promise;
+      }
+    };
   }
   stage.addEventListener('dragover', e => {
     if ([...e.dataTransfer.types].includes('Files')) {
@@ -5773,6 +5960,7 @@
       {
         part,
         project,
+        details: projectDetails(),
         renderViewport,
         pdfPage,
         hasPlan: Boolean(pdfBytes),
@@ -5932,6 +6120,7 @@
   updateHistoryButtons();
   restoreProjects();
   syncPersonButton();
+  syncAssignment();
   if (!currentPerson()) showPersonDialog();
   RohrStoffdaten.load()
     .then(updateFreezeTemperature)

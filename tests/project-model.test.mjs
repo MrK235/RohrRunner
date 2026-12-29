@@ -79,3 +79,33 @@ test('Bestand wird nach Kunde und Projekt geordnet, ohne dass ein Rohrnetz verlo
   assert.deepEqual(plain(snapshots.get('nk').map(item => item.id)), ['s1']);
   assert.deepEqual(plain(model.tree({}).groups), [], 'leerer Bestand zeigt keine Gruppe');
 });
+
+test('Vorhandene Kunden werden trotz Rechtsform und Schreibweise erkannt', () => {
+  const customers = [{ name: 'Müller & Söhne GmbH', number: 'K-7' }, { name: 'Kühlhaus Beispiel AG', number: 'K-8' }, { name: 'Musterkauf Handels KG', number: '' }], names = (value, limit) => plain(model.similarEntries(customers, value, limit).map(item => item.name));
+  assert.equal(model.companyKey('Müller GmbH & Co. KG'), model.companyKey('mueller'));
+  assert.equal(model.companyKey('Bäcker e.K.'), 'baecker');
+  assert.equal(model.companyKey('GmbH'), 'gmbh', 'nur eine Rechtsform bleibt stehen');
+  assert.equal(model.findEntry(customers, ' musterkauf  handels kg ').name, 'Musterkauf Handels KG');
+  assert.equal(model.findEntry(customers, 'k-8').name, 'Kühlhaus Beispiel AG', 'auch über die Nummer');
+  assert.equal(model.findEntry(customers, 'Müller'), null, 'Ähnliches wird nur vorgeschlagen');
+  assert.equal(model.findEntry(customers, ''), null);
+  assert.deepEqual(names('Mueller und Söhne'), ['Müller & Söhne GmbH']);
+  assert.deepEqual(names('kuhl'), ['Kühlhaus Beispiel AG']);
+  assert.deepEqual(names('x'), [], 'ein einzelner Buchstabe schlägt nichts vor');
+});
+
+test('Anlagen ohne Angabe erhalten den nächsten freien Namen', () => {
+  assert.equal(model.nextPlantName([]), 'Anlage 1');
+  assert.equal(model.nextPlantName(['anlage 1', 'NK', 'Anlage 3']), 'Anlage 2');
+  assert.equal(model.projectTitle({ number: '2026-014', name: 'Umbau' }), '2026-014 Umbau');
+  assert.equal(model.projectTitle({ number: '', name: 'Umbau' }), 'Umbau');
+});
+
+test('Zuordnung in Projektdateien enthält weder IDs noch Kontakt und wird beim Lesen geprüft', () => {
+  const customer = { id: 'k', name: 'Musterkauf', number: 'K-1', city: 'Musterstadt', contact: 'Frau Beispiel', revision: 3 }, project = { id: 'p', customerId: 'k', name: 'Umbau', number: '14', city: 'Neudorf', status: 'Zur Prüfung', bearbeiter: { id: 'b', name: 'Lena' }, revision: 2 };
+  const written = plain(model.exportAssignment({ customer, project }));
+  assert.deepEqual(written, { customer: { name: 'Musterkauf', number: 'K-1', city: 'Musterstadt' }, project: { name: 'Umbau', number: '14', city: 'Neudorf', status: 'Zur Prüfung' } });
+  assert.deepEqual(plain(model.readAssignment(written)), written);
+  for (const broken of [null, 'x', {}, { customer: { name: 'A' } }, { customer: { name: '' }, project: { name: 'B' } }, { customer: { name: {} }, project: { name: 'B' } }]) assert.equal(model.readAssignment(broken), null);
+  assert.ok(!('contact' in model.readAssignment({ ...written, customer: { ...written.customer, contact: 'x', id: 'fremd' } }).customer));
+});

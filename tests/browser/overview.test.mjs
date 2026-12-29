@@ -136,14 +136,17 @@ test('Projektübersicht im Browser', { concurrency: parallel(4) }, async t => {
         document.getElementById('overview').dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
       }, broken);
       await drop(true);
-      await app.page.waitForSelector('#toast.error:popover-open');
-      assert.deepEqual([await isOpen(app), await app.value('#projectName')], [true, 'Bestand']);
+      await app.page.waitForFunction(() => /PDF konnte nicht geöffnet werden/.test(document.getElementById('formError').textContent));
+      await app.click('#projectForm [data-close]');
+      assert.deepEqual([await isOpen(app), await app.value('#projectName'), (await records(app)).length], [true, 'Bestand', 1]);
       await drop(false);
+      await app.page.waitForFunction(() => document.getElementById('formName').value === 'Filiale Hafen');
+      await app.field('#formCustomer', 'Musterkauf'); await app.field('#formPlant', 'NK'); await app.click('#formSubmit');
       await app.page.waitForFunction(() => document.getElementById('overview').hidden);
-      assert.equal(await app.value('#projectName'), 'Filiale Hafen');
+      assert.equal(await app.text('#projectCrumb'), 'Musterkauf / Filiale Hafen');
       assert.equal(await app.network(), '0 Knoten · 0 Leitungen');
       await saved(app);
-      assert.deepEqual((await records(app)).map(item => [item.name, item.nodes.length, item.bearbeiter.name]).sort(), [['Bestand', 4, 'Test Person'], ['Filiale Hafen', 0, 'Test Person']]);
+      assert.deepEqual((await records(app)).map(item => [item.name, item.nodes.length, item.bearbeiter.name]).sort(), [['Bestand', 4, 'Test Person'], ['NK', 0, 'Test Person']]);
     }),
     sub('schmales Fenster: Angaben legen sich nach Auswahl über die Liste, nichts ragt hinaus', async app => {
       await stock(app);
@@ -160,6 +163,7 @@ test('Projektübersicht im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.page.evaluate(() => document.activeElement.className), 'overview-project');
     }),
     sub('500 Projekte: Öffnen und Tippen bleiben bedienbar', async app => {
+      await app.newProject();
       const time = await app.page.evaluate(async () => {
         const db = await new Promise(resolve => { const request = indexedDB.open('rohrrunner.projects.v1'); request.onsuccess = () => resolve(request.result); });
         const tx = db.transaction(['customers', 'customerProjects', 'projects'], 'readwrite'), nodes = Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, type: i ? 'endpoint' : 'start', name: `K${i}`, x: i, y: i, coolingKW: 3 }));
@@ -169,10 +173,9 @@ test('Projektübersicht im Browser', { concurrency: parallel(4) }, async t => {
           for (const kind of ['NK', 'TK']) tx.objectStore('projects').put({ id: `${kind}${p}`, name: kind, projectId: `p${p}`, nodes, edges: [], settings: { fluid: 'R448A' }, revision: 1, updatedAt: p });
         }
         await new Promise(resolve => { tx.oncomplete = resolve; }); db.close();
-        document.getElementById('overviewNew').click();
         const frame = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)));
         const begin = performance.now(); document.getElementById('projectsButton').click();
-        while (document.querySelectorAll('.overview-project').length < 500) await frame();
+        while (document.querySelectorAll('.overview-project').length < 500 && performance.now() - begin < 5000) await frame();
         const open = performance.now() - begin, input = document.getElementById('overviewSearch'), steps = [];
         for (const text of ['h', 'ha', 'hal', 'halle 49', '']) { const from = performance.now(); input.value = text; input.dispatchEvent(new Event('input')); document.body.offsetHeight; steps.push(performance.now() - from); }
         return { open, slowest: Math.max(...steps) };
