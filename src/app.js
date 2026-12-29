@@ -100,9 +100,24 @@
     const {condensationC, designPressureBar} = (own.fluid === 'R744') === (fluid === 'R744') ? own : factory;
     return {...own, fluid, condensationC, designPressureBar};
   }
+  // Bearbeiter dieser Installation; jedes neue Projekt übernimmt ihn.
+  const PERSON_STORAGE = 'rohrrunner.bearbeiter.v1',
+    Model = window.RohrRunnerModel;
+  function readPersonProfile() {
+    try {
+      return Model.cleanProfile(JSON.parse(localStorage.getItem(PERSON_STORAGE)));
+    } catch {
+      return Model.cleanProfile(null);
+    }
+  }
+  let personProfile = readPersonProfile();
+  const currentPerson = () => Model.currentPerson(personProfile);
+  // Bearbeiter null: hier ohne Namen angelegt. Fehlt die Angabe, stammt das Projekt aus einer früheren Version.
   const fresh = () => ({
     id: 'rr-' + crypto.randomUUID(),
     name: 'Neues Rohrnetz',
+    projectId: null,
+    bearbeiter: currentPerson(),
     nodes: [],
     edges: [],
     calibration: 0,
@@ -216,8 +231,11 @@
     return value;
   }
   function restore(value, changed = true) {
-    const state = JSON.parse(value);
+    const state = JSON.parse(value),
+      {bearbeiter} = project;
     project = state.project;
+    // Der Bearbeiter ist keine Zeichenaktion und bleibt beim Rückgängigmachen stehen.
+    if (bearbeiter !== undefined) project.bearbeiter = bearbeiter;
     selection = state.selection;
     multiSelection.clear();
     if (state.settings) applySettingsToUI(state.settings);
@@ -405,7 +423,11 @@
         try {
           const revision = await store.save(
             {...savedProject, version: 1, pdfName: savedPdf.name, pdfKey: bytes ? savedPdf.key : null},
-            {pdfBytes: bytes && !known ? new Uint8Array(bytes) : null, revision: revisions.get(savedProject.id)}
+            {
+              pdfBytes: bytes && !known ? new Uint8Array(bytes) : null,
+              revision: revisions.get(savedProject.id),
+              changedBy: currentPerson()
+            }
           );
           revisions.set(savedProject.id, revision);
           channel?.postMessage({type: 'saved', id: savedProject.id, windowId});
@@ -544,6 +566,9 @@
     setProjectName(project.name);
     renderAll();
   }
+  // Hier bekannte Bearbeiter zeigen ihren aktuellen Namen, sonst gilt der im Projekt gespeicherte.
+  const personName = person =>
+    person ? personProfile.known.find(known => known.id === person.id)?.name || person.name || '' : '';
   const searchText = text => text.normalize('NFC').toLocaleLowerCase('de-DE');
   // Zeigt nur Projekte, in denen alle Suchwörter vorkommen.
   function filterProjectList() {
@@ -581,7 +606,12 @@
           const isCurrent = record.id === project.id;
           row.classList.toggle('current', isCurrent);
           row.dataset.search = searchText(
-            [record.name || 'Unbenanntes Projekt', record.pdfName, record.snapshotOf && 'Sicherungsstand']
+            [
+              record.name || 'Unbenanntes Projekt',
+              record.pdfName,
+              personName(record.bearbeiter),
+              record.snapshotOf && 'Sicherungsstand'
+            ]
               .filter(Boolean)
               .join('\n')
           );
@@ -593,7 +623,7 @@
           const changed = record.updatedAt
             ? new Date(record.updatedAt).toLocaleString('de-DE', {dateStyle: 'medium', timeStyle: 'short'})
             : '';
-          detail.textContent = `${changed ? `Geändert ${changed} · ` : ''}${record.snapshotOf ? 'Sicherungsstand · ' : ''}${record.pdfName || 'Ohne PDF'} · ${record.nodes?.length || 0} Knoten · ${record.edges?.length || 0} Leitungen`;
+          detail.textContent = `${changed ? `Geändert ${changed} · ` : ''}${record.snapshotOf ? 'Sicherungsstand · ' : ''}${record.pdfName || 'Ohne PDF'} · ${record.nodes?.length || 0} Knoten · ${record.edges?.length || 0} Leitungen${record.bearbeiter ? ` · Bearbeiter ${personName(record.bearbeiter)}` : ''}`;
           if (isCurrent) {
             const tag = document.createElement('span');
             tag.className = 'project-current';
@@ -763,7 +793,7 @@
   async function openStoredProject(id) {
     const record = await store.get(id);
     if (!record) throw new Error('Projekt wurde nicht gefunden.');
-    const {pdfBytes: bytes, pdfName: label, pdfKey: key, revision, updatedAt, version, ...next} = record;
+    const {pdfBytes: bytes, pdfName: label, pdfKey: key, revision, updatedAt, version, changedBy, ...next} = record;
     await switchProject(next, {
       saved: true,
       bytes: bytes ? new Uint8Array(bytes).buffer : null,
@@ -4681,15 +4711,17 @@
   async function projectFile() {
     project.name = $('projectName').value.trim() || 'Neues Rohrnetz';
     project.settings = settingsFromUI();
-    const bytes = await projectPdfBytes();
+    const bytes = await projectPdfBytes(),
+      // Die Zuordnung zu einem Projekt gilt nur im eigenen Bestand.
+      {projectId, ...saved} = project;
     return JSON.stringify(
-      {version: 1, ...project, pdfName, pdfBase64: bytes ? toBase64(new Uint8Array(bytes)) : null},
+      {version: 1, ...saved, pdfName, pdfBase64: bytes ? toBase64(new Uint8Array(bytes)) : null},
       null,
       2
     );
   }
   function storedProjectFile(record) {
-    const {pdfBytes, pdfKey: key, revision, updatedAt, ...saved} = record;
+    const {pdfBytes, pdfKey: key, revision, updatedAt, projectId, changedBy, ...saved} = record;
     return JSON.stringify(
       {
         version: 1,
@@ -4850,6 +4882,9 @@
           revision,
           snapshotOf,
           automaticSnapshotAt,
+          projectId,
+          changedBy,
+          bearbeiter,
           ...next
         } = structuredClone(data),
         origin = data.sourceId || data.id,
@@ -4868,6 +4903,9 @@
       }
       next.id = replace ? existing.id : 'rr-' + crypto.randomUUID();
       next.sourceId = origin || next.id;
+      if (replace) next.projectId = existing.projectId || null;
+      const person = Model.cleanPerson(bearbeiter) || (replace && existing.bearbeiter);
+      if (person) next.bearbeiter = person;
       await switchProject(next, {
         saved: replace,
         bytes: data.pdfBase64 ? fromBase64(data.pdfBase64).buffer : null,
@@ -4994,7 +5032,7 @@
           row.querySelector('.project-rename').focus();
           return;
         }
-        const revision = await store.rename(id, name);
+        const revision = await store.rename(id, name, currentPerson());
         if (id === project.id) {
           setProjectName(name);
           revisions.set(id, revision);
@@ -5027,6 +5065,96 @@
         .querySelector(`[data-project-action="${e.key === 'Enter' ? 'save-rename' : 'cancel-rename'}"]`)
         .click();
     }
+  });
+  function syncPersonButton() {
+    const person = currentPerson(),
+      button = $('personButton');
+    $('personShort').textContent = person?.kuerzel || '–';
+    $('personLabel').textContent = person?.name || 'Name eintragen';
+    button.title = person
+      ? `Bearbeiter ${person.name} · Name ändern oder Bearbeiter wechseln`
+      : 'Eigenen Namen eintragen';
+    button.setAttribute('aria-label', button.title);
+  }
+  let kuerzelTyped = false;
+  function suggestPersonKuerzel() {
+    if (kuerzelTyped) return;
+    const name = $('personName').value,
+      known = Model.personNamed(personProfile, name),
+      current = currentPerson();
+    $('personKuerzel').value =
+      known?.kuerzel ||
+      Model.suggestKuerzel(
+        name,
+        personProfile.known.filter(person => person !== current).map(person => person.kuerzel)
+      );
+  }
+  function showPersonDialog() {
+    const person = currentPerson();
+    kuerzelTyped = false;
+    $('personName').value = person?.name || '';
+    $('personKuerzel').value = person?.kuerzel || '';
+    $('personError').textContent = '';
+    $('personHint').textContent = person
+      ? '„Name ändern“ berichtigt den eigenen Eintrag. „Bearbeiter wechseln“ trägt eine andere Person ein.'
+      : 'Der Name steht in der Kopfzeile und wird bei jedem neuen Projekt als Bearbeiter eingetragen.';
+    $('personSave').textContent = person ? 'Name ändern' : 'Speichern';
+    $('personCancel').textContent = person ? 'Abbrechen' : 'Später';
+    $('personSwitch').hidden = !person;
+    $('personDialog').showModal();
+    $('personName').focus();
+    $('personName').select();
+  }
+  function applyPerson(rename) {
+    const before = currentPerson();
+    let next;
+    try {
+      if (before && !rename && Model.personNamed(personProfile, $('personName').value) === before)
+        throw new Error('Bitte den Namen der anderen Person eingeben.');
+      next = Model.withPerson(
+        personProfile,
+        // Ein nur vorgeschlagenes Kürzel darf dem Modell bei Belegung ausweichen.
+        {name: $('personName').value, kuerzel: kuerzelTyped ? $('personKuerzel').value : ''},
+        {rename: rename && Boolean(before)}
+      );
+    } catch (error) {
+      $('personError').textContent = error.message;
+      $('personName').focus();
+      return;
+    }
+    personProfile = next;
+    const person = currentPerson();
+    // Ein leeres neues Projekt und eines, das vor der ersten Namenseingabe entstand, erhalten den Namen nachträglich.
+    if (nothingToSave()) project.bearbeiter = person;
+    else if ((!before && project.bearbeiter === null) || project.bearbeiter?.id === person.id) {
+      project.bearbeiter = person;
+      scheduleSave();
+    }
+    $('personDialog').close();
+    syncPersonButton();
+    try {
+      localStorage.setItem(PERSON_STORAGE, JSON.stringify(personProfile));
+      toast(`Bearbeiter: ${person.name} (${person.kuerzel})`);
+    } catch {
+      notifyError('Der Name konnte nicht gespeichert werden und gilt nur bis zum Schließen.');
+    }
+  }
+  $('personButton').onclick = showPersonDialog;
+  $('personName').oninput = suggestPersonKuerzel;
+  $('personKuerzel').oninput = () => {
+    kuerzelTyped = Boolean($('personKuerzel').value.trim());
+  };
+  $('personForm').onsubmit = event => {
+    event.preventDefault();
+    applyPerson(true);
+  };
+  $('personSwitch').onclick = () => applyPerson(false);
+  // Ein anderes Fenster derselben Installation hat den Namen geändert.
+  window.addEventListener('storage', event => {
+    if (event.key !== PERSON_STORAGE) return;
+    personProfile = readPersonProfile();
+    if (nothingToSave()) project.bearbeiter = currentPerson();
+    syncPersonButton();
   });
   $('resetProject').onclick = () => resetProject();
   $('resetSizing').onclick = resetSizing;
@@ -5890,6 +6018,8 @@
   fitSurface();
   updateHistoryButtons();
   restoreProjects();
+  syncPersonButton();
+  if (!currentPerson()) showPersonDialog();
   RohrStoffdaten.load()
     .then(updateFreezeTemperature)
     .catch(() => {});

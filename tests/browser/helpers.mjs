@@ -44,13 +44,17 @@ export const flow = (session, t, name, body, options) => t.test(name, { timeout:
 });
 
 // Bedient die Oberfläche wie eine Person: Klicks auf Planpunkte, Tasten und Felder.
-export async function openApp(session, { width = 1440, height = 900 } = {}) {
+export async function openApp(session, { width = 1440, height = 900, person = { id: 'b-test', name: 'Test Person', kuerzel: 'TP' } } = {}) {
   const page = await session.browser.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.setDefaultTimeout(15000);
   // Testläufe sollen nicht bei GitHub nach Updates fragen.
   await page.evaluateOnNewDocument(() => { try { localStorage.setItem('rohrrunner.updateCheck.v1', '0'); } catch {} });
+  // Ohne gespeicherten Namen fragt die App beim Start danach; person: null prüft genau das.
+  if (person) await page.evaluateOnNewDocument(value => {
+    try { if (!localStorage.getItem('rohrrunner.bearbeiter.v1')) localStorage.setItem('rohrrunner.bearbeiter.v1', JSON.stringify({ current: value.id, known: [value] })); } catch {}
+  }, person);
   await page.setViewport({ width, height });
   await page.goto(session.url, { waitUntil: 'load' });
   const app = {

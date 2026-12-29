@@ -253,8 +253,8 @@ test('Speichervorgänge laufen nacheinander und vermischen keine Projekte', asyn
   const writes=[],releases=[],conflicts=[];
   const ctx={$:()=>({value:''}),settingsFromUI:()=>({}),clone:value=>JSON.parse(JSON.stringify(value)),nothingToSave:()=>false,setSaveState(){},
     projectPdfBytes:async()=>null,requestPersistentStorage(){},channel:null,revisions:new Map([['A',7]]),showConflict:()=>conflicts.push('A'),
-    store:{hasPdf:async()=>false,save:(value,{revision})=>new Promise((resolve,reject)=>{writes.push(`${value.id}:start:${revision}`);releases.push(error=>{writes.push(value.id+':end');error?reject(error):resolve(8)})})},
-    Uint8Array,renderProjectList(){},Promise};
+    store:{hasPdf:async()=>false,save:(value,{revision,changedBy})=>new Promise((resolve,reject)=>{assert.equal(changedBy.name,'Test Person');writes.push(`${value.id}:start:${revision}`);releases.push(error=>{writes.push(value.id+':end');error?reject(error):resolve(8)})})},
+    currentPerson:()=>({id:'b',name:'Test Person',kuerzel:'TP'}),Uint8Array,renderProjectList(){},Promise};
   const api=runInNewContext(`(()=>{let project={id:'A',nodes:[1]},pdfName='',pdfKey=null,projectHasBeenSaved=true,conflictId=null,saveQueue=Promise.resolve();${source};return {persistProject,set:p=>{project=p}}})()`,ctx);
   const wait=()=>new Promise(resolve=>setTimeout(resolve,5));
   const first=api.persistProject();api.set({id:'B',nodes:[2]});const second=api.persistProject();

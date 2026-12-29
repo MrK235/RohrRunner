@@ -25,6 +25,7 @@ const APP_SHELL = [
   './src/stoffdaten.js',
   './src/worker.js',
   './src/zip.js',
+  './src/project-model.js',
   './src/project-store.js',
   './src/csv-export.js',
   './src/plan-pdf.js',

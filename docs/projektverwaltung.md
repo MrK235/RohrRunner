@@ -1,6 +1,6 @@
 # Plan: Erweiterte Projektverwaltung
 
-Stand: 29. Dezember 2026. Entwurf zur Abstimmung, noch nichts davon ist umgesetzt.
+Stand: 29. Dezember 2026. Schritt 1 ist umgesetzt, die Schritte 2 bis 7 stehen aus.
 
 ## Ziel
 
@@ -154,13 +154,13 @@ PDF Rohrnetz, PDF Berechnung und CSV erhalten Kunde, Projekt, Nummer, Anlage und
 
 ## Bestehende Projekte
 
-Vorhandene Projekte bleiben erhalten und erscheinen unter „Ohne Kunde“. Von dort lassen sie sich zuordnen. Beim Einrichten des Ordners werden sie kopiert, nicht verschoben. Ältere `.rohrrunner`-Dateien lassen sich weiterhin öffnen.
+Vorhandene Projekte bleiben unverändert erhalten und erscheinen unter „Ohne Kunde“. Technisch sind sie Anlagen ohne Projekt; das Projekt entsteht erst mit der Zuordnung. Ein Bearbeiter wird für sie nicht erfunden. Von dort lassen sie sich zuordnen. Beim Einrichten des Ordners werden sie kopiert, nicht verschoben. Ältere `.rohrrunner`-Dateien lassen sich weiterhin öffnen.
 
 ## Umsetzung
 
 | Schritt | Inhalt | Betroffene Dateien | Fertig, wenn |
 | --- | --- | --- | --- |
-| 1 | Datenmodell, lokale Datenbank Version 3, Übernahme des Bestands, Name des Bearbeiters in der Installation | `src/project-store.js`, neues `src/project-model.js` | Alte Projekte erscheinen vollständig unter „Ohne Kunde“; der Name bleibt nach einem Neustart erhalten |
+| 1 (erledigt) | Datenmodell, lokale Datenbank Version 3, Übernahme des Bestands, Name des Bearbeiters in der Installation | `src/project-store.js`, neues `src/project-model.js` | Alte Projekte erscheinen vollständig unter „Ohne Kunde“; der Name bleibt nach einem Neustart erhalten |
 | 2 | Übersicht mit Gruppierung und Suche | neues `src/project-overview.js`, `index.html`, `src/style.css`, `src/theme.css` | Suche und Gruppierung sind getestet, auch mit 500 synthetischen Projekten |
 | 3 | Neues Projekt, Angaben bearbeiten, Editor-Kopfzeile, Ausgaben | `src/app.js`, `src/plan-pdf.js`, `src/csv-export.js` | Angaben erscheinen in Editor, PDF und CSV |
 | 4 | Vorschläge aus dem Grundriss | neues `src/pdf-title-block.js` | Synthetische Schriftfelder werden erkannt, Dateien ohne Text führen zu keinem Fehler |
@@ -176,7 +176,7 @@ Die Schritte 1 bis 4 funktionieren ohne Netzlaufwerk und sind einzeln nutzbar. N
 - Synchronisierte Ordner wie OneDrive oder Nextcloud sind kein Netzlaufwerk: Sperren kommen dort verspätet an. Sie werden nicht unterstützt.
 - Kontakte und Bearbeiternamen sind personenbezogene Daten und liegen lesbar im Ordner. Das Feld Kontakt bleibt optional; zu Bearbeitern werden nur Name und Kürzel erfasst, keine Arbeitszeiten.
 
-## Annahmen zur Bestätigung
+## Bestätigte Annahmen
 
 1. Gemeinsam gearbeitet wird mit der Desktop-App.
 2. RohrRunner erhält einen eigenen Ordner auf dem Netzlaufwerk und legt nichts in vorhandene Kundenordner ab.

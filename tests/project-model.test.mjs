@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { webcrypto } from 'node:crypto';
+import { createContext, runInContext } from 'node:vm';
+
+const context = { console, crypto: webcrypto };
+context.globalThis = context;
+runInContext(readFileSync(new URL('../src/project-model.js', import.meta.url), 'utf8'), createContext(context));
+const model = context.RohrRunnerModel;
+// Objekte aus dem VM-Kontext haben andere Prototypen als die des Tests.
+const plain = value => JSON.parse(JSON.stringify(value));
+const profile = (...names) => names.reduce((value, name) => model.withPerson(value, { name }), model.cleanProfile(null));
+
+test('Kürzel entsteht aus dem Namen und weicht belegten Kürzeln aus', () => {
+  assert.equal(model.suggestKuerzel('Lena Brandt'), 'LB');
+  assert.equal(model.suggestKuerzel('  lena   maria brandt '), 'LB');
+  assert.equal(model.suggestKuerzel('Özlem Ünal'), 'ÖÜ');
+  assert.equal(model.suggestKuerzel('Lena'), 'LE');
+  assert.equal(model.suggestKuerzel('Lukas Braun', ['lb']), 'LBR');
+  assert.equal(model.suggestKuerzel('Li Bo', ['LB', 'LBO']), 'LB2');
+  assert.equal(model.suggestKuerzel('  '), '');
+});
+
+test('Bearbeiter: anlegen, umbenennen mit gleicher ID, wechseln und zurückwechseln', () => {
+  const first = profile('Lena Brandt'), lena = model.currentPerson(first);
+  assert.equal(lena.kuerzel, 'LB');
+  const renamed = model.withPerson(first, { name: 'Lena Brandt-Vogt', kuerzel: 'LBV' }, { rename: true });
+  assert.deepEqual(plain(model.currentPerson(renamed)), { id: lena.id, name: 'Lena Brandt-Vogt', kuerzel: 'LBV' });
+  assert.equal(renamed.known.length, 1);
+  const switched = model.withPerson(first, { name: 'Lukas Braun' });
+  assert.notEqual(model.currentPerson(switched).id, lena.id);
+  assert.equal(model.currentPerson(switched).kuerzel, 'LBR', 'vorgeschlagenes Kürzel weicht aus');
+  const back = model.withPerson(switched, { name: 'lena  BRANDT' });
+  assert.equal(model.currentPerson(back).id, lena.id, 'bekannter Name behält seine ID');
+  assert.equal(back.known.length, 2);
+  assert.equal(first.known.length, 1, 'das übergebene Profil bleibt unverändert');
+});
+
+test('Bearbeiter: leere Namen, belegte Kürzel und fremde Namen werden abgewiesen', () => {
+  const both = profile('Jonas Sommer', 'Lena Brandt');
+  assert.throws(() => model.withPerson(both, { name: '  ' }), /Bitte einen Namen eingeben/);
+  assert.throws(() => model.withPerson(both, { name: 'Lena Brandt', kuerzel: 'js' }, { rename: true }), /JS gehört schon Jonas Sommer/);
+  assert.throws(() => model.withPerson(both, { name: 'jonas sommer' }, { rename: true }), /Jonas Sommer ist schon erfasst/);
+});
+
+test('Gespeicherte Bearbeiter werden geprüft; Unbrauchbares fällt weg', () => {
+  for (const value of [null, 'x', 5, [], {}, { current: 'a', known: 'x' }]) assert.deepEqual(plain(model.cleanProfile(value)), { current: null, known: [] });
+  const cleaned = model.cleanProfile({ current: 'weg', known: [{ id: 'a', name: ' Mira   Keller ' }, { id: 'a', name: 'Doppelt' }, { name: 'ohne ID' }, null] });
+  assert.deepEqual(plain(cleaned), { current: null, known: [{ id: 'a', name: 'Mira Keller', kuerzel: 'MK' }] });
+  assert.equal(model.cleanPerson({ id: 'a', name: { toString: () => 'x' } }), null);
+  assert.equal(model.cleanPerson({ id: 'a', name: 'n'.repeat(500) }).name.length, 120);
+});
+
+test('Kunde und Projekt verlangen ihre Pflichtangaben, unbekannter Status wird ersetzt', () => {
+  assert.throws(() => model.cleanCustomer({ name: ' ' }), /Kunde braucht einen Namen/);
+  assert.throws(() => model.cleanProject({ customerId: 'k' }), /Projekt braucht einen Namen/);
+  assert.throws(() => model.cleanProject({ name: 'Umbau' }), /Projekt braucht einen Kunden/);
+  const project = model.cleanProject({ name: 'Umbau', customerId: 'k', status: 'Freigegeben', fremd: 1 });
+  assert.equal(project.status, 'In Bearbeitung');
+  assert.equal(project.bearbeiter, null);
+  assert.ok(project.id.startsWith('p-') && !('fremd' in project));
+});
+
+test('Bestand wird nach Kunde und Projekt geordnet, ohne dass ein Rohrnetz verloren geht', () => {
+  const customers = [{ id: 'k2', name: 'Musterkauf' }, { id: 'k1', name: 'Bäckerei Musterkorn' }],
+    projects = [{ id: 'p10', name: 'Halle 10', customerId: 'k2' }, { id: 'p2', name: 'Halle 2', customerId: 'k2' }, { id: 'px', name: 'Verwaist', customerId: 'fehlt' }],
+    plants = [
+      { id: 'nk', name: 'NK', projectId: 'p2' }, { id: 'tk', name: 'TK', projectId: 'p2' },
+      { id: 'alt', name: 'Altes Netz' }, { id: 'lose', name: 'Zuordnung fehlt', projectId: 'weg' },
+      { id: 's1', name: 'NK · Stand', snapshotOf: 'nk', projectId: 'p2' }, { id: 's2', name: 'Stand ohne Original', snapshotOf: 'gelöscht' }
+    ];
+  const { groups, snapshots } = model.tree({ customers, projects, plants });
+  assert.deepEqual(plain(groups.map(group => [group.name, group.projects.map(entry => [entry.name, entry.plants.map(plant => plant.id)])])), [
+    ['Bäckerei Musterkorn', []],
+    ['Musterkauf', [['Halle 2', ['nk', 'tk']], ['Halle 10', []]]],
+    ['Ohne Kunde', [['Altes Netz', ['alt']], ['Stand ohne Original', ['s2']], ['Verwaist', []], ['Zuordnung fehlt', ['lose']]]]
+  ]);
+  assert.deepEqual(plain(snapshots.get('nk').map(item => item.id)), ['s1']);
+  assert.deepEqual(plain(model.tree({}).groups), [], 'leerer Bestand zeigt keine Gruppe');
+});

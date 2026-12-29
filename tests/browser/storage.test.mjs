@@ -71,6 +71,122 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       await reopen(app, 'Ohne Plan');
       assert.equal(await app.network(), '1 Knoten · 0 Leitungen');
     }),
+    sub('Bestand der Version 2 bleibt unverändert und steht unter „Ohne Kunde“', async app => {
+      await app.page.evaluate(() => new Promise(resolve => { const request = indexedDB.deleteDatabase('rohrrunner.projects.v1'); request.onsuccess = request.onerror = resolve; }));
+      // Als Text übergeben: Der Browsertreiber gibt mehrfach verwendete Unterobjekte sonst leer zurück.
+      const before = JSON.parse(await app.page.evaluate(() => new Promise((resolve, reject) => {
+        const request = indexedDB.open('rohrrunner.projects.v1', 2);
+        request.onupgradeneeded = () => { request.result.createObjectStore('projects', { keyPath: 'id' }).createIndex('snapshotOf', 'snapshotOf'); request.result.createObjectStore('pdfs'); };
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const tx = request.result.transaction(['projects', 'pdfs'], 'readwrite'), base = { version: 1, nodes: [{ id: 's', type: 'start', name: 'Start', x: 10, y: 10 }], edges: [], settings: { fluid: 'R448A' }, calibration: 0.1, revision: 4, updatedAt: 1000 },
+            records = [{ ...base, id: 'markt', name: 'Markt', pdfName: 'eg.pdf', pdfKey: 'pdf-1' }, { ...base, id: 'lager', name: 'Lager', pdfName: '', pdfKey: null }, { ...base, id: 'stand', name: 'Markt · Stand', snapshotOf: 'markt', pdfName: 'eg.pdf', pdfKey: 'pdf-1' }];
+          for (const record of records) tx.objectStore('projects').put(record);
+          tx.objectStore('pdfs').put(new Uint8Array([4, 5, 6]), 'pdf-1');
+          tx.oncomplete = () => { request.result.close(); resolve(JSON.stringify(records)); };
+        };
+      })));
+      await app.page.reload({ waitUntil: 'load' });
+      const after = JSON.parse(await app.page.evaluate(async () => {
+        const store = RohrRunnerStore.create(), inventory = await store.inventory(), { groups, snapshots } = RohrRunnerModel.tree(inventory);
+        return JSON.stringify({ ...inventory, groups: groups.map(group => [group.name, group.projects.map(entry => entry.name)]), snapshots: snapshots.get('markt').map(item => item.id), pdf: [...(await store.get('stand')).pdfBytes] });
+      }));
+      const byId = list => [...list].sort((a, b) => a.id.localeCompare(b.id));
+      assert.deepEqual(byId(after.plants), byId(before), 'Datensätze sind unverändert');
+      assert.deepEqual([after.customers, after.projects], [[], []]);
+      assert.deepEqual(after.groups, [['Ohne Kunde', ['Lager', 'Markt']]]);
+      assert.deepEqual(after.snapshots, ['stand']);
+      assert.deepEqual(after.pdf, [4, 5, 6]);
+      await reopen(app, 'Lager');
+      assert.equal(await app.network(), '1 Knoten · 0 Leitungen');
+    }),
+    sub('Kunden und Projekte werden mit Revision gespeichert, Projekte nur mit vorhandenem Kunden', async app => {
+      const outcome = await app.page.evaluate(async () => {
+        const store = RohrRunnerStore.create(), fails = promise => promise.then(() => '', error => `${error.name}: ${error.message}`);
+        const missing = await fails(store.saveProject({ name: 'Umbau', customerId: 'fehlt' }));
+        const customer = await store.saveCustomer({ name: ' Musterkauf ', number: 'K-1' }), project = await store.saveProject({ name: 'Umbau', customerId: customer.id });
+        await store.saveCustomer({ ...customer, city: 'Musterstadt' }, { revision: customer.revision });
+        const conflict = await fails(store.saveCustomer({ ...customer, city: 'Neudorf' }, { revision: customer.revision }));
+        await store.save({ id: 'nk', name: 'NK', nodes: [], edges: [], settings: {}, projectId: project.id });
+        const inventory = await store.inventory();
+        return { missing, conflict, city: inventory.customers[0].city, revision: inventory.customers[0].revision, tree: RohrRunnerModel.tree(inventory).groups.map(group => [group.name, group.projects.map(entry => [entry.name, entry.plants.length])]) };
+      });
+      assert.match(outcome.missing, /Kunde wurde nicht gefunden/);
+      assert.match(outcome.conflict, /^ConflictError/);
+      assert.deepEqual([outcome.city, outcome.revision], ['Musterstadt', 2]);
+      assert.deepEqual(outcome.tree, [['Musterkauf', [['Umbau', 1]]]]);
+    }),
+    sub('Erststart fragt den Namen einmal ab, jedes neue Projekt übernimmt ihn', async app => {
+      assert.equal(await app.count('#personDialog[open]'), 1);
+      await app.page.keyboard.press('Enter');
+      assert.equal(await app.text('#personError'), 'Bitte einen Namen eingeben.');
+      await app.page.keyboard.type('Lena Brandt');
+      assert.equal(await app.value('#personKuerzel'), 'LB');
+      await app.page.keyboard.press('Enter');
+      assert.equal(await app.count('#personDialog[open]'), 0);
+      assert.deepEqual([await app.text('#personShort'), await app.text('#personLabel')], ['LB', 'Lena Brandt']);
+      await app.sample();
+      await app.field('#projectName', 'Erstes');
+      await saved(app);
+      await app.page.reload({ waitUntil: 'load' });
+      assert.equal(await app.count('#personDialog[open]'), 0, 'nach dem Neustart keine erneute Abfrage');
+      assert.equal(await app.text('#personLabel'), 'Lena Brandt');
+      await app.sample();
+      await app.field('#projectName', 'Zweites');
+      await saved(app);
+      const list = await records(app);
+      assert.deepEqual(list.map(item => [item.name, item.bearbeiter.name, item.changedBy.name]).sort(), [['Erstes', 'Lena Brandt', 'Lena Brandt'], ['Zweites', 'Lena Brandt', 'Lena Brandt']]);
+      assert.equal(new Set(list.map(item => item.bearbeiter.id)).size, 1);
+    }, { person: null }),
+    sub('Name später eintragen: auch das schon gezeichnete Projekt erhält ihn, Rückgängig nimmt ihn nicht weg', async app => {
+      await app.click('#personCancel');
+      assert.equal(await app.text('#personLabel'), 'Name eintragen');
+      await app.sample();
+      await saved(app);
+      assert.equal((await records(app))[0].bearbeiter, null);
+      await app.click('#personButton'); await app.page.keyboard.type('Mira Keller'); await app.page.keyboard.press('Enter');
+      await app.click('#undo');
+      await app.page.waitForFunction(async () => (await RohrRunnerStore.create().list())[0].bearbeiter?.name === 'Mira Keller');
+      await saved(app);
+      assert.equal((await records(app))[0].bearbeiter.name, 'Mira Keller');
+    }, { person: null }),
+    sub('Name ändern behält die ID, Bearbeiter wechseln lässt bestehende Projekte unverändert', async app => {
+      await app.sample();
+      await app.field('#projectName', 'Bestand');
+      await saved(app);
+      const type = async (name, button) => { await app.click('#personButton'); await app.page.keyboard.type(name); await app.click(button); };
+      await type('Test Person-Neu', '#personSave');
+      await saved(app);
+      await app.page.waitForFunction(async () => (await RohrRunnerStore.create().list())[0].bearbeiter.name === 'Test Person-Neu');
+      assert.equal((await records(app))[0].bearbeiter.id, 'b-test');
+      await app.click('#personButton'); await app.click('#personSwitch');
+      assert.equal(await app.text('#personError'), 'Bitte den Namen der anderen Person eingeben.');
+      await app.click('#personCancel');
+      await type('Tom Paul', '#personSwitch');
+      assert.equal(await app.text('#personShort'), 'TPA', 'Kürzel TP ist vergeben');
+      await app.field('#projectName', 'Bestand 2');
+      await saved(app);
+      await app.page.waitForFunction(async () => (await RohrRunnerStore.create().list())[0].name === 'Bestand 2');
+      const [record] = await records(app);
+      assert.deepEqual([record.bearbeiter.id, record.changedBy.name], ['b-test', 'Tom Paul'], 'zuständig bleibt, zuletzt geändert wechselt');
+      await app.projectList();
+      assert.match(await app.text('.project-row-info small'), /Bearbeiter Test Person-Neu$/);
+      const file = await app.page.evaluate(() => new Promise(resolve => { const create = URL.createObjectURL; URL.createObjectURL = blob => { blob.text().then(resolve); return create(blob); }; document.querySelector('[data-project-action="export"]').click(); }));
+      const data = JSON.parse(file);
+      assert.equal(data.bearbeiter.name, 'Test Person-Neu');
+      assert.ok(!('changedBy' in data) && !('projectId' in data));
+    }),
+    sub('bloßes Öffnen gilt nicht als Änderung', async app => {
+      await app.sample();
+      await app.field('#projectName', 'Fremd');
+      await saved(app);
+      await app.page.evaluate(() => localStorage.setItem('rohrrunner.bearbeiter.v1', JSON.stringify({ current: 'b-2', known: [{ id: 'b-2', name: 'Andere Person', kuerzel: 'AP' }] })));
+      const [{ revision }] = await records(app);
+      await reopen(app, 'Fremd');
+      await app.page.waitForFunction(async value => (await RohrRunnerStore.create().list())[0].revision > value, {}, revision);
+      const [record] = await records(app);
+      assert.deepEqual([record.changedBy.name, record.bearbeiter.name], ['Test Person', 'Test Person']);
+    }),
     sub('zweites Fenster überschreibt nichts', async app => {
       await app.sample();
       await app.field('#projectName', 'Gemeinsam');

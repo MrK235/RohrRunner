@@ -44,6 +44,7 @@ html[data-theme="light"] {
   --warn-text: #704800;
   --danger-bg: #fff6e6;
   --danger-line: #c2924b;
+  --person-bg: #d8eee6;
 }
 
 html[data-theme="light"] body,

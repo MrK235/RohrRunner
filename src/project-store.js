@@ -1,10 +1,11 @@
-/* Lokaler Projektspeicher (IndexedDB). Projekte und Grundrisse liegen getrennt, damit Speichern und
-   Projektliste keine PDF-Daten lesen. Jeder Datensatz trägt eine Revision: Hat ein anderes Fenster
+/* Lokaler Projektspeicher (IndexedDB). Rohrnetze und Grundrisse liegen getrennt, damit Speichern und
+   Projektliste keine PDF-Daten lesen. Der Speicher „projects“ enthält aus früheren Versionen die Rohrnetze,
+   im Datenmodell also die Anlagen; Kunden und ihre Projekte liegen in „customers“ und „customerProjects“. Jeder Datensatz trägt eine Revision: Hat ein anderes Fenster
    inzwischen gespeichert, wird nichts überschrieben, sondern ein Konflikt gemeldet. */
 (function (root) {
   'use strict';
   const NAME = 'rohrrunner.projects.v1',
-    VERSION = 2,
+    VERSION = 3,
     SNAPSHOT_INTERVAL_MS = 15 * 60 * 1000,
     SNAPSHOT_LIMIT = 5;
   const result = request =>
@@ -29,9 +30,13 @@
   const stamp = time => new Date(time).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'});
 
   // Version 1 hielt die PDF im Projektdatensatz; sie wandert innerhalb des Upgrades in den eigenen Speicher.
+  // Version 3 ergänzt nur Kunden und Projekte: Vorhandene Rohrnetze bleiben unverändert und gelten ohne
+  // projectId als nicht zugeordnet.
   function upgrade(request, oldVersion) {
     const db = request.result,
       tx = request.transaction;
+    db.createObjectStore('customers', {keyPath: 'id'});
+    db.createObjectStore('customerProjects', {keyPath: 'id'});
     const projects = oldVersion < 1 ? db.createObjectStore('projects', {keyPath: 'id'}) : tx.objectStore('projects');
     if (oldVersion >= 2) return;
     projects.createIndex('snapshotOf', 'snapshotOf');
@@ -75,13 +80,13 @@
       });
       return ready;
     }
-    async function write(action) {
-      const tx = (await open()).transaction(['projects', 'pdfs'], 'readwrite'),
+    async function write(action, stores = ['projects', 'pdfs']) {
+      const tx = (await open()).transaction(stores, 'readwrite'),
         done = finished(tx);
       done.catch(() => {});
       let value;
       try {
-        value = await action(tx.objectStore('projects'), tx.objectStore('pdfs'));
+        value = await action(...stores.map(name => tx.objectStore(name)));
       } catch (error) {
         try {
           tx.abort();
@@ -114,8 +119,38 @@
       for (const stale of snapshots.slice(0, Math.max(0, snapshots.length + 1 - SNAPSHOT_LIMIT)))
         projects.delete(stale.id);
     }
+    // Speichert einen Kunden oder ein Projekt mit derselben Revisionsprüfung wie ein Rohrnetz.
+    async function putEntry(entries, entry, revision) {
+      const previous = await result(entries.get(entry.id));
+      if (previous && revision !== undefined && previous.revision !== revision) throw new ConflictError();
+      const saved = {...entry, revision: (previous?.revision || 0) + 1, updatedAt: now()};
+      entries.put(saved);
+      return saved;
+    }
     return {
       list: async () => result((await open()).transaction('projects').objectStore('projects').getAll()),
+      // Gesamter Bestand für RohrRunnerModel.tree, in einem Zug gelesen.
+      async inventory() {
+        const tx = (await open()).transaction(['customers', 'customerProjects', 'projects']),
+          [customers, projects, plants] = await Promise.all(
+            ['customers', 'customerProjects', 'projects'].map(name => result(tx.objectStore(name).getAll()))
+          );
+        return {customers, projects, plants};
+      },
+      saveCustomer: async (value, {revision} = {}) => {
+        const customer = root.RohrRunnerModel.cleanCustomer(value);
+        return write(customers => putEntry(customers, customer, revision), ['customers']);
+      },
+      saveProject: async (value, {revision} = {}) => {
+        const project = root.RohrRunnerModel.cleanProject(value);
+        return write(
+          async (projects, customers) => {
+            if (!(await result(customers.count(project.customerId)))) throw new Error('Kunde wurde nicht gefunden.');
+            return putEntry(projects, project, revision);
+          },
+          ['customerProjects', 'customers']
+        );
+      },
       async get(id) {
         const tx = (await open()).transaction(['projects', 'pdfs']),
           record = await result(tx.objectStore('projects').get(id));
@@ -127,24 +162,32 @@
       },
       hasPdf: async key =>
         Boolean(key) && (await result((await open()).transaction('pdfs').objectStore('pdfs').count(key))) > 0,
-      // revision: zuletzt bekannter Stand; undefined überschreibt ohne Prüfung.
-      save: (record, {pdfBytes = null, revision} = {}) =>
+      // revision: zuletzt bekannter Stand; undefined überschreibt ohne Prüfung. changedBy wird nur übernommen,
+      // wenn sich Netz, Vorgaben, Name oder Plan geändert haben; bloßes Öffnen zählt nicht als Änderung.
+      save: (record, {pdfBytes = null, revision, changedBy = null} = {}) =>
         write(async (projects, pdfs) => {
           const previous = await result(projects.get(record.id));
           if (previous && revision !== undefined && previous.revision !== revision) throw new ConflictError();
           if (previous) await keepPrevious(projects, previous, record);
           const next = (previous?.revision || 0) + 1;
           if (record.pdfKey && pdfBytes) pdfs.put(pdfBytes, record.pdfKey);
-          projects.put({...record, revision: next, updatedAt: now()});
+          const same =
+            previous && content(previous) === content(record) && (previous.pdfKey || null) === (record.pdfKey || null);
+          projects.put({
+            ...record,
+            changedBy: same ? previous.changedBy || null : changedBy,
+            revision: next,
+            updatedAt: now()
+          });
           if (previous?.pdfKey && previous.pdfKey !== record.pdfKey) await removeUnusedPdfs(projects, pdfs);
           return next;
         }),
-      rename: (id, name) =>
+      rename: (id, name, changedBy = null) =>
         write(async projects => {
           const record = await result(projects.get(id));
           if (!record) throw new Error('Projekt wurde nicht gefunden.');
           const revision = (record.revision || 0) + 1;
-          projects.put({...record, name, revision, updatedAt: now()});
+          projects.put({...record, name, changedBy, revision, updatedAt: now()});
           return revision;
         }),
       snapshot: id =>
