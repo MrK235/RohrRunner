@@ -12,7 +12,10 @@
     edit: ['Angaben bearbeiten', 'Speichern']
   };
 
-  /* load liefert den Bestand, readPlan prüft eine PDF und zeichnet ihre Vorschau, submit und submitCustomer
+  // Felder, für die der Plan Vorschläge liefern kann.
+  const SUGGESTED = ['customer', 'name', 'number', 'city'];
+
+  /* load liefert den Bestand, readPlan prüft eine PDF, liest ihr Schriftfeld und zeichnet die Vorschau, submit und submitCustomer
      führen die Eingabe aus. Wirft submit einen Fehler, bleibt der Dialog mit der Meldung offen. */
   function create({load, me, known, readPlan, submit, startEmpty, submitCustomer, removeCustomer}) {
     const $ = id => root.document.getElementById(id),
@@ -34,7 +37,9 @@
       // Ausdrücklich gewähltes Projekt; nötig, wenn ein Kunde zwei Projekte gleichen Namens hat.
       picked = null,
       plan = null,
-      planRun = 0;
+      planRun = 0,
+      // Aus dem Plan eingetragene und noch nicht geänderte Vorschläge je Feld.
+      suggested = {};
 
     const value = key => fields[key].value.trim(),
       projectsOf = customer =>
@@ -69,13 +74,33 @@
       const {customer, project} = resolve(),
         existing = mode === 'create' || mode === 'assign' ? project : null,
         typed = value('customer');
+      const origin = key => (suggested[key] ? `${suggested[key].source}. ` : '');
+      for (const key of SUGGESTED) fields[key].classList.toggle('suggested', Boolean(suggested[key]));
+      $('formNumberInfo').textContent = origin('number').trim();
+      $('formCityInfo').textContent = origin('city').trim();
+      const other = suggested.city?.other;
+      suggest(
+        $('formCityHints'),
+        'Im Dateinamen steht:',
+        other ? [other] : [],
+        entry => entry.value,
+        entry => {
+          // Ein aus dem Ort gebildeter Projektname zieht mit.
+          if (suggested.name && entry.name) fields.name.value = entry.name;
+          fields.city.value = entry.value;
+          suggested.city = {source: entry.source, boxes: []};
+          draw();
+          fields.city.focus();
+        }
+      );
       $('formCustomerInfo').textContent = !typed
         ? inventory.customers.length
           ? 'Vorhandene Kunden erscheinen beim Tippen.'
           : ''
-        : customer
-          ? `Vorhandener Kunde${customer.number ? ` ${customer.number}` : ''}.`
-          : 'Wird als neuer Kunde angelegt.';
+        : origin('customer') +
+          (customer
+            ? `Vorhandener Kunde${customer.number ? ` ${customer.number}` : ''}.`
+            : 'Wird als neuer Kunde angelegt.');
       suggest(
         $('formCustomerHints'),
         'Bereits vorhanden:',
@@ -89,7 +114,7 @@
       );
       $('formNameInfo').textContent = existing
         ? 'Vorhandenes Projekt. Das Rohrnetz wird dort als weitere Anlage eingetragen.'
-        : '';
+        : origin('name').trim();
       const open = projectsOf(customer).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       suggest(
         $('formNameHints'),
@@ -117,11 +142,86 @@
       $('formPdf').hidden = Boolean(plan);
       $('formPreview').hidden = !plan;
       $('formPdfName').textContent = plan?.name || '';
+      // Beim Zuordnen gehört der Plan schon zum Rohrnetz und dient nur als Quelle.
+      $('formPdfRemove').hidden = mode === 'assign';
+      if (mode === 'assign') $('formPlan').hidden = !plan;
+      dialog.classList.toggle('with-plan', Boolean(plan));
+      if (!plan) $('formPlanInfo').hidden = true;
+    }
+    const percent = (part, whole) => `${(100 * part) / whole}%`;
+    function place(mark, box, area) {
+      Object.assign(mark.style, {
+        left: percent(box.x0 - area.x0, area.x1 - area.x0),
+        top: percent(box.y0 - area.y0, area.y1 - area.y0),
+        width: percent(box.x1 - box.x0, area.x1 - area.x0),
+        height: percent(box.y1 - box.y0, area.y1 - area.y0)
+      });
+      return mark;
+    }
+    // Feste Größe des Rahmens, damit Markierungen und Zeichnung deckungsgleich bleiben.
+    function fit(frame, area, maxHeight) {
+      const ratio = (area.x1 - area.x0) / (area.y1 - area.y0);
+      frame.style.aspectRatio = String(ratio);
+      frame.style.width = `${Math.round(maxHeight * ratio)}px`;
+    }
+    // Markiert im vergrößerten Schriftfeld, woher die Vorschläge stammen; das Feld mit dem Fokus hebt sich ab.
+    function markSources() {
+      const active = root.document.activeElement,
+        {region} = plan.details;
+      $('formBoxes').replaceChildren(
+        ...SUGGESTED.flatMap(key =>
+          (suggested[key]?.boxes || []).map(box => {
+            const mark = place(root.document.createElement('i'), box, region);
+            mark.classList.toggle('active', fields[key] === active);
+            return mark;
+          })
+        )
+      );
+    }
+    // Trägt Vorschläge nur in leere Felder ein; eigene Eingaben bleiben stehen.
+    function applySuggestions() {
+      const {fields: found, readable, found: hasBlock} = plan.details,
+        plain = plan.name.replace(/\.pdf$/i, '').trim(),
+        // Ein altes Projekt heißt oft wie seine PDF; das ist kein gewählter Name.
+        open = key => !value(key) || (key === 'name' && value(key) === plain);
+      for (const key of SUGGESTED) {
+        if (!found[key] || !open(key)) continue;
+        suggested[key] = found[key];
+        fields[key].value = found[key].value;
+      }
+      if (suggested.customer) {
+        const twin = inventory.customers.find(
+          item => Model.companyKey(item.name) === Model.companyKey(found.customer.value)
+        );
+        if (twin) fields.customer.value = twin.name;
+      }
+      if (!value('name')) fields.name.value = plain;
+      // Dieselbe Projektnummer beim selben Kunden: Es ist ein weiterer Plan zu einem vorhandenen Projekt.
+      const same = suggested.number && Model.findEntry(projectsOf(resolve().customer), value('number'));
+      if (same && (suggested.name || !found.name)) {
+        picked = same.id;
+        fields.name.value = same.name;
+      }
+      const count = Object.keys(suggested).length;
+      $('formPlanInfo').hidden = false;
+      $('formPlanInfo').classList.toggle('found', count > 0);
+      $('formPlanInfo').textContent = !readable
+        ? `Der Plan enthält keinen auslesbaren Text.${count ? ' Der Vorschlag stammt aus dem Dateinamen.' : ''} Der Ausschnitt links hilft beim Eintragen.`
+        : count
+          ? 'Vorschläge aus dem Plan eingetragen. Bitte prüfen und bei Bedarf ändern.'
+          : 'Im Plan wurden keine passenden Angaben erkannt.';
+      $('formBlockLabel').textContent = hasBlock ? 'Schriftfeld vergrößert' : 'Ecke unten rechts vergrößert';
+      place($('formRegion'), plan.details.region, {x0: 0, y0: 0, x1: plan.width, y1: plan.height});
     }
     function dropPlan() {
       planRun++;
       plan?.close();
       plan = null;
+      for (const key of Object.keys(suggested)) {
+        fields[key].value = '';
+        delete suggested[key];
+      }
+      $('formBoxes').replaceChildren();
       showPlan();
     }
     async function choosePlan(file) {
@@ -133,12 +233,21 @@
           next.close();
           return;
         }
-        plan?.close();
+        dropPlan();
+        planRun = run;
         plan = next;
         showPlan();
-        if (!value('name')) fields.name.value = file.name.replace(/\.pdf$/i, '').trim();
+        fit($('formCanvas').parentElement, {x0: 0, y0: 0, x1: next.width, y1: next.height}, 230);
+        fit($('formBlock').parentElement, next.details.region, 300);
+        $('formBlock').parentElement.hidden = mode === 'plant';
+        if (mode === 'plant') {
+          $('formBlockLabel').textContent = '';
+          $('formRegion').style.width = '0';
+        } else applySuggestions();
         draw();
+        markSources();
         await next.draw($('formCanvas'));
+        if (run === planRun && mode !== 'plant') await next.drawRegion($('formBlock'), next.details.region);
       } catch (error) {
         if (run === planRun) $('formError').textContent = `PDF konnte nicht geöffnet werden: ${error.message || error}`;
       }
@@ -234,7 +343,7 @@
                   bearbeiter: people.find(item => item.id === fields.person.value) || null
                 },
           plantName: value('plant') || fields.plant.dataset.fallback,
-          plan: plan && {bytes: plan.bytes, name: plan.name},
+          plan: plan && mode !== 'assign' && {bytes: plan.bytes, name: plan.name},
           planFrom: !plan && $('formTakePlan').checked ? $('formTakePlan').value : '',
           record
         });
@@ -248,11 +357,15 @@
       }
     }
 
-    for (const key of ['customer', 'name'])
+    for (const key of SUGGESTED) {
       fields[key].addEventListener('input', () => {
-        picked = null;
+        if (key === 'customer' || key === 'name') picked = null;
+        delete suggested[key];
         draw();
+        if (plan) markSources();
       });
+      for (const name of ['focus', 'blur']) fields[key].addEventListener(name, () => plan && markSources());
+    }
     $('projectFormBody').onsubmit = event => {
       event.preventDefault();
       if (!$('formSubmit').disabled) send();
@@ -264,6 +377,7 @@
     $('formPdf').onclick = () => $('formPdfFile').click();
     $('formPdfRemove').onclick = () => {
       dropPlan();
+      draw();
       $('formPdf').focus();
     };
     $('formPdfFile').onchange = event => {

@@ -1,6 +1,6 @@
 # Plan: Erweiterte Projektverwaltung
 
-Stand: 29. Dezember 2026. Die Schritte 1 bis 3 sind umgesetzt, die Schritte 4 bis 7 stehen aus.
+Stand: 29. Dezember 2026. Die Schritte 1 bis 4 sind umgesetzt, die Schritte 5 bis 7 stehen aus.
 
 ## Ziel
 
@@ -133,13 +133,17 @@ Empfehlung: Der gemeinsame Ordner kommt in die Desktop-App. Die Browserversion e
 | --- | --- |
 | Schriftfeld | Bezeichnungen wie Bauherr, Auftraggeber, Bauvorhaben, Objekt, Projekt-Nr. und Ort; der Wert steht rechts daneben oder darunter |
 | Dateiname | Projektnummer, Bezeichnung, Geschoss |
-| PDF-Eigenschaften | Titel, nur wenn die anderen Quellen nichts liefern |
 
 - Vorschläge stehen farblich markiert mit Quelle im Formular. Gespeichert wird erst mit „Projekt anlegen“.
 - Der erkannte Kundenname wird mit vorhandenen Kunden verglichen, damit keine Dubletten entstehen. Rechtsform und Schreibweise zählen dabei nicht.
 - Der Zeichner im Plan wird nicht als Bearbeiter übernommen; er gehört meist zu einem anderen Büro.
-- Alles läuft lokal mit der vorhandenen PDF.js-Bibliothek. Geprüft an einer synthetischen Seite: Texte, Positionen, Titel und Autor sind auslesbar.
-- Grenze: Eingescannte Pläne und in Linien umgewandelte Schrift enthalten keinen Text. Dort bleibt nur der Dateiname. Eine Texterkennung ist nicht vorgesehen. Die Trefferquote an echten Plänen ist noch nicht gemessen.
+- Ein Wort wie „Filiale“ oder der Kundenname allein unterscheidet kein Projekt. Dann bildet RohrRunner den Projektnamen aus Ort und Straße.
+- Schreibt der Dateiname denselben Ort anders als das Schriftfeld, steht diese Schreibweise zur Auswahl daneben.
+- Beim Zuordnen eines alten Rohrnetzes dient sein gespeicherter Grundriss als Quelle.
+- Alles läuft lokal mit der vorhandenen PDF.js-Bibliothek. Eigene Eingaben werden nie überschrieben.
+- Die PDF-Eigenschaften werden nicht verwendet: In den geprüften Plänen standen dort nur technische Titel und das Planungsbüro.
+- Geprüft an vier echten Plänen verschiedener Büros, die nicht Teil des Projekts sind: Bei drei Plänen stimmten alle Vorschläge mit dem Schriftfeld überein. Beim vierten besteht die Schrift nur aus Linien; dort kam der Projektname aus dem Dateinamen. Andere Büros können anders beschriften, die Trefferquote ist damit nicht allgemein belegt.
+- Grenze: Eingescannte Pläne und in Linien umgewandelte Schrift enthalten keinen Text. Eine Texterkennung ist nicht vorgesehen; stattdessen erscheint die Ecke unten rechts vergrößert zum Abtippen.
 
 ## Oberfläche
 
@@ -163,7 +167,7 @@ Vorhandene Projekte bleiben unverändert erhalten und erscheinen unter „Ohne K
 | 1 (erledigt) | Datenmodell, lokale Datenbank Version 3, Übernahme des Bestands, Name des Bearbeiters in der Installation | `src/project-store.js`, neues `src/project-model.js` | Alte Projekte erscheinen vollständig unter „Ohne Kunde“; der Name bleibt nach einem Neustart erhalten |
 | 2 (erledigt) | Übersicht mit Gruppierung und Suche | neues `src/project-overview.js`, `index.html`, `src/style.css`, `src/theme.css` | Suche und Gruppierung sind getestet, auch mit 500 synthetischen Projekten |
 | 3 (erledigt) | Neues Projekt, Angaben bearbeiten, Editor-Kopfzeile, Ausgaben | neues `src/project-form.js`, `src/app.js`, `src/plan-pdf.js`, `src/csv-export.js` | Angaben erscheinen in Editor, PDF und CSV |
-| 4 | Vorschläge aus dem Grundriss | neues `src/pdf-title-block.js` | Synthetische Schriftfelder werden erkannt, Dateien ohne Text führen zu keinem Fehler |
+| 4 (erledigt) | Vorschläge aus dem Grundriss | neues `src/pdf-title-block.js` | Synthetische Schriftfelder werden erkannt, Dateien ohne Text führen zu keinem Fehler |
 | 5 | Projektordner in der Desktop-App, Einrichtung und gemeinsame `bearbeiter.json` | `src-tauri/src/lib.rs`, neues `src/folder-store.js` | Zwei Installationen sehen denselben Bestand; gleichzeitiges Eintragen verliert keinen Bearbeiter |
 | 6 | Sperren, Ausfall des Netzlaufwerks, Konflikte | wie Schritt 5 | Gleichzeitiges Öffnen, Abbruch und Wiederverbinden verlieren in Tests keine Daten |
 | 7 | Test auf dem echten Netzlaufwerk, Dokumentation | `README.md`, `ARCHITECTURE.md`, `BUGS.md` | Zwei Rechner haben die Fälle aus Schritt 6 durchgespielt |

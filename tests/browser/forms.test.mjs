@@ -22,6 +22,14 @@ const plan = (app, name, selector = '#formPdfFile', broken = false) => app.page.
   transfer.items.add(new File([bad ? 'kein PDF' : await doc.save()], fileName, { type: 'application/pdf' }));
   input.files = transfer.files; input.dispatchEvent(new Event('change'));
 }, name, selector, broken);
+// Synthetischer Plan mit Schriftfeld; Zeilen sind [Beschriftung, Wert].
+const titled = (app, name, rows, target = '#formPdfFile') => app.page.evaluate(async (fileName, lines, selector) => {
+  const doc = await PDFLib.PDFDocument.create(), font = await doc.embedFont(PDFLib.StandardFonts.Helvetica), sheet = doc.addPage([1200, 850]);
+  sheet.drawRectangle({ x: 50, y: 50, width: 700, height: 700, borderWidth: 3, borderColor: PDFLib.rgb(0, 0, 0), color: PDFLib.rgb(1, 1, 1) });
+  lines.forEach(([label, value], i) => { sheet.drawText(label, { x: 900, y: 120 - i * 16, size: 8, font }); sheet.drawText(value, { x: 970, y: 120 - i * 16, size: 9, font }); });
+  const transfer = new DataTransfer(), input = document.querySelector(selector); transfer.items.add(new File([await doc.save()], fileName, { type: 'application/pdf' })); input.files = transfer.files;
+  document.getElementById('formPdfName').textContent = ''; input.dispatchEvent(new Event('change'));
+}, name, rows, target).then(() => target === '#formPdfFile' && app.page.waitForFunction(text => document.getElementById('formPdfName').textContent === text && !document.getElementById('formPlanInfo').hidden, {}, name));
 // Fängt die nächste Datei ab, statt sie zu speichern.
 const exported = (app, selector) => app.page.evaluate(target => new Promise(resolve => {
   const create = URL.createObjectURL; let blob;
@@ -130,6 +138,52 @@ test('Projekte anlegen und bearbeiten im Browser', { concurrency: parallel(4) },
       assert.equal(await app.value('#formPlant'), 'TK');
       await fill(app, { Name: 'Anderes Projekt' }); await app.click('#formSubmit'); await formClosed(app);
       assert.deepEqual((await stock(app)).plants, [['Anderes Projekt', 'TK'], ['Filiale Nord', 'NK']]);
+    }),
+    sub('Schriftfeld füllt das Formular vor, nennt die Quelle und lässt eigene Eingaben stehen', async app => {
+      await add(app, 'Musterkauf GmbH', 'Anderes');
+      await app.click('#overviewNew'); await formOpen(app);
+      await fill(app, { Number: 'eigene Nummer' });
+      await titled(app, 'Neudorf_Marktplatz 7_22222 Neudorf.pdf', [['Bauherr:', 'Musterkauf KG'], ['Projekt:', 'Filiale'], ['Projekt-Nr.:', '2026-014'], ['Bauort:', 'Marktplatz 7, 22222 Neudrof']]);
+      assert.match(await app.text('#formPlanInfo'), /^Vorschläge aus dem Plan eingetragen/);
+      const values = () => app.page.evaluate(() => ['formCustomer', 'formName', 'formNumber', 'formCity'].map(id => document.getElementById(id).value));
+      assert.deepEqual(await values(), ['Musterkauf GmbH', 'Filiale Neudrof, Marktplatz 7', 'eigene Nummer', 'Marktplatz 7, 22222 Neudrof']);
+      assert.equal(await app.text('#formCustomerInfo'), 'Aus dem Schriftfeld, Feld „Bauherr“. Vorhandener Kunde.', 'gleiche Firma trotz anderer Rechtsform');
+      assert.deepEqual(await app.page.$$eval('.form-field input.suggested', inputs => inputs.map(input => input.id)), ['formCustomer', 'formName', 'formCity']);
+      await app.page.focus('#formCustomer');
+      const marks = await app.page.evaluate(() => { const frame = document.getElementById('formBlock').getBoundingClientRect(); return [...document.querySelectorAll('#formBoxes i')].map(mark => { const box = mark.getBoundingClientRect(); return [mark.className, box.left >= frame.left - 2 && box.right <= frame.right + 2 && box.top >= frame.top - 2 && box.bottom <= frame.bottom + 2]; }); });
+      assert.equal(marks.filter(([name]) => name === 'active').length, 1, 'das Feld mit dem Fokus ist hervorgehoben');
+      assert.ok(marks.every(([, inside]) => inside), 'Markierungen liegen im Ausschnitt');
+      const [drawn, frame] = await app.page.evaluate(() => { const canvas = document.getElementById('formBlock'); return [canvas, canvas.parentElement].map(element => { const box = element.getBoundingClientRect(); return [box.left, box.top, box.width, box.height].map(Math.round); }); });
+      assert.deepEqual(drawn, frame, 'Zeichnung und Markierungsfläche sind deckungsgleich');
+      await app.click('#formCityHints button');
+      assert.deepEqual((await values()).slice(1), ['Filiale Neudorf, Marktplatz 7', 'eigene Nummer', 'Marktplatz 7, 22222 Neudorf'], 'Schreibweise aus dem Dateinamen gilt auch im Projektnamen');
+      await fill(app, { Name: 'Mein Name' });
+      await app.click('#formPdfRemove');
+      assert.deepEqual(await values(), ['', 'Mein Name', 'eigene Nummer', ''], 'Entfernen nimmt nur unveränderte Vorschläge zurück');
+      assert.equal(await app.page.$eval('#formPlanInfo', note => note.offsetHeight), 0);
+    }),
+    sub('Plan zu einem vorhandenen Projekt, Plan ohne Text und Zuordnen mit gespeichertem Grundriss', async app => {
+      await add(app, 'Musterkauf GmbH', 'Umbau Nord', { number: '2026-014' });
+      await app.click('#overviewNew'); await formOpen(app);
+      await titled(app, 'a.pdf', [['Bauherr:', 'Musterkauf GmbH'], ['Bauvorhaben:', 'Filiale Nord, Umbau'], ['Projekt-Nr.:', '2026-014']]);
+      assert.equal(await app.value('#formName'), 'Umbau Nord');
+      assert.match(await app.text('#formNameInfo'), /^Vorhandenes Projekt/);
+      await titled(app, '25-03-07_Kälte_Schloss_Beispiel.pdf', []);
+      assert.deepEqual([await app.value('#formCustomer'), await app.value('#formName')], ['', 'Schloss Beispiel'], 'der neue Plan ersetzt die Vorschläge des alten');
+      assert.match(await app.text('#formPlanInfo'), /^Der Plan enthält keinen auslesbaren Text\. Der Vorschlag stammt aus dem Dateinamen\./);
+      assert.equal(await app.text('#formBlockLabel'), 'Ecke unten rechts vergrößert');
+      await app.click('#formEmpty'); await app.page.waitForFunction(() => document.getElementById('overview').hidden);
+      await titled(app, 'Altplan.pdf', [['Bauherr:', 'Kühlhaus Beispiel AG'], ['Bauvorhaben:', 'Halle 3']], '#pdfFile');
+      await app.page.waitForFunction(() => document.getElementById('toastAction').textContent === 'Kunde zuordnen' && !document.getElementById('toastAction').hidden);
+      await saved(app); await app.click('#toastAction'); await formOpen(app);
+      await app.page.waitForFunction(() => document.getElementById('formCustomer').value === 'Kühlhaus Beispiel AG');
+      assert.equal(await app.value('#formName'), 'Halle 3', 'der Dateiname war kein gewählter Projektname');
+      assert.equal(await app.page.$eval('#formPdfRemove', button => button.offsetWidth), 0, 'der Plan gehört zum Rohrnetz');
+      await app.click('#formSubmit'); await formClosed(app); await saved(app);
+      assert.equal(await app.text('#projectCrumb'), 'Kühlhaus Beispiel AG / Halle 3');
+      assert.match(await app.text('#pageLabel'), /^Altplan\.pdf/);
+      await app.page.reload({ waitUntil: 'load' }); await app.openProject('Halle 3');
+      assert.match(await app.text('#pageLabel'), /^Altplan\.pdf/, 'Grundriss bleibt beim Zuordnen erhalten');
     }),
     sub('leere Projekte und Kunden lassen sich löschen, belegte nicht', async app => {
       const project = await add(app, 'Musterkauf', 'Leer');

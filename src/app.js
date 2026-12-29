@@ -5081,6 +5081,12 @@
     }
   });
   const stockChanged = () => channel?.postMessage({type: 'stock', windowId});
+  // Grundriss eines vorhandenen Rohrnetzes; sein Schriftfeld liefert die Vorschläge beim Zuordnen.
+  async function planOf(record) {
+    const own = record.id === project.id,
+      bytes = own ? await projectPdfBytes() : (await store.get(record.id))?.pdfBytes;
+    return bytes && {file: new File([bytes], (own ? pdfName : record.pdfName) || 'Grundriss.pdf')};
+  }
   // Öffnet die Dialoge der Projektverwaltung aus Übersicht und Editor.
   async function manageStock(kind, payload = {}) {
     try {
@@ -5091,7 +5097,12 @@
         await store.removeProject(id);
         stockChanged();
         await projectOverview.refresh();
-      } else await projectForm.open({mode: kind, ...payload});
+      } else
+        await projectForm.open({
+          mode: kind,
+          ...payload,
+          ...(kind === 'assign' && !payload.record.projectId && (await planOf(payload.record)))
+        });
     } catch (error) {
       notifyError(error.message || 'Projekt konnte nicht verwaltet werden.');
     }
@@ -5792,23 +5803,44 @@
       toast(
         `${hadPlan ? 'Der neue Plan hat eine andere Blattgröße.' : 'Plan geladen.'} Maßstab und Lage des Netzes prüfen.`
       );
+    else if (!assignment)
+      toast('Plan geladen. Kunde und Projekt lassen sich aus dem Schriftfeld vorschlagen.', null, {
+        label: 'Kunde zuordnen',
+        run: () => $('projectCrumb').click()
+      });
   }
   // In der Übersicht beginnt ein Grundriss ein neues Projekt, im Editor gehört er zum geöffneten.
   const openPdfFile = file => (overviewOpen() ? manageStock('create', {file}) : importPdfFile(file));
   // Prüft eine PDF für das Projektformular und zeichnet dort ihre erste Seite.
   async function readPlan(file) {
     if (file.size > MAX_PDF_BYTES) throw new Error('PDF ist zu groß (maximal 25 MiB).');
-    const {bytes, pdf: plan, page, viewport} = await preparePdfDocument(await file.arrayBuffer());
+    const {bytes, pdf: plan, page, viewport} = await preparePdfDocument(await file.arrayBuffer()),
+      {width, height} = viewport;
+    let items = [];
+    try {
+      items = RohrRunnerTitleBlock.fromPdf(await page.getTextContent(), viewport);
+    } catch (error) {
+      // Der Grundriss bleibt nutzbar; es fehlen nur die Vorschläge.
+      console.warn('Text der PDF ist nicht lesbar.', error);
+    }
+    const render = async (target, scale, {x0, y0, x1, y1}) => {
+      target.width = Math.ceil((x1 - x0) * scale);
+      target.height = Math.ceil((y1 - y0) * scale);
+      await page.render({
+        canvasContext: target.getContext('2d', {alpha: false}),
+        viewport: page.getViewport({scale, offsetX: -x0 * scale, offsetY: -y0 * scale})
+      }).promise;
+    };
     return {
       name: file.name,
       bytes,
+      width,
+      height,
+      details: RohrRunnerTitleBlock.read({items, width, height}, file.name),
       close: () => plan.destroy(),
-      async draw(target) {
-        const scaled = page.getViewport({scale: Math.min(960 / viewport.width, 880 / viewport.height)});
-        target.width = Math.ceil(scaled.width);
-        target.height = Math.ceil(scaled.height);
-        await page.render({canvasContext: target.getContext('2d', {alpha: false}), viewport: scaled}).promise;
-      }
+      draw: target => render(target, Math.min(900 / width, 520 / height), {x0: 0, y0: 0, x1: width, y1: height}),
+      drawRegion: (target, region) =>
+        render(target, Math.min(900 / (region.x1 - region.x0), 640 / (region.y1 - region.y0), 8), region)
     };
   }
   stage.addEventListener('dragover', e => {

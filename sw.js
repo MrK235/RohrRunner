@@ -27,6 +27,7 @@ const APP_SHELL = [
   './src/zip.js',
   './src/project-model.js',
   './src/project-overview.js',
+  './src/pdf-title-block.js',
   './src/project-form.js',
   './src/project-store.js',
   './src/csv-export.js',

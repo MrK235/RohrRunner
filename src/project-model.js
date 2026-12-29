@@ -153,7 +153,10 @@
       words = text(value).split(' ').filter(Boolean).map(foldBoth);
     if (text(value).length < 2) return [];
     const rank = entry => {
-      if (companyKey(entry.name) === key) return 0;
+      const own = companyKey(entry.name);
+      if (own === key) return 0;
+      // „Bäckerei Muster GmbH“ im Plan und „Muster“ im Bestand meinen vermutlich dieselbe Firma.
+      if (own.length > 2 && own.split(' ').every(word => key.split(' ').includes(word))) return 1;
       const folded = foldBoth(`${entry.name}\n${entry.number || ''}`);
       return words.every(word => matches(folded, word)) ? 1 : 2;
     };
