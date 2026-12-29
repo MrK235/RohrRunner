@@ -221,7 +221,7 @@ if (process.argv.includes('--stress')) {
     const c = createContext({ project: { ...network(), calibration: 1 }, dirty: false, runId: 0, pending: new Map(), calculationStatusTimer: null, worker: null,
       clone: plain, RohrRunnerEngine: engine, Editor: { repairAnchors: () => [], geometryIssues: () => [], parseDecimal: Number },
       $: id => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); },
-      performance, setInterval: () => 1, clearInterval() {}, setTool() {}, settingsFromUI: () => ({ ...base }),
+      performance, setInterval: () => 1, clearInterval() {}, setTool() {}, refuseEditing: () => false, settingsFromUI: () => ({ ...base }),
       projectForCalculation: () => network(), ensureWorker: async () => ({ postMessage() {} }),
       hideToast() {}, setCalculating() {}, syncSizingResetButton() {}, syncRiserList() {}, syncCsvButtons() {}, drawNetwork() {}, scheduleSave() {},
       showResult: result => { c.accepted = result; c.project.resultStale = false; }, accepted: null });
@@ -237,9 +237,9 @@ if (process.argv.includes('--stress')) {
     const c = createContext({ projectHasBeenSaved: true, project: { id: 'A', nodes: [1] }, pdfName: 'A.pdf', saveQueue: Promise.resolve(),
       $: () => ({ value: 'A', innerHTML: '' }), settingsFromUI: () => ({}), clone: plain,
       projectPdfBytes: () => new Promise(resolve => { release = resolve; }),
-      store: { hasPdf: async () => false, save: async (value, { pdfBytes }) => { record = { ...value, pdfBytes }; return 1; } }, revisions: new Map(), pdfKey: 'pdf-A', conflictId: null,
+      store: { hasPdf: async () => false, save: async (value, { pdfBytes }) => { record = { ...value, pdfBytes }; return 1; } }, revisions: new Map(), pdfKey: 'pdf-A', pdfBytes: new ArrayBuffer(1), conflictId: null, readOnly: () => false, folder: { path: '' }, attempts: new Map(),
       nothingToSave: () => false, setSaveState() {}, requestPersistentStorage() {}, channel: null, showConflict() {}, Uint8Array, refreshOverview() {}, currentPerson: () => null });
-    runInContext(sourceFunction('persistProject'), c);
+    runInContext(sourceFunction('captureProject') + '\n' + sourceFunction('persistProject'), c);
     const saving = c.persistProject(); c.project = { id: 'B', nodes: [2] }; c.pdfName = 'B.pdf';
     release(new Uint8Array([65]).buffer); await saving;
     assert.equal(record.pdfKey, 'pdf-A');
