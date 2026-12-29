@@ -26,7 +26,7 @@ Mehrere Bearbeiter arbeiten mit demselben Projektbestand in einem Ordner auf ein
 | Kunde | Name | Kundennummer, Ort, Kontakt |
 | Projekt | Name, Kunde | Projektnummer, Standort, Bearbeiter, Status, Grundrisse |
 | Anlage | Name | Automatisch aus dem Netz: Medium, Kälteleistung, Zahl der Kühlstellen, Stand der Berechnung |
-| Bearbeiter | Name, Kürzel | – |
+| Bearbeiter | Name, Kürzel | Aktiv oder ausgeblendet; Einzelheiten unter [Bearbeiter](#bearbeiter) |
 
 - Status: „In Bearbeitung“, „Zur Prüfung“, „Abgeschlossen“. „Abgeschlossen“ ist eine Ablageangabe und keine technische Freigabe.
 - Jeder Eintrag hat eine feste ID. Umbenennen oder Verschieben im Explorer trennt nichts.
@@ -37,7 +37,7 @@ Mehrere Bearbeiter arbeiten mit demselben Projektbestand in einem Ordner auf ein
 ```text
 P:\RohrRunner\
   rohrrunner-ordner.json                  Kennung und Formatversion
-  _Bearbeiter\LB.json
+  bearbeiter.json                         alle Bearbeiter, wächst unabhängig von den Projekten
   _Papierkorb\
   Musterkauf Handels KG\
     kunde.json
@@ -57,6 +57,47 @@ P:\RohrRunner\
 - Ordnernamen werden um unzulässige Zeichen und reservierte Windows-Namen bereinigt und gekürzt, damit Pfade nicht zu lang werden.
 - Löschen verschiebt nach `_Papierkorb`.
 
+## Bearbeiter
+
+Jede RohrRunner-Installation kennt ihren Bearbeiter. Alle Bearbeiter zusammen stehen in einer eigenen Datei auf dem Netzlaufwerk.
+
+**In der Installation**
+
+1. Beim ersten Start fragt RohrRunner den Namen ab und schlägt daraus ein Kürzel vor, zum Beispiel „LB“ für Lena Brandt. Das geht auch ohne Netzlaufwerk.
+2. Name, Kürzel und eine feste ID werden lokal gespeichert, in der Desktop-App je Windows- oder Linux-Benutzer. Die Abfrage erscheint danach nicht mehr.
+3. Die Kopfzeile zeigt Kürzel und Namen dauerhaft, in der Projektübersicht und im Editor. Ein Klick darauf öffnet „Name ändern“ und „Bearbeiter wechseln“.
+4. Jedes neue Projekt übernimmt diesen Bearbeiter automatisch. Im Formular lässt er sich für das einzelne Projekt ändern, ohne die Voreinstellung zu verändern.
+
+**Auf dem Netzlaufwerk**
+
+```json
+{
+  "version": 1,
+  "bearbeiter": [
+    {"id": "b-7f3a…", "name": "Lena Brandt", "kuerzel": "LB", "aktiv": true},
+    {"id": "b-19c2…", "name": "Jonas Sommer", "kuerzel": "JS", "aktiv": true}
+  ]
+}
+```
+
+- `bearbeiter.json` baut sich selbst auf: Verbindet sich eine Installation mit dem Ordner, trägt sie ihren Bearbeiter ein, falls er fehlt. Eine Projektzuordnung ist dafür nicht nötig, und niemand muss die Liste pflegen.
+- Steht der eingegebene Name schon in der Datei, weist RohrRunner darauf hin und verwendet den vorhandenen Eintrag. So entsteht nach einem Rechnerwechsel kein zweiter. Eine andere Person gleichen Namens ergänzt ihren Namen, zum Beispiel um den zweiten Vornamen.
+- Ist ein Kürzel vergeben, wird ein freies vorgeschlagen, zum Beispiel „LBR“.
+- Eine Namensänderung aktualisiert den Eintrag über die ID und gilt damit für alle Projekte.
+- Wer ausscheidet, lässt sich in der Liste ausblenden, aber nicht löschen. Bestehende Projekte zeigen den Namen weiter, neue können ihn nicht mehr auswählen.
+
+**Anzeige**
+
+- Übersicht: alle Bearbeiter in der linken Spalte mit Zahl ihrer Projekte, auch mit null Projekten. Ein Klick filtert die Liste; außerdem lässt sie sich nach Bearbeiter gruppieren.
+- Neues Projekt und „Angaben bearbeiten“: Auswahl aus derselben Liste.
+- Einrichtung: die im Ordner bereits erfassten Bearbeiter.
+
+**Zuständig und zuletzt geändert** sind zwei Angaben. Der Bearbeiter des Projekts bleibt, bis ihn jemand ändert. Öffnet und speichert eine andere Person eine Anlage, wird nur „zuletzt geändert von“ angepasst.
+
+**Gleichzeitiges Eintragen.** Weil alle in dieselbe Datei schreiben, gilt dort eine eigene kurze Sperre: sperren, neu einlesen, den eigenen Eintrag anhand der ID ergänzen, über eine temporäre Datei schreiben, freigeben. Fremde Einträge bleiben beim Eintragen unverändert. Bei jedem Verbinden prüft die Installation, ob ihr Eintrag noch vorhanden ist, und ergänzt ihn sonst. Eine beschädigte Datei wird nicht überschrieben, sondern gemeldet.
+
+**Ohne Verbindung** gelten der lokale Name und die zuletzt gelesene Liste. Der Eintrag wird beim nächsten Verbinden nachgeholt. Projekte speichern neben der ID auch den Namen, damit er in exportierten Dateien und bei fehlender Liste lesbar bleibt. Die Browserversion kennt nur den lokalen Namen, weil sie den Ordner nicht verwendet.
+
 ## Gemeinsames Arbeiten
 
 1. **Sperre je Anlage.** Beim Öffnen legt RohrRunner `sperre.json` an, und zwar nur, wenn sie noch nicht existiert. Andere öffnen die Anlage schreibgeschützt und sehen, wer sie seit wann bearbeitet. Verschiedene Anlagen desselben Projekts sind gleichzeitig bearbeitbar.
@@ -66,7 +107,7 @@ P:\RohrRunner\
 5. **Zuerst lokal.** Änderungen werden wie bisher sofort lokal gesichert und nach einer kurzen Pause in den Ordner übertragen. Fällt das Netzlaufwerk aus, geht die Arbeit lokal weiter und wird später abgeglichen.
 6. **Übersicht aktuell halten.** Kopfdaten werden beim Öffnen der Übersicht und danach regelmäßig neu eingelesen, geänderte Dateien anhand von Zeitstempel und Größe.
 
-Die Wahl des Bearbeiters ist keine Anmeldung und kein Zugriffsschutz. Rechte regelt die Freigabe des Netzlaufwerks: Wer den Ordner beschreiben darf, kann alle Projekte ändern.
+Der Name des Bearbeiters ist keine Anmeldung und kein Zugriffsschutz. Rechte regelt die Freigabe des Netzlaufwerks: Wer den Ordner beschreiben darf, kann alle Projekte ändern.
 
 ### Desktop-App oder Browser
 
@@ -104,10 +145,10 @@ Empfehlung: Der gemeinsame Ordner kommt in die Desktop-App. Die Browserversion e
 
 Das [optische Konzept](https://claude.ai/artifact/Cpv6KbQE4FkgsrmHx6DatW) ist zunächst nur für den Ersteller sichtbar.
 
-1. **Projektübersicht** ersetzt Startdialog und Projektdialog. Links Kunden und Filter, in der Mitte die Projekte gruppiert nach Kunde, Bearbeiter oder Status, rechts Angaben und Anlagen des gewählten Projekts. Anlagen öffnen sich direkt aus der Liste. Unter 1180 px Breite erscheint die rechte Spalte als Einblendung.
-2. **Neues Projekt** fragt Kunde, Projekt, Nummer, Standort, Bearbeiter und erste Anlage ab. Pflicht sind nur Kunde und Projekt.
-3. **Editor-Kopfzeile** zeigt Kunde, Projekt und Anlage sowie Speicherort, Schreibschutz und Verbindungsstatus.
-4. **Einrichtung** wählt Projektordner und Bearbeiter und übernimmt vorhandene Projekte.
+1. **Projektübersicht** ersetzt Startdialog und Projektdialog. Links Kunden, Bearbeiter und Filter, in der Mitte die Projekte gruppiert nach Kunde, Bearbeiter oder Status, rechts Angaben und Anlagen des gewählten Projekts. Anlagen öffnen sich direkt aus der Liste. Unter 1180 px Breite erscheint die rechte Spalte als Einblendung.
+2. **Neues Projekt** fragt Kunde, Projekt, Nummer, Standort, Bearbeiter und erste Anlage ab. Pflicht sind nur Kunde und Projekt; der eigene Name ist als Bearbeiter voreingestellt.
+3. **Editor-Kopfzeile** zeigt Kunde, Projekt und Anlage, den eigenen Namen mit Kürzel sowie Speicherort, Schreibschutz und Verbindungsstatus.
+4. **Einrichtung** erfasst zuerst den eigenen Namen, dann den Projektordner. Sie zeigt die dort erfassten Bearbeiter und übernimmt vorhandene Projekte.
 
 PDF Rohrnetz, PDF Berechnung und CSV erhalten Kunde, Projekt, Nummer, Anlage und Bearbeiter in Schriftfeld und Kopfdaten.
 
@@ -119,11 +160,11 @@ Vorhandene Projekte bleiben erhalten und erscheinen unter „Ohne Kunde“. Von 
 
 | Schritt | Inhalt | Betroffene Dateien | Fertig, wenn |
 | --- | --- | --- | --- |
-| 1 | Datenmodell, lokale Datenbank Version 3, Übernahme des Bestands | `src/project-store.js`, neues `src/project-model.js` | Alte Projekte erscheinen vollständig unter „Ohne Kunde“ |
+| 1 | Datenmodell, lokale Datenbank Version 3, Übernahme des Bestands, Name des Bearbeiters in der Installation | `src/project-store.js`, neues `src/project-model.js` | Alte Projekte erscheinen vollständig unter „Ohne Kunde“; der Name bleibt nach einem Neustart erhalten |
 | 2 | Übersicht mit Gruppierung und Suche | neues `src/project-overview.js`, `index.html`, `src/style.css`, `src/theme.css` | Suche und Gruppierung sind getestet, auch mit 500 synthetischen Projekten |
 | 3 | Neues Projekt, Angaben bearbeiten, Editor-Kopfzeile, Ausgaben | `src/app.js`, `src/plan-pdf.js`, `src/csv-export.js` | Angaben erscheinen in Editor, PDF und CSV |
 | 4 | Vorschläge aus dem Grundriss | neues `src/pdf-title-block.js` | Synthetische Schriftfelder werden erkannt, Dateien ohne Text führen zu keinem Fehler |
-| 5 | Projektordner in der Desktop-App und Einrichtung | `src-tauri/src/lib.rs`, neues `src/folder-store.js` | Zwei Installationen sehen denselben Bestand |
+| 5 | Projektordner in der Desktop-App, Einrichtung und gemeinsame `bearbeiter.json` | `src-tauri/src/lib.rs`, neues `src/folder-store.js` | Zwei Installationen sehen denselben Bestand; gleichzeitiges Eintragen verliert keinen Bearbeiter |
 | 6 | Sperren, Ausfall des Netzlaufwerks, Konflikte | wie Schritt 5 | Gleichzeitiges Öffnen, Abbruch und Wiederverbinden verlieren in Tests keine Daten |
 | 7 | Test auf dem echten Netzlaufwerk, Dokumentation | `README.md`, `ARCHITECTURE.md`, `BUGS.md` | Zwei Rechner haben die Fälle aus Schritt 6 durchgespielt |
 
@@ -133,7 +174,7 @@ Die Schritte 1 bis 4 funktionieren ohne Netzlaufwerk und sind einzeln nutzbar. N
 
 - Exklusives Anlegen und Umbenennen hängen vom Server ab, besonders bei NAS-Geräten. Deshalb prüft die Einrichtung den gewählten Ordner praktisch, und die Revision sichert zusätzlich ab. Schritt 7 ist Pflicht.
 - Synchronisierte Ordner wie OneDrive oder Nextcloud sind kein Netzlaufwerk: Sperren kommen dort verspätet an. Sie werden nicht unterstützt.
-- Kontakte sind personenbezogene Daten und liegen lesbar im Ordner. Das Feld bleibt optional.
+- Kontakte und Bearbeiternamen sind personenbezogene Daten und liegen lesbar im Ordner. Das Feld Kontakt bleibt optional; zu Bearbeitern werden nur Name und Kürzel erfasst, keine Arbeitszeiten.
 
 ## Annahmen zur Bestätigung
 
