@@ -64,7 +64,7 @@ Die Berechnung läuft über `Worker`. Unter `file://` lädt die App das generier
 | `vendor/coolprop/` | Lokal mitgelieferte CoolProp-WASM-Laufzeit und zugehörige Lizenz |
 | `vendor/pdfjs/`, `vendor/pdf-lib/`, `vendor/fonts/` | Lokale PDF-Bibliotheken und Schriften mit ihren Lizenzen |
 | `src-tauri/src/folder.rs` | Dateibefehle der Desktop-App, beschränkt auf den gewählten Projektordner |
-| `src-tauri/` | Desktop-Hülle mit Speicherdialog für Exporte und Öffnen der Release-Seite im Standardbrowser |
+| `src-tauri/` | Desktop-Hülle mit Speicherdialog für Exporte und Öffnen der GitHub- und Release-Seite im Standardbrowser |
 | `scripts/serve.mjs` | Kleiner, nur an `127.0.0.1` gebundener HTTP-Server für lokale Entwicklung und PWA-Installation |
 | `manifest.webmanifest` | Installations- und Darstellungsmetadaten der PWA |
 | `sw.js` | Offline-App-Shell und Cache-Verwaltung |

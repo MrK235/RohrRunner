@@ -76,7 +76,7 @@ test('Ergebnis- und Material-Hover gelten in beiden Designmodi einheitlich', () 
   assert.doesNotMatch(light,/\.material-row:hover/);
 });
 
-test('Designschalter sitzt zwischen Exportieren und Fensterrand mit ausgeglichenen Abständen', () => {
+test('Designschalter sitzt zwischen ZIP Export und Fensterrand mit ausgeglichenen Abständen', () => {
   const style=read('src/style.css'),html=read('index.html');
   assert.match(html,/id="exportProject"[\s\S]*id="themeToggle"/);
   assert.match(style,/\.theme-toggle\{[^}]*margin-left:8px;margin-right:-8px/);
@@ -736,6 +736,10 @@ test('Online-Versionscheck meldet neue Releases bei jedem Start und öffnet sie 
   assert.equal((await run('v1.2.10',{}, {offline:true})).notice.hidden,true);
   const desktopSource=read('src-tauri/src/lib.rs');
   assert.match(desktopSource,/generate_handler!\[\s*save_export_file,\s*open_release_page,/);
+  // Beide Links führen zu fest eingetragenen Adressen; die Oberfläche kann keine eigenen übergeben.
+  assert.match(desktopSource,/generate_handler!\[[^\]]*open_repository_page,/);
+  assert.match(desktopSource,/async fn open_repository_page\(\) -> [^{]*\{\s*open_in_browser\(REPOSITORY\)\s*\}/);
+  assert.match(read('index.html'),new RegExp(`class="brand" href="${desktopSource.match(/REPOSITORY: &str = "([^"]+)"/)[1]}"`));
   assert.match(desktopSource,/Command::new\("cmd"\)/);
   assert.match(desktopSource,/Command::new\("xdg-open"\)/);
 });

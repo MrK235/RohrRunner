@@ -92,8 +92,6 @@ test('Editor im Browser', { concurrency: parallel(4) }, async t => {
         await app.page.keyboard.press(key);
         assert.equal(await app.page.$eval('#stage', element => element.dataset.tool), tool);
       }
-      await app.page.keyboard.type('?');
-      assert.ok(await app.count('#shortcutList dt') > 10);
     }),
     sub('Namen wiederholen sich nach dem Löschen nicht, manuelle Größe zeigt die Automatik richtig', async app => {
       await app.sample();

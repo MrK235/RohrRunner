@@ -10,8 +10,23 @@ const session = await start();
 test.after(() => session.stop());
 
 test('Gemeinsamer Projektordner', { concurrency: parallel(4) }, async t => {
-  const team = teamFlow(session, t);
+  const team = teamFlow(session, t), opened = [];
+  let browserMissing = false;
   await Promise.all([
+    flow(session, t, 'Das Logo öffnet GitHub über den Standardbrowser, in Übersicht und Editor', async app => {
+      await app.page.waitForSelector('#folderDialog[open]'); await app.page.keyboard.press('Escape'); await closed(app);
+      const tabs = (await app.browser.pages()).length;
+      await app.click('.overview-top .brand');
+      await app.newProject();
+      await app.click('.topbar .brand');
+      await app.page.waitForFunction(() => true);
+      assert.equal(opened.length, 2);
+      assert.deepEqual([(await app.browser.pages()).length, app.page.url()], [tabs, session.url], 'die App selbst bleibt stehen');
+      browserMissing = true;
+      await app.click('.topbar .brand');
+      await app.page.waitForFunction(() => /^Browser konnte nicht geöffnet werden\. Adresse: https:\/\/github\.com\/MrK235\/RohrRunner$/.test(document.getElementById('toastText').textContent));
+      app.errors.length = 0; // Der Fehlschlag steht absichtlich in der Konsole.
+    }, { desktop: { files: folderBackend(), open_repository_page: () => { if (browserMissing) throw new Error('kein Browser'); opened.push(1); return null; } } }),
     team('Einrichten, kopieren und am zweiten Arbeitsplatz dasselbe sehen', async (a, station, path) => {
       await a.page.waitForSelector('#folderDialog[open]');
       assert.equal(await a.page.$eval('#folderUse', button => button.disabled), true);

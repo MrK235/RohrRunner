@@ -12,19 +12,15 @@ use std::{
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
-#[tauri::command]
-async fn open_release_page(version: String) -> Result<(), String> {
-    let valid = version.split('.').count() == 3
-        && version.split('.').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
-    if !valid {
-        return Err("Ungültige Release-Version.".into());
-    }
-    let url = format!("https://github.com/MrK235/RohrRunner/releases/tag/v{version}");
+const REPOSITORY: &str = "https://github.com/MrK235/RohrRunner";
+
+/// Öffnet eine Adresse im Standardbrowser. Aufrufer bilden sie selbst; die Oberfläche übergibt keine freien Adressen.
+fn open_in_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         Command::new("cmd")
-            .args(["/C", "start", "", &url])
+            .args(["/C", "start", "", url])
             .creation_flags(0x08000000)
             .status()
             .map_err(|error| format!("Browser konnte nicht gestartet werden: {error}"))?
@@ -34,13 +30,28 @@ async fn open_release_page(version: String) -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     Command::new("xdg-open")
-        .arg(&url)
+        .arg(url)
         .status()
         .map_err(|error| format!("Browser konnte nicht gestartet werden: {error}"))?
         .success()
         .then_some(())
         .ok_or("Browser-Start wurde vom System abgelehnt.")?;
     Ok(())
+}
+
+#[tauri::command]
+async fn open_release_page(version: String) -> Result<(), String> {
+    let valid = version.split('.').count() == 3
+        && version.split('.').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+    if !valid {
+        return Err("Ungültige Release-Version.".into());
+    }
+    open_in_browser(&format!("{REPOSITORY}/releases/tag/v{version}"))
+}
+
+#[tauri::command]
+async fn open_repository_page() -> Result<(), String> {
+    open_in_browser(REPOSITORY)
 }
 
 /// Wandelt Prozentkodierung in Text um; Kopfzeilen dürfen nur ASCII enthalten.
@@ -255,6 +266,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             save_export_file,
             open_release_page,
+            open_repository_page,
             folder_pick,
             folder_inspect,
             folder_open,

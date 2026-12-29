@@ -5311,7 +5311,6 @@
     focusStage();
     return true;
   }
-  $('importProject').onclick = () => $('projectFile').click();
   $('projectFile').onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;
@@ -5450,6 +5449,18 @@
     }
   }
   $('projectsButton').onclick = () => showOverview();
+  // Die Desktop-App öffnet keine neuen Fenster; dort übernimmt der Standardbrowser den Link zu GitHub.
+  for (const link of document.querySelectorAll('a.brand'))
+    link.addEventListener('click', async event => {
+      if (typeof desktopInvoke !== 'function') return;
+      event.preventDefault();
+      try {
+        await desktopInvoke('open_repository_page');
+      } catch (error) {
+        console.error('GitHub-Seite konnte nicht geöffnet werden.', error);
+        notifyError(`Browser konnte nicht geöffnet werden. Adresse: ${link.href}`);
+      }
+    });
   $('overviewClose').onclick = () => {
     hideOverview();
     $('projectsButton').focus();
@@ -5534,6 +5545,8 @@
     readPlan,
     submit: submitProject,
     startEmpty: startWithoutDetails,
+    isProjectFile,
+    openProject: openProjectFile,
     async submitCustomer(customer) {
       await store.saveCustomer(customer, {revision: customer.revision});
       stockChanged();
@@ -5962,7 +5975,7 @@
           kept ? 'Noch nicht im Projektordner' : 'Änderungen nicht gespeichert',
           kept
             ? `Ihre letzten Änderungen an „${project.name}“ sind auf diesem Rechner gesichert, aber noch nicht im Projektordner. Andere sehen sie erst, wenn RohrRunner hier wieder mit dem Ordner verbunden ist.`
-            : 'Die letzten Änderungen konnten nicht gespeichert werden. Beim Schließen gehen sie verloren. Über „Exportieren“ lassen sie sich vorher als Datei sichern.',
+            : 'Die letzten Änderungen konnten nicht gespeichert werden. Beim Schließen gehen sie verloren. Über „ZIP Export“ lassen sie sich vorher als Datei sichern.',
           kept ? 'Schließen' : 'Trotzdem schließen'
         );
       if (!close) return;
@@ -6756,47 +6769,29 @@
     drawNetwork();
     if (tool === 'calibrate') setTool('select');
   });
-  // Eine Tabelle für alle Tastenkürzel; der Hilfedialog zeigt dieselben Einträge.
   const zoomCenter = factor => {
     const rect = stage.getBoundingClientRect();
     setZoom(zoomTarget * factor, rect.left + rect.width / 2, rect.top + rect.height / 2);
   };
+  // ctrl verlangt Strg oder die Befehlstaste, anywhere gilt auch in Eingabefeldern, overview auch über der Übersicht.
   const SHORTCUTS = [
-    {keys: ['s'], show: 'S', text: 'Auswahl und Verschieben', run: () => setTool('select')},
-    {keys: ['a'], show: 'A', text: 'Anlagenstart setzen', run: () => setTool('start')},
-    {keys: ['k'], show: 'K', text: 'Kühlstellen setzen', run: () => setTool('endpoint')},
-    {keys: ['l'], show: 'L', text: 'Leitungen zeichnen', run: () => setTool('pipe')},
-    {keys: ['m'], show: 'M', text: 'Maßstab festlegen', run: () => $('calibrate').click()},
-    {show: 'F', text: 'Leitung an der Tastaturposition beenden'},
-    {show: 'Alt + Klick', text: 'Setzen, ohne an einer Leitung zu fangen'},
-    {keys: ['escape'], show: 'Esc', text: 'Aktion abbrechen', run: () => setTool('select')},
-    {keys: ['delete', 'backspace'], show: 'Entf', text: 'Auswahl löschen', run: () => onDelete()},
-    {keys: ['+', '='], show: '+', text: 'Vergrößern', run: () => zoomCenter(1.2)},
-    {keys: ['-'], show: '−', text: 'Verkleinern', run: () => zoomCenter(1 / 1.2)},
-    {keys: ['0'], show: '0', text: 'Ansicht einpassen', run: () => resetView()},
-    {keys: ['z'], ctrl: true, show: 'Strg + Z', text: 'Rückgängig', run: () => undo()},
-    {keys: ['y'], ctrl: true, show: 'Strg + Y', text: 'Wiederholen', run: () => redo()},
-    {keys: ['z'], ctrl: true, shift: true, show: 'Strg + Umschalt + Z', text: 'Wiederholen', run: () => redo()},
-    {keys: ['d'], ctrl: true, show: 'Strg + D', text: 'Auswahl duplizieren', run: () => duplicateSelection()},
-    {
-      keys: ['k'],
-      ctrl: true,
-      anywhere: true,
-      overview: true,
-      show: 'Strg + K',
-      text: 'Projekte suchen',
-      run: () => showOverview()
-    },
-    {keys: ['s'], ctrl: true, anywhere: true, show: 'Strg + S', text: 'Projekt speichern', run: () => saveNow()},
-    {
-      keys: ['enter'],
-      ctrl: true,
-      anywhere: true,
-      show: 'Strg + Enter',
-      text: 'Netz berechnen',
-      run: () => runCalculation()
-    },
-    {keys: ['?'], show: '?', text: 'Diese Übersicht', run: () => showShortcuts()}
+    {keys: ['s'], run: () => setTool('select')},
+    {keys: ['a'], run: () => setTool('start')},
+    {keys: ['k'], run: () => setTool('endpoint')},
+    {keys: ['l'], run: () => setTool('pipe')},
+    {keys: ['m'], run: () => $('calibrate').click()},
+    {keys: ['escape'], run: () => setTool('select')},
+    {keys: ['delete', 'backspace'], run: () => onDelete()},
+    {keys: ['+', '='], run: () => zoomCenter(1.2)},
+    {keys: ['-'], run: () => zoomCenter(1 / 1.2)},
+    {keys: ['0'], run: () => resetView()},
+    {keys: ['z'], ctrl: true, run: () => undo()},
+    {keys: ['y'], ctrl: true, run: () => redo()},
+    {keys: ['z'], ctrl: true, shift: true, run: () => redo()},
+    {keys: ['d'], ctrl: true, run: () => duplicateSelection()},
+    {keys: ['k'], ctrl: true, anywhere: true, overview: true, run: () => showOverview()},
+    {keys: ['s'], ctrl: true, anywhere: true, run: () => saveNow()},
+    {keys: ['enter'], ctrl: true, anywhere: true, run: () => runCalculation()}
   ];
   // Übernimmt zuerst einen noch nicht bestätigten Feldinhalt.
   const commitField = () => {
@@ -6823,25 +6818,12 @@
     commitField();
     if (!$('calculate').disabled) calculate();
   }
-  function showShortcuts() {
-    const list = $('shortcutList');
-    list.replaceChildren();
-    for (const {show, text} of SHORTCUTS) {
-      const key = document.createElement('dt'),
-        description = document.createElement('dd');
-      key.textContent = show;
-      description.textContent = text;
-      list.append(key, description);
-    }
-    $('shortcutsDialog').showModal();
-  }
-  $('shortcutsButton').onclick = showShortcuts;
   window.addEventListener('keydown', e => {
     const ctrl = e.ctrlKey || e.metaKey,
       key = e.key.toLowerCase(),
       entry = SHORTCUTS.find(
         item =>
-          item.keys?.includes(key) && Boolean(item.ctrl) === ctrl && (!item.ctrl || Boolean(item.shift) === e.shiftKey)
+          item.keys.includes(key) && Boolean(item.ctrl) === ctrl && (!item.ctrl || Boolean(item.shift) === e.shiftKey)
       );
     if (!entry || e.altKey || e.defaultPrevented) return;
     if (document.querySelector('dialog[open]') || (overviewOpen() && !entry.overview)) {

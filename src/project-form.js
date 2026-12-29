@@ -16,8 +16,20 @@
   const SUGGESTED = ['customer', 'name', 'number', 'city'];
 
   /* load liefert den Bestand, readPlan prüft eine PDF, liest ihr Schriftfeld und zeichnet die Vorschau, submit und submitCustomer
-     führen die Eingabe aus. Wirft submit einen Fehler, bleibt der Dialog mit der Meldung offen. */
-  function create({load, me, known, readPlan, submit, startEmpty, submitCustomer, removeCustomer}) {
+     führen die Eingabe aus. Wirft submit einen Fehler, bleibt der Dialog mit der Meldung offen. startEmpty und openProject
+     übernehmen, sobald der Dialog geschlossen ist. */
+  function create({
+    load,
+    me,
+    known,
+    readPlan,
+    submit,
+    startEmpty,
+    isProjectFile,
+    openProject,
+    submitCustomer,
+    removeCustomer
+  }) {
     const $ = id => root.document.getElementById(id),
       dialog = $('projectForm'),
       fields = {
@@ -303,7 +315,7 @@
       $('formStatusRow').hidden = mode !== 'edit';
       $('formPlantRow').hidden = mode === 'edit';
       $('formPlan').hidden = mode !== 'create' && mode !== 'plant';
-      $('formEmpty').hidden = mode !== 'create';
+      $('formEmpty').hidden = $('formOpen').hidden = mode !== 'create';
       $('formTakePlanRow').hidden = !planned;
       $('formTakePlan').checked = Boolean(planned);
       $('formTakePlan').value = planned ? planned.id : '';
@@ -382,6 +394,18 @@
       dialog.close();
       startEmpty();
     };
+    // Statt neu zu beginnen, lässt sich hier auch eine vorhandene Projektdatei öffnen.
+    const openFile = file => {
+      dialog.close();
+      openProject(file);
+    };
+    // Das Dateifeld der Kopfzeile ist hinter dem Dialog gesperrt; deshalb gibt es hier ein eigenes.
+    $('formOpen').onclick = () => $('formProjectFile').click();
+    $('formProjectFile').onchange = event => {
+      const file = event.target.files[0];
+      event.target.value = '';
+      if (file) openFile(file);
+    };
     $('formPdf').onclick = () => $('formPdfFile').click();
     $('formPdfRemove').onclick = () => {
       dropPlan();
@@ -406,7 +430,10 @@
       if (!accepts(event)) return;
       event.preventDefault();
       dialog.classList.remove('is-file-over');
-      if (event.dataTransfer.files[0]) choosePlan(event.dataTransfer.files[0]);
+      const files = [...event.dataTransfer.files],
+        stored = mode === 'create' && files.find(isProjectFile);
+      if (stored) openFile(stored);
+      else if (files[0]) choosePlan(files[0]);
     });
     dialog.addEventListener('close', dropPlan);
 

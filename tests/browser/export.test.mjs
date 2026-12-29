@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { start, flow, parallel } from './helpers.mjs';
 
 const session = await start();
@@ -78,6 +81,26 @@ test('Export und Öffnen im Browser', { concurrency: parallel(4) }, async t => {
       await exported(app, '#exportProject');
       assert.match(await app.text('#saveState'), /Nicht gespeichert/);
       assert.ok(await app.page.evaluate(() => document.getElementById('conflictNotice').getBoundingClientRect().right <= document.querySelector('.inspector').getBoundingClientRect().left), 'Hinweis verdeckt die Seitenleiste nicht');
+    }),
+    sub('„Neues Projekt“ öffnet auch eine Projektdatei, per Auswahl und durch Ablegen', async app => {
+      const folder = mkdtempSync(join(tmpdir(), 'rohrrunner-export-')), path = join(folder, 'Bestand.rohrrunner');
+      const stored = name => JSON.stringify({ version: 1, name, calibration: 0.05, nodes: [{ id: 's', type: 'start', name: 'Start', x: 0, y: 0 }], edges: [] });
+      const opened = name => app.page.waitForFunction(text => document.getElementById('overview').hidden && !document.getElementById('projectForm').open && document.getElementById('projectName').value === text, {}, name);
+      try {
+        writeFileSync(path, stored('Aus Auswahl'));
+        // Vom Startbildschirm über die Dateiauswahl, die hinter keinem gesperrten Bereich liegen darf
+        await app.click('#overviewNew'); await app.page.waitForSelector('#projectForm[open]');
+        const [chooser] = await Promise.all([app.page.waitForFileChooser(), app.click('#formOpen')]);
+        await chooser.accept([path]); await opened('Aus Auswahl');
+        // Aus der Kopfzeile, Datei auf den Dialog gezogen
+        await app.click('#resetProject'); await app.page.waitForSelector('#projectForm[open]');
+        await app.page.evaluate(text => {
+          const transfer = new DataTransfer(); transfer.items.add(new File([text], 'Abgelegt.rohrrunner'));
+          document.getElementById('projectForm').dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+        }, stored('Abgelegt'));
+        await opened('Abgelegt');
+        assert.deepEqual(await app.page.$$eval('.top-actions .icon-button:not([data-person-button],.theme-toggle)', items => items.map(item => item.textContent.trim())), ['Projekte', 'Neu', 'ZIP Export']);
+      } finally { rmSync(folder, { recursive: true, force: true }); }
     }),
     sub('Projektpaket lässt sich ohne Entpacken wieder öffnen, auch vom Startbildschirm', async app => {
       await app.sample(); await capture(app);
