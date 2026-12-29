@@ -502,8 +502,8 @@ html[data-theme="dark"] #panelCalculation .field-unit:hover input[type="number"]
 /* Bearbeiter in der Kopfzeile; bei wenig Platz bleibt das Kürzel. */
 .person-button{gap:7px;padding-left:5px}.top-actions .person-button{padding-left:5px}
 .person-button b{min-width:25px;height:24px;padding:0 4px;display:grid;place-items:center;border-radius:5px;background:var(--person-bg);color:var(--mint);font:700 var(--fs-2xs) var(--sans)}
-.icon-button.person-button span{max-width:130px;margin-left:0;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:1400px){.icon-button.person-button span{max-width:90px}}
+.icon-button.person-button span{margin-left:0}
+.icon-button.person-button.named{padding-right:5px}.icon-button.person-button.named span{display:none}
 @media(max-width:1300px){.icon-button.person-button{padding-right:5px}.icon-button.person-button span{display:none}}
 @media(max-width:1100px){.top-actions{gap:4px}}
 .person-dialog{width:min(460px,calc(100vw - 32px))}

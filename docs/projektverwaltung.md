@@ -68,7 +68,7 @@ Jede RohrRunner-Installation kennt ihren Bearbeiter. Alle Bearbeiter zusammen st
 
 1. Beim ersten Start fragt RohrRunner den Namen ab und schlägt daraus ein Kürzel vor, zum Beispiel „LB“ für Lena Brandt. Das geht auch ohne Netzlaufwerk.
 2. Name, Kürzel und eine feste ID werden lokal gespeichert, in der Desktop-App je Windows- oder Linux-Benutzer. Die Abfrage erscheint danach nicht mehr.
-3. Die Kopfzeile zeigt Kürzel und Namen dauerhaft, in der Projektübersicht und im Editor. Ein Klick darauf öffnet „Name ändern“ und „Bearbeiter wechseln“.
+3. Die Kopfzeile zeigt dauerhaft das Kürzel, in der Projektübersicht und im Editor. Der volle Name erscheint beim Überfahren mit der Maus. Ein Klick darauf öffnet „Name ändern“ und „Bearbeiter wechseln“.
 4. Jedes neue Projekt übernimmt diesen Bearbeiter automatisch. Im Formular lässt er sich für das einzelne Projekt ändern, ohne die Voreinstellung zu verändern.
 
 **Auf dem Netzlaufwerk**
@@ -156,7 +156,7 @@ Das [optische Konzept](https://claude.ai/artifact/Cpv6KbQE4FkgsrmHx6DatW) ist zu
 
 1. **Projektübersicht** ersetzt Startdialog und Projektdialog. Links Kunden, Bearbeiter und Filter, in der Mitte die Projekte gruppiert nach Kunde, Bearbeiter oder Status, rechts Angaben und Anlagen des gewählten Projekts. Anlagen öffnen sich direkt aus der Liste. Innerhalb einer Gruppe steht das zuletzt geänderte Projekt oben. Sicherungsstände stehen bei ihrer Anlage. Unter 1180 px Breite erscheint die rechte Spalte als Einblendung.
 2. **Neues Projekt** fragt Kunde, Projekt, Nummer, Standort, Bearbeiter und erste Anlage ab. Pflicht sind nur Kunde und Projekt; der eigene Name ist als Bearbeiter voreingestellt. Trifft die Eingabe ein vorhandenes Projekt, kommt das Rohrnetz dort als weitere Anlage hinzu. „Ohne Angaben starten“ bleibt für schnelle Rechnungen möglich.
-3. **Editor-Kopfzeile** zeigt Kunde, Projekt und Anlage, den eigenen Namen mit Kürzel sowie Speicherort, Schreibschutz und Verbindungsstatus.
+3. **Editor-Kopfzeile** zeigt Kunde, Projekt und Anlage, das eigene Kürzel sowie Speicherort, Schreibschutz und Verbindungsstatus.
 4. **Einrichtung** erfasst zuerst den eigenen Namen, dann den Projektordner. Sie zeigt die dort erfassten Bearbeiter und übernimmt vorhandene Projekte.
 
 PDF Rohrnetz, PDF Berechnung und CSV erhalten Kunde, Projekt, Nummer, Anlage und Bearbeiter in Schriftfeld und Kopfdaten.

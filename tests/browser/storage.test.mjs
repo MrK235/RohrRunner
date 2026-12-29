@@ -124,13 +124,14 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
       assert.equal(await app.value('#personKuerzel'), 'LB');
       await app.page.keyboard.press('Enter');
       assert.equal(await app.count('#personDialog[open]'), 0);
-      assert.deepEqual([await app.text('#personButton [data-person-short]'), await app.text('#personButton [data-person-label]')], ['LB', 'Lena Brandt']);
+      // Beide Kopfzeilen zeigen nur das Kürzel; der volle Name steht im Hinweis.
+      assert.deepEqual(await app.page.$$eval('[data-person-button]', buttons => buttons.map(button => [button.querySelector('b').textContent, getComputedStyle(button.querySelector('span')).display, /^Bearbeiter Lena Brandt · /.test(button.title) && button.title === button.getAttribute('aria-label')])), [['LB', 'none', true], ['LB', 'none', true]]);
       await app.sample();
       await app.field('#projectName', 'Erstes');
       await saved(app);
       await app.page.reload({ waitUntil: 'load' });
       assert.equal(await app.count('#personDialog[open]'), 0, 'nach dem Neustart keine erneute Abfrage');
-      assert.equal(await app.text('#personButton [data-person-label]'), 'Lena Brandt');
+      assert.match(await app.page.$eval('#personButton', button => button.title), /^Bearbeiter Lena Brandt · /);
       await app.sample();
       await app.field('#projectName', 'Zweites');
       await saved(app);
@@ -140,7 +141,7 @@ test('Speichern im Browser', { concurrency: parallel(4) }, async t => {
     }, { person: null }),
     sub('Name später eintragen: auch das schon gezeichnete Projekt erhält ihn, Rückgängig nimmt ihn nicht weg', async app => {
       await app.click('#personCancel');
-      assert.equal(await app.text('#personButton [data-person-label]'), 'Name eintragen');
+      assert.equal(await app.page.$eval('#personButton span', label => label.innerText.trim()), 'Name eintragen', 'ohne Namen bleibt die Aufforderung sichtbar');
       await app.sample();
       await saved(app);
       assert.equal((await records(app))[0].bearbeiter, null);

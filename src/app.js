@@ -5605,8 +5605,9 @@
       : manageStock('assign', {record: {...project, name: $('projectName').value.trim()}});
   function syncPersonButton() {
     const person = currentPerson();
-    // Der Name steht im Editor und in der Projektübersicht.
+    // Beide Kopfzeilen zeigen aus Platzgründen nur das Kürzel; den Namen nennt der Hinweis beim Überfahren.
     for (const button of document.querySelectorAll('[data-person-button]')) {
+      button.classList.toggle('named', Boolean(person));
       button.querySelector('[data-person-short]').textContent = person?.kuerzel || '–';
       button.querySelector('[data-person-label]').textContent = person?.name || 'Name eintragen';
       button.title = person
