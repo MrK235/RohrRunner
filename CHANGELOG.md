@@ -1,5 +1,21 @@
 # Änderungsprotokoll
 
+# 1.4.1 — Doppelte Steigleitungen, Teillast und Höchstgeschwindigkeit
+
+**Steigleitungen**
+
+- Steigleitungen der Saugleitung lassen sich doppelt ausführen, mit einer kleinen und einer großen Leitung samt Ölsiphon. Fehlende Rohrgrößen schlägt die Berechnung vor. Beide Leitungen stehen in Materialliste, CSV und PDF; im Plan sind sie mit S+ gekennzeichnet.
+- Neue Vorgabe „Minimale Teillast“ als kleinste Leistung des Verbunds in Prozent der Gesamtleistung, in neuen Projekten 25 %. Steigleitungen werden auch bei dieser Teillast geprüft. In älteren Projekten bleibt das Feld leer; dann zählt wie bisher die kleinste Kühlstelle.
+- Steigleitungen werden zusätzlich gegen die maximale Sauggasgeschwindigkeit geprüft. Lässt sich diese mit keiner Rohrgröße im Katalog einhalten, erscheint ein Hinweis, statt dass die Berechnung abbricht.
+- Der Steigleitungsdialog zeichnet den Rohrverlauf. Rohrgrößen und Länge werden direkt in der Zeichnung gewählt, jede Leitung ist nach ihrem Ergebnis grün oder orange. Eine Steigleitung lässt sich dort zurücksetzen oder entfernen.
+
+**Ergebnisliste**
+
+- Steigleitungen stehen in einer eigenen Gruppe mit Status und Grund. Nach dem Übernehmen oder Entfernen geht es zum nächsten offenen Eintrag. Der Meldungsbereich fasst alle Steigleitungen in einer Zeile zusammen.
+- Rohrstrecken nennen ihre Leitung (SL / FL, VL / RL) in jeder Zeile und das Formelzeichen vor dem Wert; in einer schmalen Seitenleiste entfallen die Formelzeichen.
+- Eingeklappte Ergebnisgruppen bleiben nach einer Berechnung eingeklappt.
+
+
 # 1.4.0 — Projektsuche, Projektpakete öffnen und einheitliche Exporte
 
 **Projekte**
