@@ -3,7 +3,7 @@
 import { copyFile, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const HEADERS = ['kunde.json', 'projekt.json', 'anlage.json'];
 export const temporaryFolder = () => mkdtemp(join(tmpdir(), 'rohrrunner-ordner-'));
@@ -17,8 +17,12 @@ export function folderBackend({ delay = 0 } = {}) {
     if (!path || path.split('/').some(part => !part || part === '.' || part === '..' || /[\\:\0]/.test(part))) throw 'Ungültiger Pfad im Projektordner.';
     return join(root, ...path.split('/'));
   };
-  const temporary = target => `${target.slice(0, target.lastIndexOf('/') + 1)}.${process.pid}-${counter++}-${Math.random().toString(36).slice(2)}.tmp`;
-  const write = async (path, data) => { const target = resolve(path), draft = temporary(target); await writeFile(draft, data, { flag: 'wx' }); await rename(draft, target); };
+  const temporary = target => join(dirname(target), `.${process.pid}-${counter++}-${Math.random().toString(36).slice(2)}.tmp`);
+  // Wie in folder.rs: Unter Windows scheitert das Ersetzen kurzzeitig, solange jemand die Datei gerade liest.
+  const replace = async (from, to) => { for (let attempt = 1; ; attempt++) try { return await rename(from, to); } catch (error) { if (attempt > 6 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error; await new Promise(done => setTimeout(done, 40 * attempt)); } };
+  // Windows meldet eine Datei, die gerade gelöscht wird, als gesperrt.
+  const exists = error => error.code === 'EEXIST' || (process.platform === 'win32' && ['EPERM', 'EACCES'].includes(error.code));
+  const write = async (path, data) => { const target = resolve(path), draft = temporary(target); await writeFile(draft, data, { flag: 'wx' }); await replace(draft, target); };
   const scanDirectory = async (relative, depth, result) => {
     for (const entry of await readdir(resolve(relative), { withFileTypes: true })) {
       const path = `${relative}/${entry.name}`;
@@ -48,11 +52,11 @@ export function folderBackend({ delay = 0 } = {}) {
     },
     async read(path) { return new Uint8Array(await readFile(resolve(path)).catch(() => { throw 'Datei oder Ordner wurde nicht gefunden.'; })); },
     write,
-    async createNew(path, text) { try { const file = await open(resolve(path), 'wx'); await file.writeFile(text); await file.close(); return true; } catch (error) { if (error.code === 'EEXIST') return false; throw String(error); } },
+    async createNew(path, text) { try { const file = await open(resolve(path), 'wx'); await file.writeFile(text); await file.close(); return true; } catch (error) { if (exists(error)) return false; throw String(error); } },
     async makeDirectory(path) { try { await mkdir(resolve(path)); return true; } catch (error) { if (error.code === 'EEXIST') return false; throw String(error); } },
     async rename(from, to) { if (existsSync(resolve(to))) throw 'Am Ziel gibt es bereits einen Eintrag mit diesem Namen.'; await rename(resolve(from), resolve(to)).catch(error => { throw String(error); }); },
-    async copy(from, to) { const draft = temporary(resolve(to)); await copyFile(resolve(from), draft); await rename(draft, resolve(to)); },
-    async discard(path) { if (!(path.endsWith('sperre.json') || (path.includes('/Staende/') && path.endsWith('_auto.rohrrunner')))) throw 'Nur Sperren und automatische Sicherungsstände werden endgültig gelöscht.'; await rm(resolve(path), { force: true }); },
+    async copy(from, to) { const draft = temporary(resolve(to)); await copyFile(resolve(from), draft); await replace(draft, resolve(to)); },
+    async discard(path) { if (!(path.endsWith('sperre.json') || (path.includes('/Staende/') && path.endsWith('_auto.rohrrunner')))) throw 'Nur Sperren und automatische Sicherungsstände werden endgültig gelöscht.'; await rm(resolve(path), { force: true, maxRetries: 5, retryDelay: 40 }); },
     async lockAge(path) { const data = await stat(resolve(path)).catch(() => null); return data ? Math.max(0, (Date.now() - data.mtimeMs) / 1000) : null; },
     async trash(path, label) {
       await mkdir(resolve('_Papierkorb'), { recursive: true });

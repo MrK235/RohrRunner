@@ -387,7 +387,7 @@ within('Ein leerer Ordner an derselben Stelle gilt als nicht erreichbar, nicht a
 
 within('Ein Netzlaufwerk, das nicht antwortet, hält nichts auf', async path => {
   const backend = folderBackend(); let hangs = false;
-  const store = Folder.create({ ...backend, read: (...args) => hangs ? new Promise(() => {}) : backend.read(...args) }, { summarize, limit: () => 60 });
+  const store = Folder.create({ ...backend, read: (...args) => hangs ? new Promise(() => {}) : backend.read(...args) }, { summarize, limit: () => hangs ? 60 : 20000 });
   await store.connect(path, { create: true }); await store.save(net('n', 'Netz'));
   hangs = true; await assert.rejects(store.save(net('n', 'Netz', { calibration: 2 }), { revision: 1 }), /antwortet nicht/);
   hangs = false; assert.equal(await store.save(net('n', 'Netz', { calibration: 2 }), { revision: 1 }), 2);
