@@ -94,6 +94,18 @@ test('Vorhandene Kunden werden trotz Rechtsform und Schreibweise erkannt', () =>
   assert.deepEqual(names('x'), [], 'ein einzelner Buchstabe schlägt nichts vor');
 });
 
+test('Tippfehler und Wortvarianten werden vorgeschlagen, andere Firmen und Nummern nicht', () => {
+  const offers = (value, ...names) => plain(model.similarEntries(names.map(name => ({ name, number: '' })), value, 9).map(item => item.name));
+  const plan = 'Bäckerei Muster GmbH';
+  for (const name of ['Bäcker Muster GmbH', 'Bäckerei Mustre GmbH', 'Bäckrei Muster', 'Bäckereien Muster', 'Baecker Musster KG']) assert.deepEqual(offers(plan, name), [name], name);
+  assert.deepEqual(offers(plan, 'Bäckerei Meier', 'Metzgerei Muster', 'Bäckerei Musterkauf', 'Muskat Bäckerei', 'Kühlhaus Beispiel'), []);
+  assert.deepEqual(offers('Filiale Neudrof', 'Filiale Neudorf'), ['Filiale Neudorf'], 'Buchstabendreher zählt als ein Fehler');
+  assert.deepEqual(offers('Halle 3', 'Halle 4', 'Umbau 2025'), []);
+  assert.deepEqual(offers('Umbau 2026', 'Umbau 2025'), [], 'Zahlen müssen stimmen');
+  assert.deepEqual(offers('Haus Ost', 'Haus Ist'), [], 'kurze Wörter müssen stimmen');
+  assert.deepEqual(offers(plan, 'Bäcker Muster', 'Muster', 'Bäckerei Muster AG'), ['Bäckerei Muster AG', 'Muster', 'Bäcker Muster'], 'je sicherer, desto weiter vorn');
+});
+
 test('Anlagen ohne Angabe erhalten den nächsten freien Namen', () => {
   assert.equal(model.nextPlantName([]), 'Anlage 1');
   assert.equal(model.nextPlantName(['anlage 1', 'NK', 'Anlage 3']), 'Anlage 2');

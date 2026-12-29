@@ -135,7 +135,7 @@ Empfehlung: Der gemeinsame Ordner kommt in die Desktop-App. Die Browserversion e
 | Dateiname | Projektnummer, Bezeichnung, Geschoss |
 
 - Vorschläge stehen farblich markiert mit Quelle im Formular. Gespeichert wird erst mit „Projekt anlegen“.
-- Der erkannte Kundenname wird mit vorhandenen Kunden verglichen, damit keine Dubletten entstehen. Rechtsform und Schreibweise zählen dabei nicht.
+- Der erkannte Kundenname wird mit vorhandenen Kunden verglichen, damit keine Dubletten entstehen. Rechtsform, Umlaute und Großschreibung zählen dabei nicht; ein solcher Kunde wird direkt eingetragen. Tippfehler und Wortvarianten („Bäcker“ und „Bäckerei“) führen nur zu der Frage, ob es dieser Kunde ist, denn es können auch zwei Firmen sein.
 - Der Zeichner im Plan wird nicht als Bearbeiter übernommen; er gehört meist zu einem anderen Büro.
 - Ein Wort wie „Filiale“ oder der Kundenname allein unterscheidet kein Projekt. Dann bildet RohrRunner den Projektnamen aus Ort und Straße.
 - Schreibt der Dateiname denselben Ort anders als das Schriftfeld, steht diese Schreibweise zur Auswahl daneben.

@@ -93,6 +93,7 @@
           fields.city.focus();
         }
       );
+      const similar = customer ? [] : Model.similarEntries(inventory.customers, typed);
       $('formCustomerInfo').textContent = !typed
         ? inventory.customers.length
           ? 'Vorhandene Kunden erscheinen beim Tippen.'
@@ -100,14 +101,17 @@
         : origin('customer') +
           (customer
             ? `Vorhandener Kunde${customer.number ? ` ${customer.number}` : ''}.`
-            : 'Wird als neuer Kunde angelegt.');
+            : similar.length
+              ? 'Ohne Auswahl wird ein neuer Kunde angelegt.'
+              : 'Wird als neuer Kunde angelegt.');
       suggest(
         $('formCustomerHints'),
-        'Bereits vorhanden:',
-        customer ? [] : Model.similarEntries(inventory.customers, typed),
+        similar.length === 1 ? 'Ist es dieser Kunde?' : 'Ist es einer dieser Kunden?',
+        similar,
         entry => entry.name,
         entry => {
           fields.customer.value = entry.name;
+          adoptKnownProject();
           draw();
           fields.name.focus();
         }
@@ -178,6 +182,14 @@
         )
       );
     }
+    // Dieselbe Projektnummer beim selben Kunden: Es ist ein weiterer Plan zu einem vorhandenen Projekt. Ein selbst
+    // eingetragener Projektname bleibt stehen.
+    function adoptKnownProject() {
+      const same = suggested.number && Model.findEntry(projectsOf(resolve().customer), value('number'));
+      if (!same || !(suggested.name || !plan?.details.fields.name)) return;
+      picked = same.id;
+      fields.name.value = same.name;
+    }
     // Trägt Vorschläge nur in leere Felder ein; eigene Eingaben bleiben stehen.
     function applySuggestions() {
       const {fields: found, readable, found: hasBlock} = plan.details,
@@ -196,12 +208,7 @@
         if (twin) fields.customer.value = twin.name;
       }
       if (!value('name')) fields.name.value = plain;
-      // Dieselbe Projektnummer beim selben Kunden: Es ist ein weiterer Plan zu einem vorhandenen Projekt.
-      const same = suggested.number && Model.findEntry(projectsOf(resolve().customer), value('number'));
-      if (same && (suggested.name || !found.name)) {
-        picked = same.id;
-        fields.name.value = same.name;
-      }
+      adoptKnownProject();
       const count = Object.keys(suggested).length;
       $('formPlanInfo').hidden = false;
       $('formPlanInfo').classList.toggle('found', count > 0);

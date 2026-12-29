@@ -147,7 +147,42 @@
         entries.find(entry => entry.number && nameKey(entry.number) === nameKey(value)) ||
         null
       : null;
-  // Ähnliche Einträge für Vorschläge: gleicher Firmenname zuerst, sonst alle eingegebenen Wörter im Namen.
+  // Zahl der Einfügungen, Löschungen, Ersetzungen und Buchstabendreher zwischen zwei Wörtern.
+  function typos(a, b) {
+    const rows = [Array.from({length: b.length + 1}, (_, i) => i)];
+    for (let i = 1; i <= a.length; i++) {
+      rows.push([i]);
+      for (let j = 1; j <= b.length; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+          rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + 1);
+      }
+    }
+    return rows[a.length][b.length];
+  }
+  // Dasselbe Wort mit anderer Endung („Bäcker“, „Bäckerei“) oder mit Tippfehler. Kurze Wörter und Zahlen müssen
+  // genau stimmen, sonst wären „Halle 3“ und „Halle 4“ ähnlich.
+  function sameWord(a, b) {
+    if (a === b) return true;
+    const shorter = Math.min(a.length, b.length);
+    if (shorter < 4 || /\d/.test(a + b)) return false;
+    if ((a.startsWith(b) || b.startsWith(a)) && Math.abs(a.length - b.length) <= 3) return true;
+    return typos(a, b) <= (shorter < 8 ? 1 : 2);
+  }
+  // Jedes Wort des kürzeren Namens findet im längeren ein eigenes Gegenstück.
+  function sameCompany(a, b) {
+    const [few, many] = [a.split(' '), b.split(' ')].sort((x, y) => x.length - y.length),
+      rest = [...many];
+    return few.every(word => {
+      const at = rest.findIndex(other => sameWord(word, other));
+      if (at < 0) return false;
+      rest.splice(at, 1);
+      return true;
+    });
+  }
+  // Ähnliche Einträge für Vorschläge: gleicher Firmenname, dann alle eingegebenen Wörter im Namen, dann
+  // abweichende Schreibweisen. Übernommen wird davon nichts von selbst.
   function similarEntries(entries, value, limit = 4) {
     const key = companyKey(value),
       words = text(value).split(' ').filter(Boolean).map(foldBoth);
@@ -158,11 +193,12 @@
       // „Bäckerei Muster GmbH“ im Plan und „Muster“ im Bestand meinen vermutlich dieselbe Firma.
       if (own.length > 2 && own.split(' ').every(word => key.split(' ').includes(word))) return 1;
       const folded = foldBoth(`${entry.name}\n${entry.number || ''}`);
-      return words.every(word => matches(folded, word)) ? 1 : 2;
+      if (words.every(word => matches(folded, word))) return 1;
+      return key && own && sameCompany(key, own) ? 2 : 3;
     };
     return entries
       .map(entry => ({entry, rank: rank(entry)}))
-      .filter(item => item.rank < 2)
+      .filter(item => item.rank < 3)
       .sort((a, b) => a.rank - b.rank || byName(a.entry, b.entry))
       .slice(0, limit)
       .map(item => item.entry);

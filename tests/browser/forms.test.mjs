@@ -185,6 +185,21 @@ test('Projekte anlegen und bearbeiten im Browser', { concurrency: parallel(4) },
       await app.page.reload({ waitUntil: 'load' }); await app.openProject('Halle 3');
       assert.match(await app.text('#pageLabel'), /^Altplan\.pdf/, 'Grundriss bleibt beim Zuordnen erhalten');
     }),
+    sub('ähnlicher Kunde aus dem Plan wird angeboten, nicht eingetragen; die Auswahl findet auch sein Projekt', async app => {
+      await add(app, 'Bäcker Muster GmbH', 'Umbau Nord', { number: '2026-014' });
+      await app.click('#overviewNew'); await formOpen(app);
+      await titled(app, 'a.pdf', [['Bauherr:', 'Bäckerei Mustre GmbH'], ['Bauvorhaben:', 'Filiale Nord, Umbau'], ['Projekt-Nr.:', '2026-014']]);
+      assert.equal(await app.value('#formCustomer'), 'Bäckerei Mustre GmbH', 'nichts wird von selbst ersetzt');
+      assert.match(await app.text('#formCustomerInfo'), /Ohne Auswahl wird ein neuer Kunde angelegt\.$/);
+      assert.match(await app.text('#formCustomerHints'), /^Ist es dieser Kunde\?/);
+      assert.equal(await app.text('#formNameInfo'), 'Aus dem Schriftfeld, Feld „Bauvorhaben“.');
+      await press(app, '#formCustomerHints', 'Bäcker Muster GmbH');
+      assert.deepEqual([await app.value('#formCustomer'), await app.value('#formName')], ['Bäcker Muster GmbH', 'Umbau Nord']);
+      assert.match(await app.text('#formNameInfo'), /^Vorhandenes Projekt/);
+      await app.click('#formSubmit'); await formClosed(app); await saved(app);
+      const { customers, projects } = await stock(app);
+      assert.deepEqual([customers, projects.length], [['Bäcker Muster GmbH'], 1], 'keine Dublette');
+    }),
     sub('leere Projekte und Kunden lassen sich löschen, belegte nicht', async app => {
       const project = await add(app, 'Musterkauf', 'Leer');
       const refused = await app.page.evaluate(async entry => {
