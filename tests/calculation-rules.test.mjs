@@ -286,8 +286,7 @@ test('minimale Teillast wird auf ihren Bereich geprüft', () => {
 const issuesAt = (result, type) => result.issues.filter(issue => issue.type === type && issue.edgeId === 'm');
 const withRiser = extra => { const project = tree(); Object.assign(project.edges[0], extra); return project; };
 
-// Eine Engstelle von 1 m genügt für die Überschreitung. Länger fiele der Druck so weit, dass statt der Stoffwerttabellen
-// CoolProp rechnet: Das dauert je Netz rund 10 s und prüft hier nichts zusätzlich.
+// Die Engstelle ist nur 1 m lang, damit die Geschwindigkeit der einzige Mangel bleibt und nicht auch der Druckverlust.
 test('zu schnelle Steigleitung ist ein eigener Mangel, die Rohrstrecke zeigt nur ihr eigenes Rohr', () => {
   const free = context.solve(tree()), result = context.solve(withRiser({ riserSizeId: '22x1', riserLengthM: 1 }), { suctionLimitK: 4 }), row = suctionRow(result);
   const [issue, ...others] = issuesAt(result, 'riser-velocity');
